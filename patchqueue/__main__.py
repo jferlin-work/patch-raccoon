@@ -11,6 +11,7 @@ from tempfile import NamedTemporaryFile
 from . import __version__
 from .inputs import InputError, number, time
 from .output import render
+from .pages import Capture
 from .triage import Policy, run
 
 
@@ -45,13 +46,17 @@ def main(argv=None):
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--findings", type=Path, action="append",
                         help="Inspector v2, Trivy v2 JSON, or Patch Raccoon v1; repeatable")
+    source.add_argument("--findings-dir", type=Path, help="verified local Inspector page capture directory")
     source.add_argument("--demo", action="store_true", help="run synthetic examples from this checkout")
+    parser.add_argument("--expect-total", type=int, help="expected distinct Inspector findings before filtering")
     parser.add_argument("--workloads", type=Path, help="local workload and ownership evidence JSON")
     parser.add_argument("--kev", type=Path, help="local CISA KEV JSON catalog")
     parser.add_argument("--epss", type=Path, help="local FIRST daily EPSS CSV or CSV.GZ")
     parser.add_argument("--coverage", type=Path, action="append", default=[],
                         help="complete Inspector list-coverage JSON; repeatable")
     parser.add_argument("--as-of", help="ISO timestamp with offset (default: current time in UTC)")
+    parser.add_argument("--max-finding-age-hours", type=positive_int,
+                        help="warn on old Inspector updates or old capture timestamps")
     parser.add_argument("--max-context-age-hours", type=positive_int, default=48)
     parser.add_argument("--max-runtime-age-hours", type=positive_int, default=48)
     parser.add_argument("--max-epss-age-days", type=positive_int, default=7)
@@ -61,6 +66,8 @@ def main(argv=None):
                         help="detailed JSON (default), local text summary, or aggregate-only JSONL")
     parser.add_argument("--output", type=Path, help="write atomically to a local file; default: stdout")
     args = parser.parse_args(argv)
+    if args.expect_total is not None and (args.expect_total < 0 or args.demo):
+        parser.error("--expect-total requires Inspector input and a nonnegative count")
     if args.demo:
         if args.workloads or args.kev or args.epss or args.coverage or args.as_of:
             parser.error("--demo uses fixed synthetic inputs; do not mix it with external files or --as-of")
@@ -74,12 +81,19 @@ def main(argv=None):
     try:
         if args.demo:
             args.as_of = (demo / "as-of.txt").read_text(encoding="ascii").strip()
-        inputs = [*args.findings, *args.coverage, args.workloads, args.kev, args.epss]
+        inputs = [*(args.findings or []), *args.coverage, args.workloads, args.kev, args.epss]
+        if args.findings_dir and args.output:
+            output = args.output.resolve()
+            if output.parent == args.findings_dir.resolve() and (
+                output.name == "manifest.json" or output.match("page-*.json")
+            ):
+                raise InputError("output would overwrite a capture input")
         if args.output and args.output.resolve() in {p.resolve() for p in inputs if p}:
             raise InputError("output is also an input file")
         report = run(
-            findings=args.findings, workloads=args.workloads, kev_path=args.kev, epss_path=args.epss,
-            coverage=args.coverage,
+            findings=Capture(args.findings_dir, args.expect_total) if args.findings_dir else args.findings,
+            workloads=args.workloads, kev_path=args.kev, epss_path=args.epss,
+            coverage=args.coverage, max_finding_age_hours=args.max_finding_age_hours,
             policy=Policy(
                 as_of=time(args.as_of, "--as-of") if args.as_of else datetime.now(UTC),
                 max_context_age_hours=args.max_context_age_hours,
@@ -89,6 +103,16 @@ def main(argv=None):
                 top=args.top,
             ),
         )
+        if args.expect_total is not None and not args.findings_dir:
+            if set(report["sources"]["finding_files"]) != {"inspector"}:
+                raise InputError("--expect-total requires Inspector findings only")
+            diagnostics = report["diagnostics"]
+            distinct = diagnostics.get("input_findings", 0) - diagnostics.get("duplicate_finding_rows", 0)
+            if distinct != args.expect_total:
+                raise InputError(f"distinct finding count {distinct} differs from expected {args.expect_total}")
+        warnings = report["diagnostics"].get("finding_freshness_warnings", [])
+        if warnings:
+            print("patchqueue: finding freshness warning: " + ", ".join(warnings), file=sys.stderr)
         if args.output:
             atomic_output(args.output, report, format_)
         else:

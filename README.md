@@ -35,7 +35,7 @@ python3 -m patchqueue \
   --output private/queue.json
 ```
 
-Repeat `--findings` to read multiple sources or regional exports. For Inspector, `--coverage` optionally reads complete `list-coverage` exports. [See the input formats and workload example](docs/inputs.md).
+For a paginated Inspector capture, use `--findings-dir private/capture --expect-total N` with an independently obtained count for the same scope. The [collection guide](docs/collection.md) covers the optional AWS CLI collector and verified offline replay. Repeat `--findings` to read multiple complete sources or regional exports. For Inspector, `--coverage` optionally reads complete `list-coverage` exports. [See the input formats and workload example](docs/inputs.md).
 
 | Output | Use it for |
 |---|---|
@@ -54,7 +54,7 @@ Patch availability changes the recommended action, not the priority. The program
 
 ## Run it safely with your team
 
-Start with the [private pilot and feedback guide](docs/pilot.md). Read the [operator runbook](docs/operations.md) for a local scheduled run, a Git/Jira handoff, credential boundaries for future connectors, and how to evaluate a possible Datadog integration. **No Git, Jira, Datadog, or AWS connector ships with this CLI.** Keep detailed exports out of the public repo and shared logs. See the [output contracts](docs/outputs.md) and [security policy](SECURITY.md).
+Start with the [private pilot and feedback guide](docs/pilot.md). Read the [operator runbook](docs/operations.md) for a local scheduled run, a Git/Jira handoff, credential boundaries for future connectors, and how to evaluate a possible Datadog integration. Git, Jira and Datadog handoffs remain manual. AWS credentials belong only to the optional standalone collector. Keep detailed exports out of the public repo and shared logs. See the [output contracts](docs/outputs.md) and [security policy](SECURITY.md).
 
 ```sh
 python3 -S -m unittest discover -s tests -v
