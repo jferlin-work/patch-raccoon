@@ -42,6 +42,9 @@ def summary(report, out):
     print(f"KEV snapshot: {report['sources']['kev']['state']}; "
           f"EPSS snapshot: {report['sources']['epss']['state']}; "
           f"coverage: {report['sources']['coverage']['state']}.", file=out)
+    print("Package evidence before workload matching: " + ", ".join(
+        f"{kind}={count}" for kind, count in report["package_evidence_counts"].items()
+    ), file=out)
     reasons = report["p2_review_reasons"]
     if reasons:
         print("P2 review reasons (actions can overlap): " + ", ".join(
@@ -61,7 +64,7 @@ def summary(report, out):
         why = group["evidence"][0]["reasons"][0]
         fix = f" -> {terminal(group['fixed_version'])}" if group["fixed_version"] else ""
         print(f"{group['priority']} {group['action']} {terminal(group['package'])}{fix}"
-              f" | owner={terminal(group['owner'])} | {group['assets']} asset(s)"
+              f" | {group['evidence_kind']} | owner={terminal(group['owner'])} | {group['assets']} asset(s)"
               f" | {why} | {group['id']}", file=out)
 
 

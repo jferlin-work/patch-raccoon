@@ -127,7 +127,8 @@ def write_demo(out=OUT):
     })
     portable = {"format": "patch-raccoon/v1", "source": "sample-adapter", "findings": [{
         "id": "example-alpine-lib", "asset": asset, "advisory": cve(20), "severity": "MEDIUM",
-        "package": {"name": "example-lib", "installed_version": "1.2.3", "fixed_version": "1.2.4",
+        "package": {"name": "example-lib", "reported_version": "1.2.3", "fixed_version": "1.2.4",
+                    "evidence_kind": "os_database", "path": "/lib/apk/db/installed",
                     "manager": "alpine", "arch": "amd64"},
     }]}
     trivy = {

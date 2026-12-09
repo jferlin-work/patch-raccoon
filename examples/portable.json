@@ -12,8 +12,10 @@
       "severity": "MEDIUM",
       "package": {
         "name": "example-lib",
-        "installed_version": "1.2.3",
+        "reported_version": "1.2.3",
         "fixed_version": "1.2.4",
+        "evidence_kind": "os_database",
+        "path": "/lib/apk/db/installed",
         "manager": "alpine",
         "arch": "amd64"
       }
