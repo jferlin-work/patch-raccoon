@@ -1,0 +1,28 @@
+{
+  "SchemaVersion": 2,
+  "ArtifactType": "container_image",
+  "ArtifactName": "ghcr.io/example/checkout@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "Metadata": {
+    "RepoDigests": [
+      "ghcr.io/example/checkout@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    ],
+    "ImageConfig": {
+      "architecture": "amd64"
+    }
+  },
+  "Results": [
+    {
+      "Target": "alpine packages",
+      "Type": "alpine",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-2099-9000020",
+          "Severity": "MEDIUM",
+          "PkgName": "example-lib",
+          "InstalledVersion": "1.2.3",
+          "FixedVersion": "1.2.4"
+        }
+      ]
+    }
+  ]
+}

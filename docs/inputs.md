@@ -45,3 +45,44 @@ ECR multi-architecture manifest/index mapping and cross-account pulls should be 
 - Use the official daily EPSS CSV, plain or gzip. The model metadata line must carry a score date to prove freshness. Undated, stale, and future feeds are reported and do not override Inspector's fallback. `--as-of` sets the freshness clock. A historical evaluation also needs historical input snapshots; the flag does not rewind the inputs.
 - `list-coverage` reports scan rows. Several rows can describe one asset across scan types or repeated exports. There is no fleet denominator or proof of complete scan coverage. An absent finding or stale scan cannot establish successful remediation.
 - Our evidence model distinguishes a reported package fix version from the actual availability of the fixed build in your estate. Validate package source, architecture, deployment, and scan after a change. No automatic reopen, closure, or suppression is implemented.
+
+## Trivy JSON
+
+Pass the local JSON result of a Trivy v2 report, such as the output of `trivy image --scanners vuln --format json`. Patch Raccoon does not invoke Trivy or fetch its database. It imports vulnerability rows only. Descriptions, secret matches, OCI image environment variables, and misconfiguration messages are not added to the queue. A report with no vulnerability rows does **not** certify coverage.
+
+For an inventory join, Trivy's reported artifact name must be a full repository reference with a `sha256` digest, and the exact reference must also be in `Metadata.RepoDigests`. A tagged image, a local archive/image config hash, or a filename isn't a production identity. When an exact join is unavailable, findings remain visible with an unbound identity. Confirm you use the scanned **platform manifest** digest in inventory rather than an OCI index or another platform's digest. File and repository scans do not automatically bind to live workloads.
+
+## Scanner-neutral JSON
+
+Use this contract to write a small exporter for another scanner. One row describes one package finding on one asset. Repeat the same adapter-provided `id` for duplicates only, and send one active snapshot per source. Conflicting records for the same key in one run fail instead of choosing one arbitrarily.
+
+```json
+{
+  "format": "patch-raccoon/v1",
+  "source": "sample-adapter",
+  "findings": [{
+    "id": "stable-source-finding-id",
+    "asset": {
+      "resource_type": "APPLICATION",
+      "resource_id": "team-a/example-api"
+    },
+    "advisory": "CVE-2099-9000020",
+    "severity": "HIGH",
+    "package": {
+      "name": "example-lib",
+      "installed_version": "1.2.3",
+      "fixed_version": "1.2.4",
+      "manager": "pypi",
+      "arch": "amd64",
+      "path": "requirements.txt"
+    }
+  }]
+}
+```
+
+- `source` is an ASCII adapter name with letters, numbers or hyphens. `inspector` and `trivy` are reserved. Use stable finding IDs, not credentials or personal identifiers.
+- Use `APPLICATION`, `HOST`, `CONTAINER_IMAGE`, or `FILESYSTEM` with an inventory ID you can verify. Qualify non-AWS IDs by your own tenant/environment where needed. `CONTAINER_IMAGE` requires a repository plus digest, not a tag. The same `asset` shape is used for matching the flat workload rows above. Omit `account` and `region` on portable asset types. An adapter that intentionally emits an Inspector asset type must include both.
+- `severity` is one of `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`, `UNTRIAGED`. Optional `cves` lists verified equivalent CVE identifiers when the primary advisory is not a CVE. Do not infer equivalence from a link or advisory description.
+- Only package `name` and `installed_version` are required. A single reported `fixed_version` is a candidate to verify and deploy. Comma-delimited alternatives do not identify one safe fix. Leave it out when unknown. To group across verified change targets, supply the package manager and architecture. Include a lockfile path where it represents a separate change.
+
+Each JSON input has a 64 MiB per-file limit. Daily EPSS CSV accepts plain or gzip input and limits expanded text and line size. Use actual regular files, not URLs or FIFOs. Keep exports as small and scoped as practical. This pilot does not stream its entire working set. Empty or filtered snapshots do not prove that new findings stopped or old ones were fixed.
