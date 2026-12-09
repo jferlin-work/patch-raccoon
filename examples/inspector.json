@@ -1,0 +1,1031 @@
+{
+  "findings": [
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000001",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000001",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-1",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000002",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000002",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-2",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000003",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000003",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-3",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000004",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000004",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-4",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000005",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000005",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-5",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000006",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000006",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-6",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000007",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000007",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-7",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000008",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000008",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-8",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000009",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000009",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-9",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/0000000000000000000000000000000a",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000010",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-10",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/0000000000000000000000000000000b",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000011",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-11",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/0000000000000000000000000000000c",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000012",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-12",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/0000000000000000000000000000000d",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000013",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-13",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/0000000000000000000000000000000e",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000014",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-14",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/0000000000000000000000000000000f",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000015",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-15",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000010",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000016",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-16",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000011",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000017",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-17",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000012",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000018",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-18",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000013",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "CRITICAL",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "archive",
+              "imageHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "inUseCount": 0,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 9.9,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000019",
+        "vulnerablePackages": [
+          {
+            "name": "old-lib-19",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000014",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "HIGH",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "web",
+              "imageHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "inUseCount": 4,
+              "lastInUseAt": "2026-12-09T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 8.7,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000020",
+        "vulnerablePackages": [
+          {
+            "name": "demo-lib",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "NOT_REACHABLE",
+            "fixedInVersion": "1.2.4",
+            "runtimeReachabilityReason": "PACKAGE_NOT_IN_DOCKERFILE_WORKLOAD_PATH"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000015",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "HIGH",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "i-00000000000000001",
+          "region": "us-east-1",
+          "type": "AWS_EC2_INSTANCE"
+        }
+      ],
+      "inspectorScore": 7.5,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000021",
+        "vulnerablePackages": [
+          {
+            "name": "demo-lib",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "REACHABLE",
+            "fixedInVersion": "1.2.4",
+            "runtimeReachabilityReason": "PROCESS_OBSERVED_IN_EC2_RUNTIME"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000016",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "MEDIUM",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "i-00000000000000002",
+          "region": "us-east-1",
+          "type": "AWS_EC2_INSTANCE"
+        }
+      ],
+      "inspectorScore": 5.4,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000022",
+        "vulnerablePackages": [
+          {
+            "name": "demo-lib",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000017",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "MEDIUM",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "web",
+              "imageHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "inUseCount": 4,
+              "lastInUseAt": "2026-12-09T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": 5.1,
+      "fixAvailable": "NO",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000023",
+        "vulnerablePackages": [
+          {
+            "name": "no-patch-lib",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000018",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "HIGH",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "i-00000000000000003",
+          "region": "us-east-1",
+          "type": "AWS_EC2_INSTANCE"
+        }
+      ],
+      "inspectorScore": 7.6,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000024",
+        "vulnerablePackages": [
+          {
+            "name": "demo-lib",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000019",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "HIGH",
+      "updatedAt": "2026-12-01T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "i-00000000000000001",
+          "region": "us-east-1",
+          "type": "AWS_EC2_INSTANCE"
+        }
+      ],
+      "inspectorScore": null,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000025",
+        "vulnerablePackages": [
+          {
+            "name": "demo-lib",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/00000000000000000000000000000019",
+      "status": "CLOSED",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "HIGH",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "i-00000000000000001",
+          "region": "us-east-1",
+          "type": "AWS_EC2_INSTANCE"
+        }
+      ],
+      "inspectorScore": null,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000025",
+        "vulnerablePackages": [
+          {
+            "name": "demo-lib",
+            "version": "1.2.3",
+            "packageManager": "OS",
+            "arch": "X86_64",
+            "filePath": "/usr/lib/demo-lib",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    }
+  ]
+}

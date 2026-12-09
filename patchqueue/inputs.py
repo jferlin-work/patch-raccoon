@@ -1,0 +1,298 @@
+"""Parse local source snapshots. No AWS SDK, network calls, or writes."""
+
+import csv
+import gzip
+import json
+import math
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+EC2 = "AWS_EC2_INSTANCE"
+ECR = "AWS_ECR_CONTAINER_IMAGE"
+ASSET_TYPES = {EC2, ECR}
+CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}", re.ASCII)
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}", re.ASCII)
+
+
+class InputError(ValueError):
+    """Malformed or incomplete input snapshot."""
+
+
+@dataclass(frozen=True, order=True)
+class Asset:
+    account: str
+    region: str
+    kind: str
+    id: str
+
+
+@dataclass(frozen=True)
+class Workload:
+    name: str
+    owner: str | None
+    change_target: str | None
+    observed_at: datetime
+    deployed: bool | None
+    exposure: str
+    environment: str
+    criticality: str
+    privileged: bool | None
+
+
+def obj(value, label):
+    if not isinstance(value, dict):
+        raise InputError(f"{label}: expected an object")
+    return value
+
+
+def rows(value, label):
+    if not isinstance(value, list):
+        raise InputError(f"{label}: expected an array")
+    for ix, row in enumerate(value, 1):
+        yield obj(row, f"{label}[{ix}]")
+
+
+def string(value, label):
+    if not isinstance(value, str) or not value.strip():
+        raise InputError(f"{label}: expected a nonempty string")
+    return value.strip()
+
+
+def optional_string(value, label):
+    return string(value, label) if value is not None else None
+
+
+def time(value, label):
+    try:
+        if type(value) in (int, float):
+            return datetime.fromtimestamp(value, UTC)
+        dt = datetime.fromisoformat(value)
+        if dt.tzinfo is not None:
+            return dt.astimezone(UTC)
+    except (TypeError, ValueError, OverflowError, OSError):
+        pass
+    raise InputError(f"{label}: expected an ISO timestamp with offset or epoch seconds")
+
+
+def optional_time(value, label):
+    return None if value is None else time(value, label)
+
+
+def fresh(value, now, max_age):
+    return value is not None and now - max_age <= value <= now
+
+
+def number(value, low, high, label):
+    if value is None:
+        return None
+    try:
+        if not isinstance(value, (int, float, str)) or isinstance(value, bool):
+            raise ValueError
+        score = float(value)
+        if not math.isfinite(score) or not low <= score <= high:
+            raise ValueError
+    except (ValueError, OverflowError) as exc:
+        raise InputError(f"{label}: expected a number from {low} to {high}") from exc
+    return score
+
+
+def optional_bool(value, label):
+    if value is None or type(value) is bool:
+        return value
+    raise InputError(f"{label}: expected true, false, or null")
+
+
+def enum(value, allowed, label):
+    value = string(value, label)
+    if value not in allowed:
+        raise InputError(f"{label}: expected one of {', '.join(sorted(allowed))}")
+    return value
+
+
+def read_json(path):
+    try:
+        with path.open(encoding="utf-8-sig") as stream:
+            return obj(json.load(stream), str(path))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise InputError(f"{path}: {exc}") from exc
+
+
+def export_rows(path, key):
+    data = read_json(path)
+    if data.get("nextToken") or data.get("NextToken"):
+        raise InputError(f"{path}: pagination token present; export all pages first")
+    return rows(data.get(key), f"{path}:{key}")
+
+
+def finding_snapshot(paths):
+    """Retain latest ARN state before filtering status, regardless of input order."""
+    latest = {}
+    diagnostics = Counter()
+    for path in paths:
+        for item in export_rows(path, "findings"):
+            diagnostics["input_findings"] += 1
+            arn = string(item.get("findingArn"), f"{path}: findingArn")
+            ts = optional_time(item.get("updatedAt"), f"{arn}.updatedAt")
+            ts = ts or datetime.min.replace(tzinfo=UTC)
+            previous = latest.get(arn)
+            if previous is not None:
+                diagnostics["duplicate_finding_rows"] += 1
+                if ts == previous[0] and item != previous[1]:
+                    latest[arn] = (ts, previous[1], True)
+                if ts <= previous[0]:
+                    continue
+            latest[arn] = (ts, item, False)
+    for arn, (_, _, ambiguous) in sorted(latest.items()):
+        if ambiguous:
+            raise InputError(f"{arn}: conflicting latest rows with the same update timestamp")
+    return [latest[arn][1] for arn in sorted(latest)], diagnostics
+
+
+def digest_id(repository, digest, label):
+    repo = string(repository, f"{label}.repository")
+    hashed = string(digest, f"{label}.digest")
+    if "@" in repo or not DIGEST.fullmatch(hashed):
+        raise InputError(f"{label}: expected repository and immutable sha256 digest")
+    return f"{repo}@{hashed}"
+
+
+def resource_asset(finding, resource):
+    arn = finding["findingArn"]
+    kind = resource["type"]
+    account = string(finding.get("awsAccountId"), f"{arn}.awsAccountId")
+    arn_parts = arn.split(":", 5)
+    arn_region = arn_parts[3] if len(arn_parts) == 6 else None
+    region = string(resource.get("region") or arn_region, f"{arn}.region")
+    details = obj(resource.get("details") or {}, f"{arn}.details")
+    image = obj(details.get("awsEcrContainerImage") or {}, f"{arn}.awsEcrContainerImage")
+    resource_id = string(resource.get("id"), f"{arn}.resource.id")
+    exact = True
+    if kind == ECR:
+        if image.get("repositoryName") and image.get("imageHash"):
+            resource_id = digest_id(image["repositoryName"], image["imageHash"], arn)
+        else:
+            exact = False  # Keep the finding, but do not infer identity from a tag.
+    return Asset(account, region, kind, resource_id), image, exact
+
+
+def workload_snapshot(path):
+    data = defaultdict(list)
+    keys = set()
+    if path is None:
+        return data
+    for row in export_rows(path, "workloads"):
+        kind = enum(row.get("resource_type"), ASSET_TYPES, "workload.resource_type")
+        resource_id = string(row.get("resource_id"), "workload.resource_id")
+        if kind == ECR:
+            repo, _, hashed = resource_id.partition("@")
+            digest_id(repo, hashed, "workload.resource_id")
+        asset = Asset(
+            string(row.get("account"), "workload.account"),
+            string(row.get("region"), "workload.region"),
+            kind,
+            resource_id,
+        )
+        name = string(row.get("workload"), "workload.workload")
+        key = asset, name
+        if key in keys:
+            raise InputError(f"{path}: duplicate workload mapping {key!r}")
+        keys.add(key)
+        data[asset].append(Workload(
+            name,
+            optional_string(row.get("owner"), "workload.owner"),
+            optional_string(row.get("change_target"), "workload.change_target"),
+            time(row.get("observed_at"), "workload.observed_at"),
+            optional_bool(row.get("deployed"), "workload.deployed"),
+            enum(row.get("exposure", "unknown"), {"public", "private", "unknown"}, "exposure"),
+            enum(row.get("environment", "unknown"), {"prod", "nonprod", "unknown"}, "environment"),
+            enum(row.get("criticality", "unknown"), {"crown_jewel", "standard", "unknown"}, "criticality"),
+            optional_bool(row.get("privileged"), "workload.privileged"),
+        ))
+    return data
+
+
+def kev_snapshot(path):
+    if path is None:
+        return set(), {"state": "not_provided"}
+    payload = read_json(path)
+    entries = set()
+    for row in rows(payload.get("vulnerabilities"), f"{path}:vulnerabilities"):
+        cve = string(row.get("cveID"), f"{path}:cveID").upper()
+        if not CVE.fullmatch(cve):
+            raise InputError(f"{path}: invalid CVE identifier")
+        entries.add(cve)
+    if not entries:
+        raise InputError(f"{path}: KEV catalog is empty")
+    count = payload.get("count")
+    if count is not None and (type(count) is not int or count != len(entries)):
+        raise InputError(f"{path}: KEV catalog count does not match unique entries")
+    return entries, {
+        "state": "loaded",
+        "entries": len(entries),
+        "catalog_version": payload.get("catalogVersion"),
+        "catalog_date_released": payload.get("dateReleased"),
+    }
+
+
+def epss_snapshot(path, now, max_age_days):
+    if path is None:
+        return {}, {"state": "not_provided"}
+    scores = {}
+    score_date = None
+    opener = gzip.open if path.suffix == ".gz" else Path.open
+    with opener(path, "rt", encoding="utf-8-sig", newline="") as stream:
+        first = stream.readline()
+        if first.startswith("#"):
+            match = re.search(r"(?:^|[,\s])score_date\s*:\s*(\d{4}-\d{2}-\d{2})", first)
+            if not match:
+                raise InputError(f"{path}: unrecognized EPSS metadata")
+            score_date = date.fromisoformat(match[1])
+        else:
+            stream.seek(0)
+        reader = csv.DictReader(stream)
+        if not {"cve", "epss"}.issubset(reader.fieldnames or ()):
+            raise InputError(f"{path}: EPSS CSV needs cve and epss columns")
+        state = "undated"
+        if score_date is not None:
+            age = now.date() - score_date
+            state = "future" if age.days < 0 else (
+                "stale" if age > timedelta(days=max_age_days) else "fresh"
+            )
+        for row in reader:
+            cve = string(row.get("cve"), f"{path}:{reader.line_num}.cve").upper()
+            value = number(row.get("epss"), 0, 1, f"{path}:{reader.line_num}.epss")
+            if not CVE.fullmatch(cve) or value is None or (cve in scores and scores[cve] != value):
+                raise InputError(f"{path}:{reader.line_num}: invalid or conflicting EPSS record")
+            scores[cve] = value
+    if not scores:
+        raise InputError(f"{path}: EPSS file is empty")
+    return (scores if state == "fresh" else {}), {
+        "state": state,
+        "score_date": score_date.isoformat() if score_date else None,
+        "entries": len(scores),
+    }
+
+
+def coverage_snapshot(paths, now, max_age):
+    if not paths:
+        return {"state": "not_provided"}
+    statuses = Counter()
+    fresh_active = total = 0
+    for path in paths:
+        for row in export_rows(path, "coveredResources"):
+            total += 1
+            status = obj(row.get("scanStatus") or {}, "coverage.scanStatus")
+            code = status.get("statusCode") or "UNKNOWN"
+            statuses[code] += 1
+            last_scan = optional_time(row.get("lastScannedAt"), "coverage.lastScannedAt")
+            fresh_active += code == "ACTIVE" and fresh(last_scan, now, max_age)
+    return {
+        "state": "scan_rows_only",
+        "reported_scan_rows": total,
+        "by_status": dict(sorted(statuses.items())),
+        "fresh_active_scan_rows": fresh_active,
+        "percent_covered": None,
+    }

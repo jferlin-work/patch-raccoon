@@ -1,0 +1,12 @@
+# Prior art and reuse decisions
+
+| Project | What it already does | Decision for Patch Raccoon |
+|---|---|---|
+| [LittleSeneca/inspector-triage](https://github.com/LittleSeneca/inspector-triage) | Closest match. Joins Inspector and ECS inventory, collects repo/host evidence, uses CISA KEV and EPSS, applies deterministic guardrails around an LLM assessment, and maintains a Jira queue. MIT. | Adopt the evidence-first approach. The documented OCI index versus child manifest issue is a real requirement for a future collector. If adding a ticket lifecycle, keep its principle of checking coverage before trusting a finding's disappearance. Our offline engine uses an explicit fix key, not a CVE/package consolidation key, and doesn't require an LLM or Jira. |
+| [CNCF Cartography](https://github.com/cartography-cncf/cartography) | Collects Inspector and AWS inventory into Neo4j. It has separate CVE metadata enrichment for KEV, EPSS, NVD, and SSVC. Apache-2.0. | Use exports from an existing graph as a candidate source of inventory. We adopted the idea of rejecting a KEV catalog whose declared count doesn't match the entries. Don't recreate the graph in this project. |
+| [AWS sample security finding denoiser](https://github.com/aws-samples/sample-security-finding-denoiser) | Ingests Security Hub findings, groups them, fetches live context, and uses AWS infrastructure including Bedrock to produce narratives and remediation guidance. | Useful reference for a future hosted workflow. Not a dependency for a repeatable local decision. |
+| [AWS vulnerability management pipeline](https://github.com/talhayilmaz-cybrsec/aws-vuln-management-pipeline) | Demonstrates an Inspector-to-Lambda pipeline with CVSS, KEV, EPSS, AWS deployment, and SNS reports. The README reports a single-host evaluation. | Useful counterexample to the idea that Inspector prioritization is new. Treat its reported environment results as its own, not performance evidence for Patch Raccoon. |
+
+The implementation is original. No code or bundled data were copied from these projects. Project source and output are separate from real Inspector exports.
+
+Technical references: [Inspector runtime semantics](https://docs.aws.amazon.com/inspector/latest/user/findings-understanding-runtime-reachability.html), [ECR deployment mapping](https://docs.aws.amazon.com/inspector/latest/user/scanning-ecr.html), [Cartography CVE enrichment semantics](https://docs.cartography.dev/modules/cve_metadata/index.html), and [FIRST daily EPSS format](https://www.first.org/epss/data).

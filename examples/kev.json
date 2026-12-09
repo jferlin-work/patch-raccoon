@@ -1,0 +1,12 @@
+{
+  "catalogVersion": "synthetic",
+  "dateReleased": "2026-12-09T19:00:00Z",
+  "vulnerabilities": [
+    {
+      "cveID": "CVE-2099-9000020"
+    },
+    {
+      "cveID": "CVE-2099-9000023"
+    }
+  ]
+}

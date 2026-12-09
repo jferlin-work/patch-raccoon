@@ -1,0 +1,24 @@
+{
+  "coveredResources": [
+    {
+      "resourceId": "i-00000000000000001",
+      "lastScannedAt": "2026-12-09T19:00:00Z",
+      "scanStatus": {
+        "statusCode": "ACTIVE"
+      }
+    },
+    {
+      "resourceId": "i-00000000000000002",
+      "lastScannedAt": "2026-12-01T19:00:00Z",
+      "scanStatus": {
+        "statusCode": "ACTIVE"
+      }
+    },
+    {
+      "resourceId": "i-00000000000000003",
+      "scanStatus": {
+        "statusCode": "INACTIVE"
+      }
+    }
+  ]
+}
