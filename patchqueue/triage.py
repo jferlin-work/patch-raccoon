@@ -7,7 +7,8 @@ from hashlib import sha256
 import json
 
 from .adapters import SEVERITIES, read_records
-from .inputs import coverage_snapshot, epss_snapshot, fresh, kev_snapshot, workload_snapshot
+from .inputs import coverage_snapshot, epss_snapshot, fresh, kev_snapshot
+from .inventory import Inventory
 
 P0, P1, P2, P3 = "P0_NOW", "P1_NEXT", "P2_VERIFY", "P3_PLAN"
 REVIEW_SEVERITIES = {"CRITICAL", "HIGH", "UNTRIAGED"}
@@ -208,23 +209,31 @@ def p2_review_reasons(queue):
     return dict(sorted(counts.items()))
 
 
-def run(*, findings, workloads, kev_path, epss_path, coverage, policy, max_finding_age_hours=None):
+def run(*, findings, workloads, kev_path, epss_path, coverage, policy, max_finding_age_hours=None, digest_map=None):
     timings = [] if max_finding_age_hours is not None else None
     records, diagnostics, scanner_files = read_records(
         findings, policy.as_of, policy.max_runtime_age_hours, timings,
     )
-    context = workload_snapshot(workloads)
+    inventory = Inventory.load(workloads, digest_map, policy.as_of)
+    context = inventory.by_asset
     kev, kev_meta = kev_snapshot(kev_path)
     epss, epss_meta = epss_snapshot(epss_path, policy.as_of, policy.max_epss_age_days)
     items = []
     base_keys = {}
-    matched_assets = set()
+    matched_assets, finding_assets, inexact = set(), set(), set()
     for record in records:
         asset = record.asset
+        if workloads is not None:
+            finding_assets.add(asset)
+            if digest_map is not None and not record.identity_exact:
+                inexact.add(asset)
         if record.identity_exact and asset in context:
             matched_assets.add(asset)
         for workload in (context.get(asset) if record.identity_exact else None) or [None]:
             item = evidence(record, workload, kev, kev_path is not None, epss, policy)
+            if workload and workload.identity_basis != "exact":
+                item["image_identity_basis"] = workload.identity_basis
+                item["requested_image_reference"] = workload.image_reference
             items.append(item)
         score = record.inspector_score
         base_keys[record.ref] = (-SEVERITIES[record.severity], -(score if score is not None else -1), record.ref)
@@ -234,11 +243,14 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy, max_findi
     urgent = {i["finding_ref"] for i in items if i["priority"] in {P0, P1}}
     diagnostics["distinct_findings_ranked"] = len(base_keys)
     diagnostics["evidence_rows"] = len(items)
-    diagnostics["workload_inventory_assets_matched"] = len(matched_assets)
-    diagnostics["workload_inventory_assets_unmatched"] = len(context) - len(matched_assets)
+    matched_requests, unmatched_requests = inventory.requested_counts(matched_assets)
+    diagnostics["workload_inventory_assets_matched"] = matched_requests
+    diagnostics["workload_inventory_assets_unmatched"] = unmatched_requests
     diagnostics["evidence_context_not_fresh"] = sum(i["context_state"] != "fresh" for i in items)
     diagnostics["evidence_epss_unknown"] = sum(i["epss"] is None for i in items)
     diagnostics["evidence_owner_unknown"] = sum(i["owner"] is None for i in items)
+    if workloads is not None:
+        diagnostics["finding_assets_without_workload_match"] = len(finding_assets - matched_assets)
     report = {
         "schema_version": 2,
         "policy": {**asdict(policy), "as_of": policy.as_of.isoformat()},
@@ -270,4 +282,6 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy, max_findi
                            for field in ("update_state", "collection_state")
                            if item[field] in {"stale", "future", "missing"}})
         report["diagnostics"]["finding_freshness_warnings"] = warnings
+    if digest_map is not None:
+        report["inventory_matching"] = inventory.report(matched_assets, finding_assets, inexact)
     return report

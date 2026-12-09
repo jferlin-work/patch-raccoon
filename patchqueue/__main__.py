@@ -50,6 +50,7 @@ def main(argv=None):
     source.add_argument("--demo", action="store_true", help="run synthetic examples from this checkout")
     parser.add_argument("--expect-total", type=int, help="expected distinct Inspector findings before filtering")
     parser.add_argument("--workloads", type=Path, help="local workload and ownership evidence JSON")
+    parser.add_argument("--digest-map", type=Path, help="local ECR index/tag to child manifest map")
     parser.add_argument("--kev", type=Path, help="local CISA KEV JSON catalog")
     parser.add_argument("--epss", type=Path, help="local FIRST daily EPSS CSV or CSV.GZ")
     parser.add_argument("--coverage", type=Path, action="append", default=[],
@@ -66,6 +67,8 @@ def main(argv=None):
                         help="detailed JSON (default), local text summary, or aggregate-only JSONL")
     parser.add_argument("--output", type=Path, help="write atomically to a local file; default: stdout")
     args = parser.parse_args(argv)
+    if args.digest_map and not args.workloads:
+        parser.error("--digest-map requires --workloads")
     if args.expect_total is not None and (args.expect_total < 0 or args.demo):
         parser.error("--expect-total requires Inspector input and a nonnegative count")
     if args.demo:
@@ -81,7 +84,7 @@ def main(argv=None):
     try:
         if args.demo:
             args.as_of = (demo / "as-of.txt").read_text(encoding="ascii").strip()
-        inputs = [*(args.findings or []), *args.coverage, args.workloads, args.kev, args.epss]
+        inputs = [*(args.findings or []), *args.coverage, args.workloads, args.kev, args.epss, args.digest_map]
         if args.findings_dir and args.output:
             output = args.output.resolve()
             if output.parent == args.findings_dir.resolve() and (
@@ -93,7 +96,7 @@ def main(argv=None):
         report = run(
             findings=Capture(args.findings_dir, args.expect_total) if args.findings_dir else args.findings,
             workloads=args.workloads, kev_path=args.kev, epss_path=args.epss,
-            coverage=args.coverage, max_finding_age_hours=args.max_finding_age_hours,
+            digest_map=args.digest_map, coverage=args.coverage, max_finding_age_hours=args.max_finding_age_hours,
             policy=Policy(
                 as_of=time(args.as_of, "--as-of") if args.as_of else datetime.now(UTC),
                 max_context_age_hours=args.max_context_age_hours,
