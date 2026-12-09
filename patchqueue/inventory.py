@@ -1,0 +1,208 @@
+"""Bind local workload observations to immutable assets without guessing a platform."""
+
+from collections import defaultdict
+from dataclasses import asdict, dataclass, replace
+
+from .inputs import (
+    ECR, Asset, InputError, complete_rows, digest_id, inventory_asset, obj,
+    optional_string, read_json, rows, string, time, workload_entries,
+)
+
+
+MEDIA_TYPES = {
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+}
+
+
+def scoped_image(row, repository, digest):
+    return Asset(string(row.get("account"), "image.account"), string(row.get("region"), "image.region"),
+                 ECR, digest_id(repository, digest, "image"))
+
+
+def platform(value):
+    if value is None:
+        return None
+    data = obj(value, "platform")
+    os_name = string(data.get("os"), "platform.os")
+    architecture = string(data.get("architecture"), "platform.architecture")
+    # We do not implement Windows build compatibility, OS features, or CPU feature matching.
+    if os_name != "linux" or architecture == "unknown" or set(data) - {"os", "architecture", "variant"}:
+        return None
+    return os_name, architecture, optional_string(data.get("variant"), "platform.variant")
+
+
+@dataclass
+class DigestMap:
+    indexes: dict
+    tags: dict
+    artifacts: set
+
+    @classmethod
+    def load(cls, path, as_of):
+        doc = read_json(path)
+        if doc.get("format") != "patch-raccoon/digest-map/v1":
+            raise InputError("digest map: unsupported format")
+        indexes, tags, artifacts = {}, {}, set()
+        for row in complete_rows(doc, "images", path):
+            repo = string(row.get("repository"), "image.repository")
+            index = scoped_image(row, repo, row.get("index_digest"))
+            at = time(row.get("observed_at"), "image.observed_at")
+            children, skipped = {}, set()
+            for entry in rows(row.get("manifests"), "image.manifests"):
+                annotations = obj(entry.get("annotations", {}), "manifest.annotations")
+                child = scoped_image(row, repo, entry.get("digest"))
+                raw_platform = obj(entry.get("platform", {}), "manifest.platform")
+                if ("artifactType" in entry or
+                        (raw_platform.get("os"), raw_platform.get("architecture")) == ("unknown", "unknown") or
+                        annotations.get("vnd.docker.reference.type") == "attestation-manifest"):
+                    skipped.add(child)
+                    continue
+                if entry.get("mediaType") not in MEDIA_TYPES:
+                    raise InputError("digest map: expected direct OCI or Docker image manifests")
+                if child == index:
+                    raise InputError("digest map: child equals parent index")
+                hint = platform(entry.get("platform"))
+                if child in children and children[child] != hint:
+                    raise InputError("digest map: conflicting platforms for one child")
+                children[child] = hint
+            if at > as_of:
+                continue
+            if index in indexes and indexes[index] != children:
+                raise InputError("digest map: conflicting immutable index contents")
+            indexes[index] = children
+            artifacts.update(skipped)
+            tag = optional_string(row.get("tag"), "image.tag")
+            if tag:
+                key = index.account, index.region, repo, tag, at
+                if key in tags and tags[key] != index:
+                    raise InputError("digest map: two targets for the same tag observation")
+                tags[key] = index
+        if any(set(children) & artifacts for children in indexes.values()):
+            raise InputError("digest map: digest marked as both image and artifact")
+        return cls(indexes, tags, artifacts)
+
+    def resolve(self, row, workload):
+        tagged = "tag" in row or "repository" in row
+        runtime = row.get("running_digest")
+        if tagged:
+            if "resource_id" in row:
+                raise InputError("workload: use either repository/tag or resource_id")
+            repository = string(row.get("repository"), "workload.repository")
+            tag = string(row.get("tag"), "workload.tag")
+            account = string(row.get("account"), "workload.account")
+            region = string(row.get("region"), "workload.region")
+            requested = Asset(account, region, ECR, f"{repository}:{tag}")
+            if runtime is not None:
+                # A running manifest digest identifies the child even after its tag moves.
+                observed = scoped_image(row, repository, runtime)
+                if observed in self.artifacts:
+                    return requested, None, "running_digest_is_artifact", ()
+                if observed in self.indexes:
+                    return requested, None, "running_digest_is_index", ()
+                return requested, observed, "observed_child", ()
+            if row.get("image_resolved_at") is None:
+                return requested, None, "tag_resolution_time_missing", ()
+            at = time(row["image_resolved_at"], "workload.image_resolved_at")
+            if at > workload.observed_at:
+                return requested, None, "tag_resolution_after_workload_observation", ()
+            index = self.tags.get((account, region, repository, tag, at))
+            if index is None:
+                return requested, None, "tag_observation_not_in_map", ()
+        else:
+            requested = index = inventory_asset(row, "workload")
+            repository = index.id.split("@", 1)[0]
+            if index in self.artifacts:
+                return requested, None, "requested_digest_is_artifact", ()
+            if index not in self.indexes:
+                if runtime is not None and scoped_image(row, repository, runtime) != index:
+                    return requested, None, "index_membership_unverified", ()
+                return requested, index, "exact", ()
+
+        children = self.indexes[index]
+        if runtime is not None:
+            observed = scoped_image(row, repository, runtime)
+            if observed in children:
+                return requested, observed, "observed_child", ()
+            return requested, None, "running_digest_outside_index", tuple(children)
+
+        selected = platform(row.get("platform"))
+        possible = []
+        for asset, child_platform in children.items():
+            if selected is None or child_platform is None:
+                possible.append(asset)
+            elif child_platform[:2] == selected[:2] and (
+                selected[2] is None or child_platform[2] is None or child_platform[2] == selected[2]
+            ):
+                possible.append(asset)
+        if not possible:
+            return requested, None, "no_compatible_child", ()
+        if selected is None:
+            return requested, None, "workload_platform_unresolved", tuple(possible)
+        if len(possible) == 1:
+            only = children[possible[0]]
+            if only is not None and (only[2] is None or only[2] == selected[2]):
+                return requested, possible[0], "platform_child", ()
+        return requested, None, "platform_child_ambiguous", tuple(possible)
+
+
+@dataclass
+class Inventory:
+    by_asset: dict
+    # Rows retain requested identities even when more than one selector resolves to an asset.
+    bindings: list
+
+    @classmethod
+    def load(cls, path, digest_map, as_of):
+        mapping = DigestMap.load(digest_map, as_of) if digest_map is not None else None
+        by_asset = defaultdict(list)
+        bindings, keys = [], set()
+        for row, workload in workload_entries(path):
+            if mapping is not None and row.get("resource_type") == ECR:
+                requested, target, reason, candidates = mapping.resolve(row, workload)
+            else:
+                requested = target = inventory_asset(row, "workload")
+                reason, candidates = "exact", ()
+            key = target or requested, workload.name
+            if key in keys:
+                raise InputError("duplicate workload mapping for the same asset and workload")
+            keys.add(key)
+            if target is not None:
+                if reason != "exact":
+                    workload = replace(workload, identity_basis=reason, image_reference=requested.id)
+                by_asset[target].append(workload)
+            if mapping is not None:
+                bindings.append((requested, workload.name, target, reason, candidates))
+        return cls(by_asset, bindings)
+
+    def requested_counts(self, matched):
+        if not self.bindings:
+            return len(matched), len(self.by_asset) - len(matched)
+        requested_assets = set()
+        matched_requests = set()
+        for requested, _, target, _, _ in self.bindings:
+            requested_assets.add(requested)
+            if target in matched:
+                matched_requests.add(requested)
+        return len(matched_requests), len(requested_assets - matched_requests)
+
+    def report(self, matched, finding_assets, inexact):
+        pending, possibilities = [], set()
+        for requested, workload, target, reason, candidates in self.bindings:
+            if target in matched:
+                continue
+            possibilities.update(candidates)
+            pending.append({
+                "requested_asset": asdict(requested), "workload": workload,
+                "reason": "no_ranked_finding_for_asset" if target is not None else reason,
+                "possible_children": sorted(asset.id for asset in candidates),
+            })
+        without_match = []
+        for asset in sorted(finding_assets - matched):
+            reason = "no_workload_row"
+            if asset in possibilities:
+                reason = "possible_index_child"
+            elif asset in inexact:
+                reason = "finding_identity_unverified"
+            without_match.append({"asset": asdict(asset), "reason": reason})
+        return {"unmatched_workloads": pending, "unmatched_finding_assets": without_match}

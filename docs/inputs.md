@@ -37,7 +37,7 @@ Use JSON files in AWS CLI `inspector2 list-findings` and `inspector2 list-covera
 | `exposure` | `public`, `private`, or `unknown`. Confirm via ingress and network configuration. A public IP or a Dockerfile is not enough. |
 | `criticality` | `crown_jewel`, `standard`, or `unknown`. Use an approved service registry or owner review. |
 
-ECR multi-architecture manifest/index mapping and cross-account pulls should be normalized before producing these rows. Do not map a tag, guess the newest image, or substitute the ECS/EKS workload account for the scanner's account. If the Inspector finding doesn't expose both repository and digest, the finding is retained with an unmapped-identity reason.
+For ECR multi-architecture images, use the optional [offline digest map](digest-map.md) to resolve an index or a deployment-time tag to a platform manifest. Supply the ECR registry account for cross-account pulls. If the Inspector finding doesn't expose both repository and digest, the finding is retained with an unmapped-identity reason.
 
 For Inspector OS packages, grouping across assets requires matching package architecture. A recognized language package manager can group observations without architecture when the package path identifies the same manifest or binary. A path change, different owner or different rollout target requires separate actions. Explicit no-fix spellings such as `NotAvailable`, `NOT_AVAILABLE` and `not available` produce MITIGATE with a null fix. A missing candidate version on its own can produce VERIFY_FIX. A PARTIAL finding may yield different actions for its individual packages.
 

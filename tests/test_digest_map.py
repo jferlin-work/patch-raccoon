@@ -1,0 +1,162 @@
+"""Synthetic ECR platform selection through the normal CLI."""
+
+from contextlib import redirect_stdout
+from copy import deepcopy
+from io import StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from make_demo import ECR, T, finding, target
+from patchqueue.__main__ import main
+from patchqueue.inputs import InputError, time
+from patchqueue.inventory import DigestMap
+
+INDEX, AMD, ARM, ATTEST, NEXT = ["sha256:" + letter * 64 for letter in "abcde"]
+REPO = "example-image"
+LATER = "2026-12-10T12:00:00Z"
+OCI = "application/vnd.oci.image.manifest.v1+json"
+AMD64 = {"os": "linux", "architecture": "amd64"}
+ARM64 = {"os": "linux", "architecture": "arm64", "variant": "v8"}
+
+
+class DigestMapTest(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.workload = target(f"{REPO}@{INDEX}", "synthetic-workload", kind=ECR, exposure="public")
+        self.images = [{
+            "account": self.workload["account"], "region": self.workload["region"],
+            "repository": REPO, "index_digest": INDEX, "tag": "release", "observed_at": T,
+            "manifests": [
+                {"digest": AMD, "mediaType": OCI, "platform": AMD64},
+                {"digest": ARM, "mediaType": OCI, "platform": ARM64},
+                {"digest": ATTEST, "mediaType": OCI, "platform": {"os": "unknown", "architecture": "unknown"},
+                 "annotations": {"vnd.docker.reference.type": "attestation-manifest"}},
+            ],
+        }]
+        self.findings = [finding(i, f"{REPO}@{digest}", kind=ECR, severity="CRITICAL")
+                         for i, digest in enumerate((AMD, ARM), 1)]
+
+    def write(self, name, value):
+        path = self.root / name
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return path
+
+    def run_cli(self, rows, *, fmt="json", at=T):
+        source = self.write("findings.json", {"findings": self.findings})
+        mapping = self.write("map.json", {"format": "patch-raccoon/digest-map/v1", "images": self.images})
+        workloads = self.write("work.json", {"workloads": rows})
+        stream = StringIO()
+        with redirect_stdout(stream):
+            main(["--digest-map", str(mapping), "--findings", str(source), "--workloads",
+                  str(workloads), "--as-of", at, "--format", fmt])
+        return json.loads(stream.getvalue())
+
+    def tag_row(self, **extra):
+        row = dict(self.workload, repository=REPO, tag="release", **extra)
+        del row["resource_id"]
+        return row
+
+    def test_index_selects_compatible_child_and_preserves_sibling(self):
+        result = self.run_cli([dict(self.workload, platform=AMD64)])
+        urgent, verify = result["queue"]
+        selected = urgent["evidence"][0]
+        self.assertEqual(selected["asset"]["id"], f"{REPO}@{AMD}")
+        self.assertEqual(selected["image_identity_basis"], "platform_child")
+        self.assertEqual(selected["requested_image_reference"], f"{REPO}@{INDEX}")
+        self.assertEqual((urgent["priority"], verify["priority"]), ("P1_NEXT", "P2_VERIFY"))
+        self.assertIsNone(verify["owner"])
+        self.assertEqual(result["diagnostics"]["finding_assets_without_workload_match"], 1)
+        unresolved = result["inventory_matching"]
+        self.assertEqual(unresolved["unmatched_workloads"], [])
+        self.assertEqual(unresolved["unmatched_finding_assets"][0]["asset"]["id"], f"{REPO}@{ARM}")
+
+    def test_unknown_platform_possible_only_and_attestation_excluded(self):
+        result = self.run_cli([self.workload])
+        self.assertEqual(result["diagnostics"]["workload_inventory_assets_matched"], 0)
+        self.assertEqual(result["diagnostics"]["workload_inventory_assets_unmatched"], 1)
+        self.assertTrue(all(group["owner"] is None for group in result["queue"]))
+        report = result["inventory_matching"]
+        row, = report["unmatched_workloads"]
+        self.assertEqual(row["reason"], "workload_platform_unresolved")
+        self.assertEqual(set(row["possible_children"]), {f"{REPO}@{AMD}", f"{REPO}@{ARM}"})
+        self.assertEqual({i["reason"] for i in report["unmatched_finding_assets"]}, {"possible_index_child"})
+
+    def test_incomplete_platform_and_ambiguous_variants_do_not_elevate(self):
+        row = dict(self.workload, platform={"os": "linux", "architecture": "arm64"})
+        result = self.run_cli([row])
+        self.assertEqual(result["inventory_matching"]["unmatched_workloads"][0]["reason"], "platform_child_ambiguous")
+        self.images[0]["manifests"].append({"digest": NEXT, "mediaType": OCI})
+        result = self.run_cli([dict(self.workload, platform=AMD64)])
+        self.assertTrue(all(group["owner"] is None for group in result["queue"]))
+
+    def test_tag_uses_resolution_at_pull_and_never_uses_other_scopes(self):
+        self.images.append(dict(self.images[0], index_digest=NEXT, tag="release", observed_at=LATER,
+                                manifests=[self.images[0]["manifests"][1]]))
+        row = self.tag_row(platform=AMD64, image_resolved_at=T)
+        row["observed_at"] = LATER
+        result = self.run_cli([row], at=LATER)
+        self.assertEqual(result["queue"][0]["evidence"][0]["asset"]["id"], f"{REPO}@{AMD}")
+        for patch, reason in [
+            ({"account": "222222222222"}, "tag_observation_not_in_map"),
+            ({"region": "us-west-1"}, "tag_observation_not_in_map"),
+            ({"image_resolved_at": None}, "tag_resolution_time_missing"),
+            ({"image_resolved_at": LATER}, "no_compatible_child"),
+        ]:
+            with self.subTest(patch=patch):
+                result = self.run_cli([{**row, **patch}], at=LATER)
+                self.assertEqual(result["inventory_matching"]["unmatched_workloads"][0]["reason"], reason)
+                self.assertTrue(all(group["owner"] is None for group in result["queue"]))
+
+    def test_observed_child_overrides_tag_and_stale_platform_hint(self):
+        result = self.run_cli([self.tag_row(running_digest=ARM, platform=AMD64)])
+        self.assertEqual(result["queue"][0]["evidence"][0]["image_identity_basis"], "observed_child")
+        self.assertEqual(result["queue"][0]["evidence"][0]["asset"]["id"], f"{REPO}@{ARM}")
+        index_conflict = self.run_cli([dict(self.workload, running_digest=NEXT)])
+        self.assertEqual(index_conflict["inventory_matching"]["unmatched_workloads"][0]["reason"],
+                         "running_digest_outside_index")
+        artifact = self.run_cli([self.tag_row(running_digest=ATTEST)])
+        self.assertEqual(artifact["inventory_matching"]["unmatched_workloads"][0]["reason"], "running_digest_is_artifact")
+
+    def test_two_owners_are_separate_and_reports_do_not_leak_to_metrics(self):
+        first = dict(self.workload, platform=AMD64)
+        second = dict(self.workload, platform=AMD64, workload="second-workload", owner="second-team")
+        result = self.run_cli([first, second])
+        self.assertEqual({g["owner"] for g in result["queue"] if g["priority"] == "P1_NEXT"},
+                         {first["owner"], second["owner"]})
+        metric = self.run_cli([self.workload], fmt="metrics-jsonl")
+        self.assertNotIn("inventory_matching", metric)
+        self.assertNotIn(REPO, json.dumps(metric))
+
+    def test_counters_count_requested_references_before_resolving_children(self):
+        rows = [
+            dict(self.workload, platform=AMD64),
+            self.tag_row(running_digest=AMD, workload="another-workload"),
+        ]
+        # The same requested index can have an unresolved workload and a matched one.
+        rows.append(dict(self.workload, workload="unknown-platform-workload"))
+        result = self.run_cli(rows)
+        diagnostics = result["diagnostics"]
+        self.assertEqual(diagnostics["workload_inventory_assets_matched"], 2)
+        self.assertEqual(diagnostics["workload_inventory_assets_unmatched"], 0)
+        self.assertEqual(diagnostics["finding_assets_without_workload_match"], 1)
+        pending, = result["inventory_matching"]["unmatched_workloads"]
+        self.assertEqual(pending["workload"], "unknown-platform-workload")
+
+    def test_inconsistent_map_rejected_and_future_tag_not_used(self):
+        self.images.append(deepcopy(self.images[0]))
+        self.images[-1]["index_digest"] = NEXT
+        path = self.write("map.json", {"format": "patch-raccoon/digest-map/v1", "images": self.images})
+        with self.assertRaisesRegex(InputError, "two targets"):
+            DigestMap.load(path, time(LATER, "as_of"))
+        self.images = [dict(self.images[0], observed_at=LATER)]
+        result = self.run_cli([self.tag_row(image_resolved_at=T, platform=AMD64)])
+        self.assertEqual(result["inventory_matching"]["unmatched_workloads"][0]["reason"], "tag_observation_not_in_map")
+
+    def test_exact_target_without_ranked_finding_has_specific_reason(self):
+        result = self.run_cli([dict(self.workload, resource_id=f"{REPO}@{NEXT}")])
+        self.assertEqual(result["inventory_matching"]["unmatched_workloads"][0]["reason"],
+                         "no_ranked_finding_for_asset")

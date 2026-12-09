@@ -35,7 +35,7 @@ python3 -m patchqueue \
   --output private/queue.json
 ```
 
-For a paginated Inspector capture, use `--findings-dir private/capture --expect-total N` with an independently obtained count for the same scope. The [collection guide](docs/collection.md) covers the optional AWS CLI collector and verified offline replay. Repeat `--findings` to read multiple complete sources or regional exports. For Inspector, `--coverage` optionally reads complete `list-coverage` exports. [See the input formats and workload example](docs/inputs.md).
+For a paginated Inspector capture, use `--findings-dir private/capture --expect-total N` with an independently obtained count for the same scope. The [collection guide](docs/collection.md) covers the optional AWS CLI collector and verified offline replay. For multi-platform ECR images, pair `--workloads` with the [offline digest map](docs/digest-map.md). Unresolved platforms stay visible for review. Repeat `--findings` to read multiple complete sources or regional exports. For Inspector, `--coverage` optionally reads complete `list-coverage` exports. [See the input formats and workload example](docs/inputs.md).
 
 | Output | Use it for |
 |---|---|

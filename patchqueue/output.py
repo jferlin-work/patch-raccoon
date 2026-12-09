@@ -48,6 +48,8 @@ def summary(report, out):
             f"{key}={count}" for key, count in reasons.items()
         ), file=out)
     exclusions = report["diagnostics"]
+    if "finding_assets_without_workload_match" in exclusions:
+        print(f"{exclusions['finding_assets_without_workload_match']} ranked assets without a matching workload row.", file=out)
     for key, unit in (("excluded_closed", "findings"), ("excluded_suppressed", "findings"),
                       ("excluded_finding_type", "findings"), ("excluded_resource_type", "resources")):
         if exclusions.get(key):

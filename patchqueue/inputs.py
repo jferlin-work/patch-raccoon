@@ -7,7 +7,7 @@ import math
 import re
 import stat
 from itertools import chain
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -46,6 +46,8 @@ class Workload:
     environment: str
     criticality: str
     privileged: bool | None
+    identity_basis: str = "exact"
+    image_reference: str | None = None
 
 
 def obj(value, label):
@@ -276,19 +278,12 @@ def inventory_asset(row, label):
     return Asset(account, region, kind, resource_id)
 
 
-def workload_snapshot(path):
-    data = defaultdict(list)
-    keys = set()
+def workload_entries(path):
     if path is None:
-        return data
+        return
     for row in export_rows(path, "workloads"):
-        asset = inventory_asset(row, "workload")
         name = string(row.get("workload"), "workload.workload")
-        key = asset, name
-        if key in keys:
-            raise InputError(f"{path}: duplicate workload mapping {key!r}")
-        keys.add(key)
-        data[asset].append(Workload(
+        yield row, Workload(
             name,
             optional_string(row.get("owner"), "workload.owner"),
             optional_string(row.get("change_target"), "workload.change_target"),
@@ -298,8 +293,7 @@ def workload_snapshot(path):
             enum(row.get("environment", "unknown"), {"prod", "nonprod", "unknown"}, "environment"),
             enum(row.get("criticality", "unknown"), {"crown_jewel", "standard", "unknown"}, "criticality"),
             optional_bool(row.get("privileged"), "workload.privileged"),
-        ))
-    return data
+        )
 
 
 def kev_snapshot(path):
