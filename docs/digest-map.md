@@ -41,6 +41,8 @@ Retain platform variants and annotation fields. The reader ignores declared arti
 
 ## Describe the workload reference
 
+An exact ECR `resource_id` works without a digest map. If a row also supplies `repository`, `tag`, `platform`, `running_digest` or `image_resolved_at`, pass `--digest-map` so the CLI checks the selector before assigning a workload. Conflicting roles for one digest within the same registry scope invalidate the map. On failure the CLI preserves an existing output file.
+
 Keep the normal workload metadata. On an ECR row, choose one of these shapes.
 
 | What the workload can establish | Fields to supply |

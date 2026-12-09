@@ -1,6 +1,6 @@
 """Synthetic ECR platform selection through the normal CLI."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from io import StringIO
 import json
@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from make_demo import ECR, T, finding, target
+from make_demo import ECR, STALE, T, finding, target
 from patchqueue.__main__ import main
 from patchqueue.inputs import InputError, time
 from patchqueue.inventory import DigestMap
@@ -45,20 +45,67 @@ class DigestMapTest(unittest.TestCase):
         path.write_text(json.dumps(value), encoding="utf-8")
         return path
 
-    def run_cli(self, rows, *, fmt="json", at=T):
+    def run_cli(self, rows, *, fmt="json", at=T, with_map=True, output=None):
         source = self.write("findings.json", {"findings": self.findings})
         mapping = self.write("map.json", {"format": "patch-raccoon/digest-map/v1", "images": self.images})
         workloads = self.write("work.json", {"workloads": rows})
         stream = StringIO()
+        args = ["--findings", str(source), "--workloads", str(workloads), "--as-of", at, "--format", fmt]
+        if with_map:
+            args.extend(["--digest-map", str(mapping)])
+        if output is not None:
+            args.extend(["--output", str(output)])
         with redirect_stdout(stream):
-            main(["--digest-map", str(mapping), "--findings", str(source), "--workloads",
-                  str(workloads), "--as-of", at, "--format", fmt])
-        return json.loads(stream.getvalue())
+            main(args)
+        return json.loads(output.read_text(encoding="utf-8") if output is not None else stream.getvalue())
 
     def tag_row(self, **extra):
         row = dict(self.workload, repository=REPO, tag="release", **extra)
         del row["resource_id"]
         return row
+
+    def test_extended_selectors_require_map_and_preserve_previous_output(self):
+        exact = dict(self.workload, resource_id=f"{REPO}@{AMD}")
+        destination = self.root / "last-good.json"
+        good = self.run_cli([exact], with_map=False, output=destination)
+        self.assertEqual(good["queue"][0]["owner"], exact["owner"])
+        for selector in ({"running_digest": ARM}, {"platform": AMD64},
+                         {"tag": "release"}, {"repository": REPO}, {"image_resolved_at": T}):
+            with self.subTest(selector=selector):
+                error = StringIO()
+                with redirect_stderr(error), self.assertRaises(SystemExit) as raised:
+                    self.run_cli([{**exact, **selector}], with_map=False, output=destination)
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn("require --digest-map", error.getvalue())
+                self.assertEqual(json.loads(destination.read_text(encoding="utf-8")), good)
+
+    def test_digest_roles_are_disjoint_across_map_entries(self):
+        original = self.images[0]
+        for index, children in (
+            (AMD, [original["manifests"][1]]),  # runnable child is also an index
+            (ATTEST, [original["manifests"][1]]),  # artifact is also an index
+            (NEXT, [dict(original["manifests"][2], digest=AMD)]),  # child is also an artifact
+        ):
+            with self.subTest(index=index):
+                self.images = [original, dict(original, index_digest=index, tag="other", manifests=children)]
+                error = StringIO()
+                with redirect_stderr(error), self.assertRaises(SystemExit) as raised:
+                    self.run_cli([dict(self.workload, platform=AMD64)])
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn("contradictory", error.getvalue())
+
+    def test_resolved_child_uses_workload_freshness_and_deployment(self):
+        for fields, expected_state in (({"observed_at": STALE}, "stale"), ({"deployed": None}, "fresh")):
+            with self.subTest(fields=fields):
+                row = dict(self.workload, platform=AMD64, **fields)
+                result = self.run_cli([row])
+                evidence = next(e for group in result["queue"] for e in group["evidence"]
+                                if e["asset"]["id"] == f"{REPO}@{AMD}")
+                self.assertEqual(evidence["context_state"], expected_state)
+                self.assertEqual(evidence["priority"], "P2_VERIFY")
+                self.assertFalse(evidence["workload_live_confirmed"])
+                if expected_state == "stale":
+                    self.assertIsNone(evidence["owner"])
 
     def test_index_selects_compatible_child_and_preserves_sibling(self):
         result = self.run_cli([dict(self.workload, platform=AMD64)])

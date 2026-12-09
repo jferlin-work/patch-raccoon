@@ -9,6 +9,7 @@ from .inputs import (
 )
 
 
+ECR_SELECTORS = {"repository", "tag", "platform", "running_digest", "image_resolved_at"}
 MEDIA_TYPES = {
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
@@ -78,8 +79,9 @@ class DigestMap:
                 if key in tags and tags[key] != index:
                     raise InputError("digest map: two targets for the same tag observation")
                 tags[key] = index
-        if any(set(children) & artifacts for children in indexes.values()):
-            raise InputError("digest map: digest marked as both image and artifact")
+        non_runnable = indexes.keys() | artifacts
+        if indexes.keys() & artifacts or any(not non_runnable.isdisjoint(children) for children in indexes.values()):
+            raise InputError("digest map: contradictory index, runnable image or artifact roles")
         return cls(indexes, tags, artifacts)
 
     def resolve(self, row, workload):
@@ -161,6 +163,8 @@ class Inventory:
             if mapping is not None and row.get("resource_type") == ECR:
                 requested, target, reason, candidates = mapping.resolve(row, workload)
             else:
+                if row.get("resource_type") == ECR and ECR_SELECTORS.intersection(row):
+                    raise InputError("ECR workload image selectors require --digest-map")
                 requested = target = inventory_asset(row, "workload")
                 reason, candidates = "exact", ()
             key = target or requested, workload.name
