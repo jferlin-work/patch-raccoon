@@ -91,6 +91,52 @@ def fresh(value, now, max_age):
     return value is not None and now - max_age <= value <= now
 
 
+@dataclass
+class FindingTimes:
+    """Bounded timing evidence for one input file or one validated capture."""
+    source: str
+    newest: datetime | None = None
+    completed: datetime | None = None
+    rows_seen: int = 0
+    missing: int = 0
+
+    def observe(self, findings):
+        for row in rows(findings, "findings"):
+            self.rows_seen += 1
+            updated = optional_time(row.get("updatedAt"), "finding.updatedAt")
+            if updated is None:
+                self.missing += 1
+            elif self.newest is None or updated > self.newest:
+                self.newest = updated
+
+    def report(self, now, max_hours):
+        if self.source != "inspector":
+            return {"source": self.source, "update_state": "not_applicable", "collection_state": "not_applicable"}
+
+        def age_hours(stamp):
+            return (now - stamp).total_seconds() / 3600 if stamp is not None else None
+
+        def classify(hours, absent):
+            if hours is None:
+                return absent
+            if hours < 0:
+                return "future"
+            return "stale" if hours > max_hours else "fresh"
+
+        update_age = age_hours(self.newest)
+        capture_age = age_hours(self.completed)
+        return {
+            "source": self.source,
+            "update_age_hours": update_age,
+            "update_state": classify(update_age, "missing" if self.rows_seen else "empty"),
+            "newest_updated_at": self.newest.isoformat() if self.newest else None,
+            "missing_updated_at": self.missing,
+            "collection_age_hours": capture_age,
+            "collection_state": classify(capture_age, "unknown"),
+            "completed_at": self.completed.isoformat() if self.completed else None,
+        }
+
+
 def number(value, low, high, label):
     if value is None:
         return None

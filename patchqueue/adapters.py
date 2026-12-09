@@ -7,8 +7,10 @@ from hashlib import sha256
 import json
 from typing import NamedTuple
 
+from .pages import Capture
+
 from .inputs import (
-    AWS_TYPES, CVE, DIGEST, EC2, ECR, Asset, InputError, complete_rows, enum, fresh,
+    AWS_TYPES, CVE, DIGEST, EC2, ECR, Asset, FindingTimes, InputError, complete_rows, enum, fresh,
     inspector_snapshot, inventory_asset, number, obj, optional_string, optional_time,
     read_json, resource_asset, rows, string,
 )
@@ -232,7 +234,26 @@ def trivy_records(path, document):
             yield Record("trivy", ref, asset, exact, advisory, keyed_cves(advisory), severity, package)
 
 
-def read_records(paths, now, runtime_hours):
+def read_records(paths, now, runtime_hours, timings=None):
+    if isinstance(paths, Capture):
+        diagnostics = Counter()
+        records = []
+        page_count = 0
+        timing = None
+        if timings is not None:
+            timing = FindingTimes("inspector")
+            timings.append(timing)
+        for path, findings in paths.pages(timing):
+            if timing is not None:
+                timing.observe(findings)
+            page_count += 1
+            records.extend(inspector_records(
+                [(path, {"findings": findings})], diagnostics, now, timedelta(hours=runtime_hours),
+            ))
+        diagnostics["capture_pages_verified"] = page_count
+        diagnostics["capture_distinct_findings"] = diagnostics["input_findings"]
+        return records, diagnostics, {"inspector": page_count}
+
     aws_exports, records = [], {}
     diagnostics = Counter()
     sources = Counter()
@@ -247,11 +268,17 @@ def read_records(paths, now, runtime_hours):
             candidates = trivy_records(path, document)
             kind = "trivy"
         elif "findings" in document:
+            if timings is not None:
+                timing = FindingTimes("inspector")
+                timing.observe(document["findings"])
+                timings.append(timing)
             aws_exports.append((path, document))
             sources["inspector"] += 1
             continue
         else:
             raise InputError(f"{path}: not Inspector findings, Trivy v2 JSON, or Patch Raccoon v1")
+        if timings is not None:
+            timings.append(FindingTimes(kind))
         sources[kind] += 1
         for record in candidates:
             diagnostics["input_findings"] += 1

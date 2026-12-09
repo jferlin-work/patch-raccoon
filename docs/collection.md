@@ -1,0 +1,79 @@
+# Collect Inspector findings on a private runner
+
+The optional collector calls AWS CLI v2 using its normal credential chain. The ranking CLI only reads local files. Run collection on an authorized workstation or private runner, from the repository root, with a short-lived IAM Identity Center session or workload role. The collector needs `inspector2:ListFindings`. A separate identity obtaining an Inspector aggregation also needs `inspector2:ListFindingAggregations`. Give the ranking process only filesystem access to the captured inputs. Keep CLI history and shell tracing disabled during collection. [AWS CLI authentication](https://docs.aws.amazon.com/cli/latest/userguide/cli-chap-authentication.html) · [Inspector permissions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_inspector2.html)
+
+## 1. Choose the scope and an independent count
+
+Save the exact Inspector `filterCriteria` object in `private/filters.json`. The collector requires this file and a region. An empty object explicitly requests the provider's default scope for the caller. With a delegated administrator, that scope may include multiple accounts. Use an explicit `awsAccountId` filter when the pilot is limited to one account. This example selects active package findings.
+
+```sh
+umask 077
+mkdir -p private/runs
+cat > private/filters.json <<'JSON'
+{
+  "findingStatus": [{"comparison": "EQUALS", "value": "ACTIVE"}],
+  "findingType": [{"comparison": "EQUALS", "value": "PACKAGE_VULNERABILITY"}]
+}
+JSON
+```
+
+Set `EXPECTED_TOTAL` to the independently observed number of distinct Inspector findings for the same identity, region, accounts, statuses, types and filters. Zero is valid for a verified empty scope. For an equivalent Inspector finding-type aggregation, use all response pages and the matching `severityCounts.all` or severity-specific count across the intended accounts. Some filters available on ListFindings cannot be expressed by ListFindingAggregations. Obtain a separately verified scoped count or narrow the pilot to a scope the aggregation supports. Deriving the expected count by counting the pages just pulled defeats this check. [ListFindings](https://docs.aws.amazon.com/inspector/v2/APIReference/API_ListFindings.html) · [ListFindingAggregations](https://docs.aws.amazon.com/inspector/v2/APIReference/API_ListFindingAggregations.html) · [SeverityCounts](https://docs.aws.amazon.com/inspector/v2/APIReference/API_SeverityCounts.html)
+
+## 2. Collect and rank
+
+Set `AWS_REGION` to the region for the count. Use an already authenticated session. The destination must be new, under an existing private parent. Keep all outputs on private storage and use aggregate output locally when only counts are needed.
+
+```sh
+set -eu
+umask 077
+: "${AWS_REGION:?set the collection region}"
+: "${EXPECTED_TOTAL:?set the independently verified count}"
+RUN="private/runs/$(date -u +%Y%m%dT%H%M%SZ)"
+python3 -m contrib.collect_inspector \
+  --region "$AWS_REGION" --filters private/filters.json \
+  --expect-total "$EXPECTED_TOTAL" --destination "$RUN"
+python3 -m patchqueue --findings-dir "$RUN" --expect-total "$EXPECTED_TOTAL" \
+  --output "$RUN.queue.json"
+```
+
+The collector asks for one native service page at a time with a fixed region and filters. The reader checks the region and account in each finding ARN and enforces an explicit EQUALS-only account allowlist. Other filters are recorded as requested and evaluated by Inspector. The default collection limits are 10,000 pages and a 3,600-second AWS request budget. Set `--max-pages` and `--timeout-seconds` to suit the private runner. It passes opaque continuation tokens in a private temporary request file. The manifest records the collection interval, independent expected total, ordered filenames, raw page SHA-256 digests, and digests linking requests to the preceding responses. Its format is `patch-raccoon/inspector-pages/v1`. Token linkage and checksums detect omissions and accidental page substitutions. The capture remains dependent on the trusted collector and the operator's scope.
+
+The collector runs the offline verifier before renaming the finished capture into place. Interrupted paging, duplicate finding ARNs, checksum or region mismatches, and a different unique count fail the run. Retry with a fresh same-scope count if data changed during pagination. Keep the older successful capture and its timestamp. Successful collection does not establish current fleet coverage or remediation. An abrupt process termination can leave a private `.inspector-*` staging directory for the operator to remove after confirming no collector is using it.
+
+### Findings freshness
+
+Add `--max-finding-age-hours 48` to the offline ranking command to check each input against `--as-of` (current UTC by default). Raw Inspector files are checked independently in argument order. A verified capture is a single input across all pages. The newest `updatedAt` across all statuses and types describes when a finding last changed. A capture's `completedAt` separately records when the collector finished. A quiet workload can return old updates from a freshly collected snapshot.
+
+The private JSON field `sources.finding_freshness.inputs` records both ages in hours, the newest update time, missing timestamp count, collection time and their states. The exact age limit is fresh. A future timestamp has a negative age. An empty result has update state `empty`. A nonempty Inspector input without any update times has state `missing`. Raw exports have unknown capture time, and Trivy/portable timestamps are outside this check. Old, future or wholly missing update times and old/future capture times emit fixed warning codes on stderr and in private JSON diagnostics. Warnings preserve ranking, the success exit status and the existing aggregate JSONL schema.
+
+## 3. Supply local threat intelligence
+
+FIRST publishes a complete daily gzipped EPSS CSV at a URL that redirects. CISA publishes a KEV JSON catalog and an official mirror. Download these public files on the collection host. This shell example uses a private temporary directory, restricts redirects to HTTPS, validates the content with the same readers used in ranking and installs each file only after both checks pass. It rejects an undated, future-dated or older-than-seven-days EPSS feed. [EPSS bulk CSV](https://epss.empiricalsecurity.com/epss_scores-current.csv.gz) · [FIRST data guide](https://www.first.org/epss/data) · [CISA KEV JSON](https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json) · [Official KEV mirror](https://github.com/cisagov/kev-data)
+
+```sh
+set -eu
+umask 077
+mkdir -p private
+tmp=$(mktemp -d private/.feeds.XXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+  --output "$tmp/kev.json" https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
+curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+  --output "$tmp/epss.csv.gz" https://epss.empiricalsecurity.com/epss_scores-current.csv.gz
+python3 - "$tmp" <<'PY'
+from datetime import UTC, datetime
+from pathlib import Path
+import sys
+from patchqueue.inputs import epss_snapshot, kev_snapshot
+
+directory = Path(sys.argv[1])
+kev_snapshot(directory / "kev.json")
+_, info = epss_snapshot(directory / "epss.csv.gz", datetime.now(UTC), 7)
+if info["state"] != "fresh":
+    raise SystemExit("EPSS score date failed freshness validation")
+PY
+mv "$tmp/kev.json" private/kev.json
+mv "$tmp/epss.csv.gz" private/epss.csv.gz
+```
+
+Pass the files to the ranking command with `--kev private/kev.json --epss private/epss.csv.gz`. Record acquisition time locally. A KEV publication date describes the catalog edition. It cannot establish when the runner last obtained it. Keep pages, manifests, detailed queues and operating counts out of public CI, issues and examples.

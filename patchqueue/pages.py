@@ -1,0 +1,117 @@
+"""Validate an ordered, local capture of native Inspector ListFindings pages."""
+
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import stat
+
+from .inputs import MAX_JSON_BYTES, InputError, obj, reject_nonfinite, rows, string, time, unique_keys
+
+FORMAT = "patch-raccoon/inspector-pages/v1"
+HASH = re.compile(r"[0-9a-f]{64}")
+
+
+def capture_json(path, checksum=None):
+    # Hash and parse the same bytes. On POSIX, refuse links and avoid blocking on a FIFO.
+    if path.is_symlink() or not path.is_file():
+        raise InputError(f"capture requires a regular file: {path.name}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_JSON_BYTES:
+            raise InputError(f"invalid capture file type or size: {path.name}")
+        raw = stream.read(MAX_JSON_BYTES + 1)
+    if len(raw) > MAX_JSON_BYTES:
+        raise InputError(f"capture file exceeds size limit: {path.name}")
+    if checksum is not None and sha256(raw).hexdigest() != checksum:
+        raise InputError(f"capture page checksum mismatch: {path.name}")
+    try:
+        return obj(json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_keys,
+                              parse_constant=reject_nonfinite), path.name)
+    except (ValueError, RecursionError) as exc:
+        raise InputError(f"invalid JSON in capture: {path.name}") from exc
+
+
+@dataclass(frozen=True)
+class Capture:
+    directory: Path
+    expect_total: int | None = None
+
+    def pages(self, timing=None):
+        """Yield verified (path, findings) pairs. Exhaust the iterator before publishing."""
+        if self.directory.is_symlink() or not self.directory.is_dir():
+            raise InputError("findings directory must be a local directory")
+        manifest = capture_json(self.directory / "manifest.json")
+        if manifest.get("format") != FORMAT:
+            raise InputError("unsupported Inspector capture manifest format")
+        expected = self.expect_total
+        if "expectedTotal" in manifest:
+            declared = manifest["expectedTotal"]
+            if type(declared) is not int or declared < 0:
+                raise InputError("capture.expectedTotal must be a nonnegative integer")
+            if expected is not None and expected != declared:
+                raise InputError("capture.expectedTotal disagrees with --expect-total")
+            expected = declared
+        region = string(manifest.get("region"), "capture.region")
+        filters = obj(manifest.get("filterCriteria"), "capture.filterCriteria")
+        account_rules = list(rows(filters.get("awsAccountId", []), "capture.filterCriteria.awsAccountId"))
+        allowed_accounts = None
+        if account_rules and all(rule.get("comparison") == "EQUALS" for rule in account_rules):
+            allowed_accounts = {string(rule.get("value"), "capture account filter") for rule in account_rules}
+        start = time(manifest.get("startedAt"), "capture.startedAt")
+        completed = time(manifest.get("completedAt"), "capture.completedAt")
+        if completed < start:
+            raise InputError("capture completed before it started")
+        entries = manifest.get("pages")
+        if not isinstance(entries, list) or not entries:
+            raise InputError("capture needs at least one page, including for an empty result")
+
+        finding_arns = set()
+        tokens = set()
+        request_hash = None
+        for index, entry in enumerate(rows(entries, "capture.pages"), 1):
+            name = f"page-{index:06d}.json"
+            if entry.get("file") != name:
+                raise InputError(f"capture page sequence must include {name}")
+            if "requestTokenSha256" not in entry or entry["requestTokenSha256"] != request_hash:
+                raise InputError(f"capture request token chain mismatch at {name}")
+            checksum = entry.get("sha256")
+            if not isinstance(checksum, str) or not HASH.fullmatch(checksum):
+                raise InputError(f"capture requires a SHA-256 checksum for {name}")
+            path = self.directory / name
+            page = capture_json(path, checksum)
+            if "NextToken" in page:
+                raise InputError("capture pages must use native ListFindings nextToken")
+            token = page.get("nextToken")
+            if token is not None and (not isinstance(token, str) or not token.strip()):
+                raise InputError(f"invalid continuation token in {name}")
+            if (token is None) != (index == len(entries)):
+                raise InputError(f"capture terminal page mismatch at {name}")
+            if token is not None:
+                request_hash = sha256(token.encode("utf-8")).hexdigest()
+                if request_hash in tokens:
+                    raise InputError(f"capture repeated a continuation token at {name}")
+                tokens.add(request_hash)
+            findings = page.get("findings")
+            for finding in rows(findings, name):
+                arn = string(finding.get("findingArn"), "capture.findingArn")
+                parts = arn.split(":", 5)
+                if (len(parts) != 6 or parts[0] != "arn" or parts[2] != "inspector2"
+                        or parts[3] != region or not parts[5].startswith("finding/")):
+                    raise InputError(f"finding ARN outside capture region or service in {name}")
+                account = parts[4]
+                if not re.fullmatch(r"[0-9]{12}", account) or finding.get("awsAccountId", account) != account:
+                    raise InputError(f"finding account disagrees with its ARN in {name}")
+                if allowed_accounts is not None and account not in allowed_accounts:
+                    raise InputError(f"finding outside capture account filter in {name}")
+                if arn in finding_arns:
+                    raise InputError(f"duplicate finding ARN in capture at {name}")
+                finding_arns.add(arn)
+            yield path, findings
+        if expected is not None and len(finding_arns) != expected:
+            raise InputError(f"distinct finding count {len(finding_arns)} differs from expected {expected}")
+        if timing is not None:
+            timing.completed = completed

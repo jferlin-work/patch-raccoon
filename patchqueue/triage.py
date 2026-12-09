@@ -208,9 +208,10 @@ def p2_review_reasons(queue):
     return dict(sorted(counts.items()))
 
 
-def run(*, findings, workloads, kev_path, epss_path, coverage, policy):
+def run(*, findings, workloads, kev_path, epss_path, coverage, policy, max_finding_age_hours=None):
+    timings = [] if max_finding_age_hours is not None else None
     records, diagnostics, scanner_files = read_records(
-        findings, policy.as_of, policy.max_runtime_age_hours,
+        findings, policy.as_of, policy.max_runtime_age_hours, timings,
     )
     context = workload_snapshot(workloads)
     kev, kev_meta = kev_snapshot(kev_path)
@@ -238,7 +239,7 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy):
     diagnostics["evidence_context_not_fresh"] = sum(i["context_state"] != "fresh" for i in items)
     diagnostics["evidence_epss_unknown"] = sum(i["epss"] is None for i in items)
     diagnostics["evidence_owner_unknown"] = sum(i["owner"] is None for i in items)
-    return {
+    report = {
         "schema_version": 2,
         "policy": {**asdict(policy), "as_of": policy.as_of.isoformat()},
         "sources": {
@@ -262,3 +263,11 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy):
         "action_counts": dict(sorted(Counter(i["priority"] for i in queue).items())),
         "queue": queue,
     }
+    if timings is not None:
+        inputs = [timing.report(policy.as_of, max_finding_age_hours) for timing in timings]
+        report["sources"]["finding_freshness"] = {"max_age_hours": max_finding_age_hours, "inputs": inputs}
+        warnings = sorted({f"{field}_{item[field]}" for item in inputs
+                           for field in ("update_state", "collection_state")
+                           if item[field] in {"stale", "future", "missing"}})
+        report["diagnostics"]["finding_freshness_warnings"] = warnings
+    return report
