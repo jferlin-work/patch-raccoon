@@ -1,0 +1,22 @@
+{
+  "format": "patch-raccoon/v1",
+  "source": "sample-adapter",
+  "findings": [
+    {
+      "id": "example-alpine-lib",
+      "asset": {
+        "resource_type": "CONTAINER_IMAGE",
+        "resource_id": "ghcr.io/example/checkout@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      "advisory": "CVE-2099-9000020",
+      "severity": "MEDIUM",
+      "package": {
+        "name": "example-lib",
+        "installed_version": "1.2.3",
+        "fixed_version": "1.2.4",
+        "manager": "alpine",
+        "arch": "amd64"
+      }
+    }
+  ]
+}

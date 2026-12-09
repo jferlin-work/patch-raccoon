@@ -2,7 +2,7 @@
 
 import argparse
 from datetime import UTC, datetime
-import json
+import csv
 import os
 from pathlib import Path
 import sys
@@ -10,6 +10,7 @@ from tempfile import NamedTemporaryFile
 
 from . import __version__
 from .inputs import InputError, number, time
+from .output import render
 from .triage import Policy, run
 
 
@@ -23,14 +24,13 @@ def positive_int(raw):
     raise argparse.ArgumentTypeError("expected a positive integer")
 
 
-def atomic_json(path, report):
+def atomic_output(path, report, format_):
     temporary = None
     try:
         with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
                                 prefix=f".{path.name}.", delete=False) as stream:
             temporary = Path(stream.name)
-            json.dump(report, stream, indent=2, allow_nan=False)
-            stream.write("\n")
+            render(report, format_, stream)
         os.replace(temporary, path)
     finally:
         if temporary is not None:
@@ -38,10 +38,12 @@ def atomic_json(path, report):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Turn local Inspector v2 exports into a patch queue.")
+    parser = argparse.ArgumentParser(description="Turn local vulnerability reports into a patch queue.")
     parser.add_argument("--version", action="version", version=__version__)
-    parser.add_argument("--findings", type=Path, action="append", required=True,
-                        help="complete Inspector list-findings JSON per region or snapshot; repeatable")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--findings", type=Path, action="append",
+                        help="Inspector v2, Trivy v2 JSON, or Patch Raccoon v1; repeatable")
+    source.add_argument("--demo", action="store_true", help="run synthetic examples from this checkout")
     parser.add_argument("--workloads", type=Path, help="local workload and ownership evidence JSON")
     parser.add_argument("--kev", type=Path, help="local CISA KEV JSON catalog")
     parser.add_argument("--epss", type=Path, help="local FIRST daily EPSS CSV or CSV.GZ")
@@ -53,8 +55,21 @@ def main(argv=None):
     parser.add_argument("--max-epss-age-days", type=positive_int, default=7)
     parser.add_argument("--high-epss", default="0.10", help="EPSS escalation threshold, 0–1")
     parser.add_argument("--top", type=positive_int, default=20, help="severity-baseline comparison size")
-    parser.add_argument("--output", type=Path, help="write JSON atomically; default: stdout")
+    parser.add_argument("--format", choices=("json", "text", "metrics-jsonl"),
+                        help="detailed JSON (default), local text summary, or aggregate-only JSONL")
+    parser.add_argument("--output", type=Path, help="write atomically to a local file; default: stdout")
     args = parser.parse_args(argv)
+    if args.demo:
+        if args.workloads or args.kev or args.epss or args.coverage or args.as_of:
+            parser.error("--demo uses fixed synthetic inputs; do not mix it with external files or --as-of")
+        demo = Path(__file__).resolve().parent.parent / "examples"
+        args.findings = [demo / "inspector.json", demo / "portable.json"]
+        args.workloads = demo / "workloads.json"
+        args.kev = demo / "kev.json"
+        args.epss = demo / "epss.csv"
+        args.coverage = [demo / "coverage.json"]
+        args.as_of = "2026-12-09T20:00:00Z"
+    format_ = args.format or ("text" if args.demo else "json")
     try:
         inputs = [*args.findings, *args.coverage, args.workloads, args.kev, args.epss]
         if args.output and args.output.resolve() in {p.resolve() for p in inputs if p}:
@@ -72,13 +87,14 @@ def main(argv=None):
             ),
         )
         if args.output:
-            atomic_json(args.output, report)
+            atomic_output(args.output, report, format_)
         else:
-            json.dump(report, sys.stdout, indent=2, allow_nan=False)
-            sys.stdout.write("\n")
+            render(report, format_, sys.stdout)
     except BrokenPipeError:
         return 1
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, EOFError, csv.Error) as exc:
+        if format_ == "metrics-jsonl":
+            parser.exit(2, "patchqueue: run failed; rerun locally with --format text for details.\n")
         parser.exit(2, f"patchqueue: {exc}\n")
     return 0
 

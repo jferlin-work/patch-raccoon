@@ -5,6 +5,8 @@ import gzip
 import json
 import math
 import re
+import stat
+from itertools import chain
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -12,7 +14,11 @@ from pathlib import Path
 
 EC2 = "AWS_EC2_INSTANCE"
 ECR = "AWS_ECR_CONTAINER_IMAGE"
-ASSET_TYPES = {EC2, ECR}
+AWS_TYPES = {EC2, ECR}
+PORTABLE_TYPES = {"APPLICATION", "CONTAINER_IMAGE", "HOST", "FILESYSTEM"}
+ASSET_TYPES = AWS_TYPES | PORTABLE_TYPES
+MAX_JSON_BYTES = 64 * 1024 * 1024
+MAX_EPSS_CHARS = 96 * 1024 * 1024
 CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}", re.ASCII)
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}", re.ASCII)
 
@@ -112,27 +118,57 @@ def enum(value, allowed, label):
     return value
 
 
+def regular_file(path, max_bytes):
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise InputError(f"{path}: input must be a regular file")
+    if info.st_size > max_bytes:
+        raise InputError(f"{path}: input exceeds {max_bytes} bytes; split or trim the export")
+
+
+def unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise InputError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def reject_nonfinite(_value):
+    raise InputError("non-finite JSON number")
+
+
 def read_json(path):
     try:
-        with path.open(encoding="utf-8-sig") as stream:
-            return obj(json.load(stream), str(path))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        regular_file(path, MAX_JSON_BYTES)
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_JSON_BYTES + 1)
+        if len(raw) > MAX_JSON_BYTES:
+            raise InputError("JSON input exceeded the per-file limit during the read")
+        payload = json.loads(
+            raw.decode("utf-8-sig"), object_pairs_hook=unique_keys, parse_constant=reject_nonfinite,
+        )
+        return obj(payload, str(path))
+    except (OSError, ValueError, RecursionError) as exc:
         raise InputError(f"{path}: {exc}") from exc
 
 
 def export_rows(path, key):
-    data = read_json(path)
+    return complete_rows(read_json(path), key, path)
+
+
+def complete_rows(data, key, origin):
     if data.get("nextToken") or data.get("NextToken"):
-        raise InputError(f"{path}: pagination token present; export all pages first")
-    return rows(data.get(key), f"{path}:{key}")
+        raise InputError(f"{origin}: pagination token present; export all pages first")
+    return rows(data.get(key), f"{origin}:{key}")
 
 
-def finding_snapshot(paths):
+def inspector_snapshot(exports, diagnostics):
     """Retain latest ARN state before filtering status, regardless of input order."""
     latest = {}
-    diagnostics = Counter()
-    for path in paths:
-        for item in export_rows(path, "findings"):
+    for path, data in exports:
+        for item in complete_rows(data, "findings", path):
             diagnostics["input_findings"] += 1
             arn = string(item.get("findingArn"), f"{path}: findingArn")
             ts = optional_time(item.get("updatedAt"), f"{arn}.updatedAt")
@@ -148,7 +184,7 @@ def finding_snapshot(paths):
     for arn, (_, _, ambiguous) in sorted(latest.items()):
         if ambiguous:
             raise InputError(f"{arn}: conflicting latest rows with the same update timestamp")
-    return [latest[arn][1] for arn in sorted(latest)], diagnostics
+    return [latest[arn][1] for arn in sorted(latest)]
 
 
 def digest_id(repository, digest, label):
@@ -178,23 +214,29 @@ def resource_asset(finding, resource):
     return Asset(account, region, kind, resource_id), image, exact
 
 
+def inventory_asset(row, label):
+    kind = enum(row.get("resource_type"), ASSET_TYPES, f"{label}.resource_type")
+    resource_id = string(row.get("resource_id"), f"{label}.resource_id")
+    if kind in {ECR, "CONTAINER_IMAGE"}:
+        repo, _, hashed = resource_id.partition("@")
+        resource_id = digest_id(repo, hashed, f"{label}.resource_id")
+    if kind in AWS_TYPES:
+        account = string(row.get("account"), f"{label}.account")
+        region = string(row.get("region"), f"{label}.region")
+    else:
+        if "account" in row or "region" in row:
+            raise InputError(f"{label}: portable assets must encode any scope in resource_id")
+        account = region = ""
+    return Asset(account, region, kind, resource_id)
+
+
 def workload_snapshot(path):
     data = defaultdict(list)
     keys = set()
     if path is None:
         return data
     for row in export_rows(path, "workloads"):
-        kind = enum(row.get("resource_type"), ASSET_TYPES, "workload.resource_type")
-        resource_id = string(row.get("resource_id"), "workload.resource_id")
-        if kind == ECR:
-            repo, _, hashed = resource_id.partition("@")
-            digest_id(repo, hashed, "workload.resource_id")
-        asset = Asset(
-            string(row.get("account"), "workload.account"),
-            string(row.get("region"), "workload.region"),
-            kind,
-            resource_id,
-        )
+        asset = inventory_asset(row, "workload")
         name = string(row.get("workload"), "workload.workload")
         key = asset, name
         if key in keys:
@@ -237,22 +279,33 @@ def kev_snapshot(path):
     }
 
 
+def bounded_csv_lines(stream, path):
+    seen = 0
+    while line := stream.readline(1_048_577):
+        seen += len(line)
+        if len(line) > 1_048_576 or seen > MAX_EPSS_CHARS:
+            raise InputError(f"{path}: EPSS expanded input exceeds its size limit")
+        yield line
+
+
 def epss_snapshot(path, now, max_age_days):
     if path is None:
         return {}, {"state": "not_provided"}
     scores = {}
     score_date = None
+    regular_file(path, MAX_JSON_BYTES)
     opener = gzip.open if path.suffix == ".gz" else Path.open
     with opener(path, "rt", encoding="utf-8-sig", newline="") as stream:
-        first = stream.readline()
+        lines = bounded_csv_lines(stream, path)
+        first = next(lines, "")
         if first.startswith("#"):
             match = re.search(r"(?:^|[,\s])score_date\s*:\s*(\d{4}-\d{2}-\d{2})", first)
             if not match:
                 raise InputError(f"{path}: unrecognized EPSS metadata")
             score_date = date.fromisoformat(match[1])
         else:
-            stream.seek(0)
-        reader = csv.DictReader(stream)
+            lines = chain([first], lines)
+        reader = csv.DictReader(lines)
         if not {"cve", "epss"}.issubset(reader.fieldnames or ()):
             raise InputError(f"{path}: EPSS CSV needs cve and epss columns")
         state = "undated"

@@ -1,53 +1,63 @@
 # Patch Raccoon
 
-Patch Raccoon turns Amazon Inspector v2 exports into a reason-coded, owner-oriented patch queue. The unit of work is a proposed change, not a CVE. It reads local files, uses the Python 3.11+ standard library, and needs no credentials, hosted service, or model.
+Turn vulnerability findings into a patch queue your team can use. Patch Raccoon ranks and groups proposed fixes using evidence about exploitation, deployment, and ownership. The scanner reports what it found. The queue tells you what to check or change next, and why.
 
-This is a v0.1 offline pilot for EC2 and ECR package vulnerability findings. It does not scan, verify that a workload is exploitable, accept risk, create tickets, publish reports, or take remediation actions.
+**Runs locally on Python 3.11+. No dependencies, keys, cloud account, model, or network calls.** Reads Amazon Inspector v2 exports, Trivy v2 JSON, and a documented scanner-neutral format.
 
-## Run the synthetic example
+## Try it in a minute
 
-From the repository root:
-
-```bash
-python3 -m patchqueue \
-  --findings examples/inspector.json \
-  --workloads examples/workloads.json \
-  --kev examples/kev.json \
-  --epss examples/epss.csv \
-  --coverage examples/coverage.json \
-  --as-of 2026-12-09T20:00:00Z \
-  --output /tmp/patchqueue-demo.json
-python3 -m unittest discover -s tests -v
+```sh
+git clone https://github.com/jferlin-work/patch-raccoon.git
+cd patch-raccoon
+python3 -m patchqueue --demo
 ```
 
-The example ranks a lower-severity, known-exploited issue on a public production service above aging Critical image findings. It doesn't borrow public exposure from a dormant disaster-recovery workload that happens to use the same image as another running service. It keeps a known-exploited issue without a fix in the mitigation queue. Two EC2 findings for different CVEs collapse into one scoped, owner-assigned patch when the actual package change matches.
+The demo only reads bundled synthetic data. It ranks a lower-severity known-exploited issue on a public workload above stale Critical image findings. It also keeps an urgent issue with no reported fix in the mitigation queue. [See what was tested](docs/verification.md).
 
-## Use it on a slice of your estate
+## Use your own export
 
-1. Export complete AWS Inspector v2 `list-findings` JSON using your approved read-only workflow, once per account/region scope as appropriate. Repeat `--findings` for files. A response containing a pagination token is rejected. For duplicate ARNs the latest `updatedAt` wins before excluding closed and suppressed findings.
-2. Supply a workload JSON snapshot using [the input contract](docs/inputs.md). Use immutable image digests and an independently maintained record of which workloads are deployed. Set `change_target` only when the owner verifies that a shared change is actually applicable to those assets. Start with one owner and one rollout domain.
-3. Use local, current copies of [CISA KEV](https://github.com/cisagov/kev-data) and [FIRST daily EPSS](https://www.first.org/epss/data). Complete `list-coverage` JSON is optional and surfaces observation gaps, not an estate-wide coverage percentage.
-4. Review the queue with the workload owner. Compare with the same population sorted by severity and Inspector score. Count fixes the owner can actually ship, urgent work displaced from the baseline, incorrect exposure correlations, and missing context. Do not treat a smaller queue as success on its own.
+Start with an existing Inspector `list-findings` JSON export or a Trivy JSON report from the scanner you already run.
 
-Inputs and outputs can identify internal workloads. Keep real exports and reports outside the public checkout or in the ignored `private/` directory. The only data included here are synthetic fixtures.
+```sh
+python3 -m patchqueue --findings path/to/report.json --format text
+```
 
-## Rules you can audit
+That works without an inventory. It shows what can be ranked and where the evidence is thin. To decide what to patch first, add fresh workload data and local copies of [CISA KEV](https://github.com/cisagov/kev-data) and [FIRST EPSS](https://www.first.org/epss/data).
 
-| Band | Default rule |
+```sh
+umask 077
+mkdir -p private
+python3 -m patchqueue \
+  --findings private/findings.json \
+  --workloads private/workloads.json \
+  --kev private/kev.json \
+  --epss private/epss.csv.gz \
+  --output private/queue.json
+```
+
+Repeat `--findings` to read multiple sources or regional exports. For Inspector, `--coverage` optionally reads complete `list-coverage` exports. [See the input formats and workload example](docs/inputs.md).
+
+| Output | Use it for |
 |---|---|
-| P0 now | CISA KEV match on a **confirmed live workload** that is public, privileged, or marked as a crown jewel. |
-| P1 next | Other KEV matches, or a Critical / high-EPSS finding on a confirmed live production or high-impact workload. |
-| P2 verify | Material evidence gaps, Critical or High findings not otherwise escalated, and untriaged findings. |
-| P3 plan | No urgent signal in the supplied evidence. Not a suppression or an assertion of safety. |
+| `--format text` | Local review of the top proposed actions and evidence gaps. |
+| `--format json` (default) | **Private** queue with finding references, workload evidence, reasons, and action IDs. |
+| `--format metrics-jsonl` | One aggregate-only record for logs or dashboards. No raw CVEs, assets, names, owners, paths, or action IDs. |
 
-Patch availability does not change urgency. A P0/P1 without a known package fix is a mitigation decision, while a non-urgent one becomes `VERIFY_FIX`. The default high EPSS threshold is 0.10, a policy choice to tune, not a causal threshold. EPSS predicts exploitation in the wild, not exploitation in your deployment. A freshly dated FIRST export takes precedence. Inspector EPSS can serve as a fallback, and the output marks its unknown source age.
+## How it decides
 
-An ECR path-based reachability verdict is not a runtime observation. EC2 process observations and ECR image usage are kept at asset level and do not confirm that a specific mapped workload is live. Stale or missing inventory never proves non-exposure. Exposure means the supplied workload-level designation, not evidence that the vulnerable package is network-reachable.
+- **P0 now** — known exploitation (CISA KEV) on a confirmed live workload that is public, privileged, or marked critical to the business.
+- **P1 next** — other KEV matches, or high EPSS / Critical severity on a confirmed live production or high-impact workload.
+- **P2 verify** — important evidence is missing or the severity warrants a review.
+- **P3 plan** — no urgent signal in the inputs. This is not a suppression or a finding of safety.
 
-The output keeps original finding ARNs, package versions, scope, evidence, reason codes, and baseline ranks. Cross-asset groups require a verified owner and change target plus matching package manager, architecture, installed identity, and fix version. It does not infer that an arbitrary base-image rebuild resolves several distinct package changes.
+Patch availability changes the recommended action, not the priority. The program does not assume a tagged image is running, treat an Inspector path heuristic as runtime proof, or turn “we didn’t see it” into “not affected.” A patch group requires evidence for the same change. Distinct language manifests stay separate. The comparison baseline sorts by scanner severity and, where present, Inspector score. It does not reproduce a vendor console exactly.
 
-## What this prototype has not proved
+## Run it safely with your team
 
-No real AWS fleet has been benchmarked. The severity baseline is reproducible by design and is not a claim about the exact sort in the Inspector console. The CLI loads snapshots into memory. Collector paging, OCI index-to-child resolution, Kubernetes task collection, VEX, historical closure checks, and organization-scale durability are not implemented. If fleet size or history warrants a query engine, move the same rules and fixtures to DuckDB after the pilot.
+Start with the [private pilot and feedback guide](docs/pilot.md). Read the [operator runbook](docs/operations.md) for a local scheduled run, a Git/Jira handoff, credential boundaries for future connectors, and how to evaluate a possible Datadog integration. **No Git, Jira, Datadog, or AWS connector ships with this CLI.** Keep detailed exports out of the public repo and shared logs. See the [output contracts](docs/outputs.md) and [security policy](SECURITY.md).
 
-See [prior art and what to reuse](docs/prior-art.md). Source is offered under the [MIT license](LICENSE). No upstream project code is bundled.
+```sh
+python3 -S -m unittest discover -s tests -v
+```
+
+There is no proof yet that this policy improves an actual team's remediation decisions. [Verification and a pilot plan](docs/verification.md) explain what would count. Source is under the [MIT license](LICENSE). [Prior art and reuse decisions](docs/prior-art.md) are documented separately.

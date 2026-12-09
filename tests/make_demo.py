@@ -101,8 +101,30 @@ def scenario():
 
 def write_demo():
     findings, workloads, kev, coverage = scenario()
-    outputs = {"inspector.json": {"findings": findings},
-               "workloads.json": {"workloads": workloads}, "kev.json": kev, "coverage.json": coverage}
+    digest = "ghcr.io/example/checkout@sha256:" + "d" * 64
+    asset = {"resource_type": "CONTAINER_IMAGE", "resource_id": digest}
+    workloads.append({
+        **asset, "workload": "example-checkout", "owner": "shop",
+        "change_target": "checkout/container", "observed_at": T, "deployed": True,
+        "exposure": "public", "environment": "prod", "criticality": "standard", "privileged": False,
+    })
+    portable = {"format": "patch-raccoon/v1", "source": "sample-adapter", "findings": [{
+        "id": "example-alpine-lib", "asset": asset, "advisory": cve(20), "severity": "MEDIUM",
+        "package": {"name": "example-lib", "installed_version": "1.2.3", "fixed_version": "1.2.4",
+                    "manager": "alpine", "arch": "amd64"},
+    }]}
+    trivy = {
+        "SchemaVersion": 2, "ArtifactType": "container_image", "ArtifactName": digest,
+        "Metadata": {"RepoDigests": [digest], "ImageConfig": {"architecture": "amd64"}},
+        "Results": [{"Target": "alpine packages", "Type": "alpine", "Vulnerabilities": [{
+            "VulnerabilityID": cve(20), "Severity": "MEDIUM", "PkgName": "example-lib",
+            "InstalledVersion": "1.2.3", "FixedVersion": "1.2.4",
+        }]}],
+    }
+    outputs = {
+        "inspector.json": {"findings": findings}, "workloads.json": {"workloads": workloads},
+        "kev.json": kev, "coverage.json": coverage, "portable.json": portable, "trivy.json": trivy,
+    }
     for label, data in outputs.items():
         (OUT / label).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     (OUT / "epss.csv").write_text(
