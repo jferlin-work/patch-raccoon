@@ -10,6 +10,7 @@ from .adapters import SEVERITIES, read_records
 from .inputs import coverage_snapshot, epss_snapshot, fresh, kev_snapshot, workload_snapshot
 
 P0, P1, P2, P3 = "P0_NOW", "P1_NEXT", "P2_VERIFY", "P3_PLAN"
+REVIEW_SEVERITIES = {"CRITICAL", "HIGH", "UNTRIAGED"}
 
 
 @dataclass(frozen=True)
@@ -32,7 +33,7 @@ def priority(*, kev, live, high_impact, prod, epss, high_epss, severity, gaps):
         return P1, "critical_on_live_priority_workload"
     if live and (high_impact or prod) and epss is not None and epss >= high_epss:
         return P1, "high_epss_on_live_priority_workload"
-    if gaps or severity in {"CRITICAL", "HIGH", "UNTRIAGED"}:
+    if gaps or severity in REVIEW_SEVERITIES:
         return P2, "material_context_gap_or_severity_needs_review"
     return P3, "no_urgent_signal_in_supplied_evidence"
 
@@ -96,16 +97,18 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
         kev=bool(kev_cves), live=workload_live, high_impact=high_impact, prod=prod, epss=score,
         high_epss=policy.high_epss, severity=severity, gaps=bool(reasons),
     )
+    if package.fix_unavailable:
+        reasons.append("package_fix_reported_unavailable")
     if package.fixed:
         action = "PATCH"
-    elif tier in {P0, P1}:
+    elif package.fix_unavailable or tier in {P0, P1}:
         action = "MITIGATE"
     else:
         action = "VERIFY_FIX"
     # No cross-asset merges based on package name or a guessed service owner.
     cohort = context.change_target if context and not conflict else None
     if action != "PATCH" or not (
-        cohort and context.owner and package.manager and package.arch and record.identity_exact
+        cohort and context.owner and record.has_groupable_package and record.identity_exact
     ):
         cohort = None
     return {
@@ -134,8 +137,10 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
 def group_key(item):
     if item["change_target"]:
         scope = ["change", item["asset"]["kind"], item["owner"], item["change_target"]]
-        if item["scanner"] != "inspector":
+        if item["scanner"] != "inspector" or item["manager"] != "OS":
             scope.append(item["path"])  # Independent manifests need independent changes.
+        if item["manager"] == "generic" and item["scanner"] not in {"inspector", "trivy"}:
+            scope.append(item["scanner"])  # The portable adapter defines this package namespace.
     else:
         scope = [
             "local", *item["asset"].values(), item["workload"], item["path"],
@@ -173,8 +178,34 @@ def group_actions(items, baseline):
         })
     return sorted(queue, key=lambda i: (
         i["priority"], -(i["max_epss"] if i["max_epss"] is not None else -1),
+        # A positive report breaks an EPSS tie inside P2 only.
+        -(i["priority"] == P2 and any(
+            member["exploit_available_reported"] == "YES" and member["priority"] == P2
+            for member in i["evidence"]
+        )),
         i["best_severity_baseline_rank"], -i["assets"], -i["findings"], i["id"],
     ))
+
+
+def p2_review_reasons(queue):
+    """Count each reason at most once per P2 action, before the display cutoff."""
+    counts = Counter()
+    for group in queue:
+        if group["priority"] != P2:
+            continue
+        reasons = set()
+        for row in group["evidence"]:
+            if row["priority"] != P2:
+                continue
+            # The first reason describes the tier. A fix sentinel affects action only.
+            reasons.update(row["reasons"][1:])
+            if row["owner"] is None:
+                reasons.add("owner_unknown")
+            if row["severity"] in REVIEW_SEVERITIES:
+                reasons.add("severity_needs_review")
+        reasons.discard("package_fix_reported_unavailable")
+        counts.update(reasons)
+    return dict(sorted(counts.items()))
 
 
 def run(*, findings, workloads, kev_path, epss_path, coverage, policy):
@@ -227,6 +258,7 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy):
             "urgent_findings_in_severity_top": len(urgent.intersection(baseline[:policy.top])),
             "urgent_findings_outside_severity_top": sorted(urgent.difference(baseline[:policy.top])),
         },
+        "p2_review_reasons": p2_review_reasons(queue),
         "action_counts": dict(sorted(Counter(i["priority"] for i in queue).items())),
         "queue": queue,
     }

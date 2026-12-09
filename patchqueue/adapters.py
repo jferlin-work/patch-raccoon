@@ -15,7 +15,13 @@ from .inputs import (
 
 SEVERITIES = {"UNTRIAGED": 0, "INFORMATIONAL": 1, "LOW": 2, "MEDIUM": 3, "HIGH": 4, "CRITICAL": 5}
 PORTABLE_FORMAT = "patch-raccoon/v1"
-NO_FIX = {"none", "n/a", "unknown", "not available", "unfixed", "no fix"}
+UNAVAILABLE_FIX = {"notavailable", "not_available", "not available"}
+UNKNOWN_VALUE = {"none", "n/a", "unknown"} | UNAVAILABLE_FIX
+NO_FIX = {"unfixed", "no fix"} | UNKNOWN_VALUE
+INSPECTOR_LANGUAGE_MANAGERS = {
+    "BUNDLER", "CARGO", "COMPOSER", "DOTNET_CORE", "GEMSPEC", "GOBINARY", "GOMOD",
+    "JAR", "NODEPKG", "NPM", "NUGET", "PIP", "PIPENV", "POETRY", "POM", "PYTHONPKG", "YARN",
+}
 
 
 class Package(NamedTuple):
@@ -27,6 +33,7 @@ class Package(NamedTuple):
     path: str | None = None
     epoch: int | None = None
     release: str | None = None
+    fix_unavailable: bool = False
 
 
 @dataclass(frozen=True)
@@ -45,10 +52,36 @@ class Record:
     inspector_epss: float | None = None
     exploit_available: str | None = None
 
+    @property
+    def has_groupable_package(self):
+        package = self.package
+        if self.source == "inspector":
+            if package.manager == "OS":
+                return bool(package.arch and package.arch.lower() not in UNKNOWN_VALUE)
+            if package.manager not in INSPECTOR_LANGUAGE_MANAGERS:
+                return False
+        elif self.source == "trivy" or package.manager != "generic":
+            return bool(package.manager and package.arch)
+        # Language artifacts and explicitly generic portable packages require a file locator.
+        path = (package.path or "").strip().replace("\\", "/")
+        return (path.rsplit("/", 1)[-1] not in {"", ".", ".."}
+                and path.lower() not in UNKNOWN_VALUE and "\x00" not in path)
+
+
+def optional_path(value, label):
+    # Keep the original path as a group key, including significant surrounding spaces.
+    if value is not None and not isinstance(value, str):
+        raise InputError(f"{label}: expected a string")
+    return value or None
+
 
 def stable_key(data):
     raw = json.dumps(data, sort_keys=True, separators=(",", ":"))
     return sha256(raw.encode("ascii")).hexdigest()
+
+
+def reports_unavailable(value):
+    return isinstance(value, str) and value.strip().lower() in UNAVAILABLE_FIX
 
 
 def fix(value):
@@ -117,12 +150,15 @@ def inspector_records(exports, diagnostics, now, max_age):
             if not packages:
                 raise InputError(f"{ref}: no vulnerable package records")
             for raw in packages:
+                fixed = raw.get("fixedInVersion")
                 package = Package(
                     string(raw.get("name"), f"{ref}: package.name"),
                     string(raw.get("version"), f"{ref}: package.version"),
-                    fix(raw.get("fixedInVersion")) if item.get("fixAvailable") != "NO" else None,
-                    raw.get("packageManager"), raw.get("arch"), raw.get("filePath"),
-                    raw.get("epoch"), raw.get("release"),
+                    fix(fixed) if item.get("fixAvailable") != "NO" else None,
+                    optional_string(raw.get("packageManager") or None, "package.packageManager"),
+                    optional_string(raw.get("arch") or None, "package.arch"),
+                    optional_path(raw.get("filePath"), "package.filePath"),
+                    raw.get("epoch"), raw.get("release"), fix_unavailable=reports_unavailable(fixed),
                 )
                 live, runtime = inspector_runtime(asset.kind, raw, item, image, now, max_age)
                 yield Record("inspector", ref, asset, exact, advisory, keyed_cves(advisory),
@@ -141,12 +177,13 @@ def portable_records(path, document):
         if not isinstance(aliases, list) or any(not isinstance(c, str) or not CVE.fullmatch(c.upper()) for c in aliases):
             raise InputError("finding.cves: expected verified CVE IDs")
         pkg = obj(row.get("package"), "finding.package")
+        fixed = optional_string(pkg.get("fixed_version"), "package.fixed_version")
         package = Package(
             string(pkg.get("name"), "package.name"), string(pkg.get("installed_version"), "package.installed_version"),
-            fix(optional_string(pkg.get("fixed_version"), "package.fixed_version")),
+            fix(fixed),
             optional_string(pkg.get("manager"), "package.manager"),
             optional_string(pkg.get("arch"), "package.arch"),
-            optional_string(pkg.get("path"), "package.path"),
+            optional_path(pkg.get("path"), "package.path"), fix_unavailable=reports_unavailable(fixed),
         )
         ref = source + ":" + stable_key([finding_id, asset.account, asset.region, asset.kind, asset.id])
         severity = enum(row.get("severity"), SEVERITIES, "finding.severity")
@@ -183,11 +220,13 @@ def trivy_records(path, document):
             advisory = string(raw.get("VulnerabilityID"), "Trivy.VulnerabilityID").upper()
             severity = string(raw.get("Severity"), "Trivy.Severity").upper()
             severity = enum("UNTRIAGED" if severity == "UNKNOWN" else severity, SEVERITIES, "Trivy.Severity")
+            fixed = raw.get("FixedVersion")
             package = Package(
                 string(raw.get("PkgName"), "Trivy.PkgName"),
                 string(raw.get("InstalledVersion"), "Trivy.InstalledVersion"),
-                fix(raw.get("FixedVersion")), manager, arch,
+                fix(fixed), manager, arch,
                 optional_string(raw.get("PkgPath") or None, "Trivy.PkgPath") or target,
+                fix_unavailable=reports_unavailable(fixed),
             )
             ref = "trivy:" + stable_key([asset.id, advisory, package.name, package.version, manager, package.path])
             yield Record("trivy", ref, asset, exact, advisory, keyed_cves(advisory), severity, package)

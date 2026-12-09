@@ -1026,6 +1026,94 @@
           }
         ]
       }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/0000000000000000000000000000001a",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "MEDIUM",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "workers",
+              "imageHash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "inUseCount": null,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": null,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000026",
+        "vulnerablePackages": [
+          {
+            "name": "sample-parser",
+            "version": "1.2.3",
+            "packageManager": "PIP",
+            "filePath": "/app/requirements.txt",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
+    },
+    {
+      "awsAccountId": "111111111111",
+      "findingArn": "arn:aws:inspector2:us-east-1:111111111111:finding/0000000000000000000000000000001b",
+      "status": "ACTIVE",
+      "type": "PACKAGE_VULNERABILITY",
+      "severity": "MEDIUM",
+      "updatedAt": "2026-12-09T19:00:00Z",
+      "lastObservedAt": "2026-12-09T19:00:00Z",
+      "resources": [
+        {
+          "id": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "region": "us-east-1",
+          "type": "AWS_ECR_CONTAINER_IMAGE",
+          "details": {
+            "awsEcrContainerImage": {
+              "repositoryName": "workers",
+              "imageHash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "inUseCount": null,
+              "lastInUseAt": "2026-12-01T19:00:00Z"
+            }
+          }
+        }
+      ],
+      "inspectorScore": null,
+      "fixAvailable": "YES",
+      "exploitAvailable": "NO",
+      "packageVulnerabilityDetails": {
+        "vulnerabilityId": "CVE-2099-9000026",
+        "vulnerablePackages": [
+          {
+            "name": "sample-parser",
+            "version": "1.2.3",
+            "packageManager": "PIP",
+            "filePath": "/app/requirements.txt",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          },
+          {
+            "name": "sample-parser",
+            "version": "1.2.3",
+            "packageManager": "PIP",
+            "filePath": "/plugins/requirements.txt",
+            "runtimeReachability": "UNKNOWN",
+            "fixedInVersion": "1.2.4"
+          }
+        ]
+      }
     }
   ]
 }

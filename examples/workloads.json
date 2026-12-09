@@ -91,6 +91,36 @@
       "privileged": false
     },
     {
+      "account": "111111111111",
+      "region": "us-east-1",
+      "resource_type": "AWS_ECR_CONTAINER_IMAGE",
+      "resource_id": "workers@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "workload": "batch",
+      "owner": "workers",
+      "change_target": "workers/shared-build",
+      "observed_at": "2026-12-09T19:00:00Z",
+      "deployed": true,
+      "exposure": "private",
+      "environment": "nonprod",
+      "criticality": "standard",
+      "privileged": false
+    },
+    {
+      "account": "111111111111",
+      "region": "us-east-1",
+      "resource_type": "AWS_ECR_CONTAINER_IMAGE",
+      "resource_id": "workers@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "workload": "events",
+      "owner": "workers",
+      "change_target": "workers/shared-build",
+      "observed_at": "2026-12-09T19:00:00Z",
+      "deployed": true,
+      "exposure": "private",
+      "environment": "nonprod",
+      "criticality": "standard",
+      "privileged": false
+    },
+    {
       "resource_type": "CONTAINER_IMAGE",
       "resource_id": "ghcr.io/example/checkout@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
       "workload": "example-checkout",
