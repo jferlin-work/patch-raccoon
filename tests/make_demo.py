@@ -1,11 +1,14 @@
 """Generate public, synthetic fixtures; no identifiers refer to real workloads."""
 
+from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parents[1] / "examples"
-T = "2026-12-09T19:00:00Z"
-STALE = "2026-12-01T19:00:00Z"
+# Freeze one clock so fixture observations and the offline replay agree.
+AS_OF = datetime(2026, 12, 9, 20, tzinfo=UTC)
+T = (AS_OF - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+STALE = (AS_OF - timedelta(days=8, hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
 ACCOUNT = "111111111111"
 REGION = "us-east-1"
 ECR = "AWS_ECR_CONTAINER_IMAGE"
@@ -27,11 +30,13 @@ def arn(i):
 
 def finding(i, resource, *, kind=EC2, advisory=None, severity="HIGH", version="1.2.3",
             fixed="1.2.4", package="demo-lib", reachable="UNKNOWN", reason=None,
-            image_count=None, inspector_score=None, status="ACTIVE", updated=T):
-    vuln = {
-        "name": package, "version": version, "packageManager": "OS",
-        "arch": "X86_64", "filePath": "/usr/lib/demo-lib", "runtimeReachability": reachable,
-    }
+            image_count=None, inspector_score=None, status="ACTIVE", updated=T,
+            manager="OS", arch="X86_64", path="/usr/lib/demo-lib"):
+    vuln = {"name": package, "version": version}
+    for key, value in (("packageManager", manager), ("arch", arch), ("filePath", path)):
+        if value is not None:
+            vuln[key] = value
+    vuln["runtimeReachability"] = reachable
     if fixed:
         vuln["fixedInVersion"] = fixed
     if reason:
@@ -88,6 +93,18 @@ def scenario():
         target(HOST_2, "api-host-b", change_target="linux-prod/baseline"),
         target(IDLE, "older-db", criticality="crown_jewel", observed_at=STALE),
     ]
+    # Two worker images share a root manifest. Only the second includes the plugin.
+    for i, (worker, digest) in enumerate((("batch", "c"), ("events", "e")), start=26):
+        image = f"workers@sha256:{digest * 64}"
+        row = finding(i, image, kind=ECR, severity="MEDIUM", advisory=cve(26),
+                      package="sample-parser", manager="PIP", arch=None,
+                      path="/app/requirements.txt")
+        if worker == "events":
+            packages = row["packageVulnerabilityDetails"]["vulnerablePackages"]
+            packages.append({**packages[0], "filePath": "/plugins/requirements.txt"})
+        findings.append(row)
+        workloads.append(target(image, worker, kind=ECR, owner="workers",
+                                change_target="workers/shared-build", env="nonprod"))
     kev = {"catalogVersion": "synthetic", "dateReleased": T, "vulnerabilities": [
         {"cveID": cve(20)}, {"cveID": cve(23)},
     ]}
@@ -99,7 +116,7 @@ def scenario():
     return findings, workloads, kev, coverage
 
 
-def write_demo():
+def write_demo(out=OUT):
     findings, workloads, kev, coverage = scenario()
     digest = "ghcr.io/example/checkout@sha256:" + "d" * 64
     asset = {"resource_type": "CONTAINER_IMAGE", "resource_id": digest}
@@ -126,10 +143,11 @@ def write_demo():
         "kev.json": kev, "coverage.json": coverage, "portable.json": portable, "trivy.json": trivy,
     }
     for label, data in outputs.items():
-        (OUT / label).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    (OUT / "epss.csv").write_text(
-        "#model_version:synthetic,score_date:2026-12-09T00:00:00+0000\ncve,epss,percentile\n"
-        + "".join(f"{cve(i)},{0.20 if i in (21, 22) else 0.01},0.50\n" for i in range(1, 26)),
+        (out / label).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    (out / "as-of.txt").write_text(AS_OF.strftime("%Y-%m-%dT%H:%M:%SZ\n"), encoding="ascii")
+    (out / "epss.csv").write_text(
+        f"#model_version:synthetic,score_date:{AS_OF:%Y-%m-%d}T00:00:00+0000\ncve,epss,percentile\n"
+        + "".join(f"{cve(i)},{0.20 if i in (21, 22) else 0.01},0.50\n" for i in range(1, 27)),
         encoding="utf-8",
     )
 

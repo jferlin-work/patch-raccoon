@@ -16,6 +16,8 @@ The default `--format json` is for a **private** consumer. It includes policy, s
 
 The portable `finding_ref` is a namespaced stable hash. Inspector still uses its original ARN. Report schema 2 adds portable refs without claiming cross-scanner findings are the same detection. It does not prove a fix was applied or that a scan had fleet-wide coverage.
 
+The private `p2_review_reasons` object counts distinct P2 actions for each reason across the full queue. Counts can overlap. A fully documented high-severity action can have only `severity_needs_review`. Missing context can count both a context gap and an unknown owner. Within P2, a reported available exploit breaks a tie after EPSS and before the severity baseline. The text summary also gives separate counts for excluded findings and unsupported resource occurrences, including on empty queues.
+
 ## Aggregate-only JSON Lines
 
 ```sh

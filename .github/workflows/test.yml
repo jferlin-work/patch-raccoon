@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.11', '3.13']
+        python-version: ['3.11', '3.12', '3.13', '3.14', '3.15']
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -25,3 +25,14 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -S -m unittest discover -s tests -v
       - run: python -S -m patchqueue --demo --format metrics-jsonl
+
+  offline-tests:
+    needs: offline
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every Python version to pass
+        env:
+          MATRIX_RESULT: ${{ needs.offline.result }}
+        run: test "$MATRIX_RESULT" = success

@@ -1,4 +1,6 @@
+from datetime import timedelta
 import gzip
+from io import StringIO
 import json
 from pathlib import Path
 import subprocess
@@ -7,17 +9,18 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from make_demo import (
-    ARCHIVE, ECR, HOST_1, HOST_2, STALE, WEB,
+    ARCHIVE, AS_OF, ECR, HOST_1, HOST_2, STALE, WEB,
     arn, cve, finding, scenario, target,
 )
-from patchqueue.inputs import InputError, time
+from patchqueue.inputs import InputError
+from patchqueue.output import summary
 from patchqueue.triage import P0, P1, P2, P3, Policy, run
 
 ROOT = Path(__file__).resolve().parents[1]
-NOW = time("2026-12-09T20:00:00Z", "test")
-LIVE_DATE = "2026-12-09T00:00:00+0000"
-OLD_DATE = "2026-11-01T00:00:00+0000"
-FUTURE_DATE = "2026-12-13T00:00:00+0000"
+NOW = AS_OF
+LIVE_DATE = AS_OF.date().isoformat()
+OLD_DATE = (AS_OF - timedelta(days=30)).date().isoformat()
+FUTURE_DATE = (AS_OF + timedelta(days=4)).date().isoformat()
 
 
 class QueueTest(unittest.TestCase):
@@ -52,7 +55,7 @@ class QueueTest(unittest.TestCase):
         report = self.queue(findings, workloads, kev=[20, 23],
                             epss=ROOT / "examples" / "epss.csv",
                             coverage=[self.json_to("coverage.json", coverage)])
-        self.assertEqual(report["diagnostics"]["distinct_findings_ranked"], 24)
+        self.assertEqual(report["diagnostics"]["distinct_findings_ranked"], 26)
         self.assertEqual(report["diagnostics"]["excluded_closed"], 1)
         self.assertEqual(report["diagnostics"]["duplicate_finding_rows"], 1)
         self.assertEqual(report["baseline"]["urgent_findings_outside_severity_top"],
@@ -186,6 +189,29 @@ class QueueTest(unittest.TestCase):
         with self.assertRaisesRegex(InputError, "conflicting latest"):
             self.queue([a, b])
 
+    def test_p2_report_counts_distinct_actions_before_display_cutoff(self):
+        same_patch = [finding(i, HOST_1) for i in (1, 2)]
+        no_context = self.queue(same_patch)
+        self.assertEqual(no_context["p2_review_reasons"], {
+            "context_missing": 1, "epss_unknown": 1, "kev_catalog_missing": 1,
+            "owner_unknown": 1, "severity_needs_review": 1,
+        })
+        fully_known = self.queue([same_patch[0]], [target(HOST_1, "workload", env="nonprod")],
+                                 kev=[2], epss=self.epss_to(score=0.01))
+        self.assertEqual(fully_known["p2_review_reasons"], {"severity_needs_review": 1})
+
+    def test_exploit_signal_only_breaks_epss_ties_inside_p2(self):
+        rows = [finding(i, HOST_1, package=f"package-{i}") for i in (1, 2, 3)]
+        for row, probability in zip(rows, (0.01, 0.01, 0.5)):
+            row["epss"] = {"score": probability}
+        rows[1]["exploitAvailable"] = "YES"
+        groups = self.queue(rows, top=1)["queue"]
+        self.assertEqual([g["package"] for g in groups], ["package-3", "package-2", "package-1"])
+        self.assertTrue(all(g["priority"] == P2 for g in groups))
+        urgent = self.queue(rows, kev=[1, 2, 3])["queue"]
+        self.assertEqual([g["package"] for g in urgent], ["package-3", "package-1", "package-2"])
+        self.assertTrue(all(g["priority"] == P1 for g in urgent))
+
     def test_unsupported_types_counted(self):
         item = finding(1, HOST_1)
         item["resources"][0]["type"] = "AWS_LAMBDA_FUNCTION"
@@ -194,6 +220,10 @@ class QueueTest(unittest.TestCase):
         r = self.queue([item, network])
         self.assertEqual(r["diagnostics"]["excluded_resource_type"], 1)
         self.assertEqual(r["diagnostics"]["excluded_finding_type"], 1)
+        stream = StringIO()
+        summary(r, stream)
+        self.assertIn("excluded_resource_type=1 (resources)", stream.getvalue())
+        self.assertIn("excluded_finding_type=1 (findings)", stream.getvalue())
 
     def test_cli_rejects_partial_export_and_preserves_destination(self):
         source = self.json_to("partial.json", {"findings": [finding(1, HOST_1)], "nextToken": "incomplete"})

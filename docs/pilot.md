@@ -37,11 +37,11 @@ Open the detailed queue locally. Choose a fixed review budget, for example 20 ch
 - Which findings could not be ranked confidently because an input was stale or missing.
 - Which high-impact issue was too low in the queue, or whether none was found in the sample.
 
-A clean parse, a smaller queue, and a better patch decision are different outcomes. Record them separately.
+For the first pilot, prioritize the owner’s time. For each ordering, label the first 20 proposed actions “worth acting on now,” “unnecessary now,” or “insufficient evidence.” Record how many were actually reviewed. Duplicate recommendations or wrong-owner handoffs that reached the owner consume a review slot. Sample below the cutoff independently. An owner-confirmed urgent miss is a reason to revisit how you weigh the cost of delay. Keep raw labels and operational measurements local.
 
 ## 3. Share only the feedback you intend
 
-Keep the detailed queue private. Share the aggregate JSONL only if counts are appropriate to release. Otherwise copy this template and use qualitative answers. Do not attach a report, screenshots, logs, or sample production identifiers.
+Keep the detailed queue private. Use operational metrics only within the approved local environment. For public feedback, use a constructed example and describe the general behavior. Do not attach a report, screenshots, logs, or sample production identifiers.
 
 ```text
 Input shape: Inspector / Trivy / portable JSON. Parsed: yes / no.

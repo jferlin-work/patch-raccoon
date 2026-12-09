@@ -42,6 +42,16 @@ def summary(report, out):
     print(f"KEV snapshot: {report['sources']['kev']['state']}; "
           f"EPSS snapshot: {report['sources']['epss']['state']}; "
           f"coverage: {report['sources']['coverage']['state']}.", file=out)
+    reasons = report["p2_review_reasons"]
+    if reasons:
+        print("P2 review reasons (actions can overlap): " + ", ".join(
+            f"{key}={count}" for key, count in reasons.items()
+        ), file=out)
+    exclusions = report["diagnostics"]
+    for key, unit in (("excluded_closed", "findings"), ("excluded_suppressed", "findings"),
+                      ("excluded_finding_type", "findings"), ("excluded_resource_type", "resources")):
+        if exclusions.get(key):
+            print(f"{key}={exclusions[key]} ({unit})", file=out)
     if not report["queue"]:
         print("No supported active package findings in these inputs. Fleet coverage is not implied.", file=out)
         return

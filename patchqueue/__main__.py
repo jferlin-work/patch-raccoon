@@ -25,6 +25,8 @@ def positive_int(raw):
 
 
 def atomic_output(path, report, format_):
+    if not path.parent.is_dir():
+        raise InputError(f"output directory does not exist: {path.parent}")
     temporary = None
     try:
         with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
@@ -68,9 +70,10 @@ def main(argv=None):
         args.kev = demo / "kev.json"
         args.epss = demo / "epss.csv"
         args.coverage = [demo / "coverage.json"]
-        args.as_of = "2026-12-09T20:00:00Z"
     format_ = args.format or ("text" if args.demo else "json")
     try:
+        if args.demo:
+            args.as_of = (demo / "as-of.txt").read_text(encoding="ascii").strip()
         inputs = [*args.findings, *args.coverage, args.workloads, args.kev, args.epss]
         if args.output and args.output.resolve() in {p.resolve() for p in inputs if p}:
             raise InputError("output is also an input file")

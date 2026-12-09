@@ -12,12 +12,13 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from make_demo import AS_OF, write_demo
 from patchqueue.__main__ import main
 from patchqueue.inputs import InputError, read_json
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
-T = "2026-12-09T20:00:00Z"
+T = AS_OF.isoformat()
 
 
 class OutsideUserTest(unittest.TestCase):
@@ -53,6 +54,26 @@ class OutsideUserTest(unittest.TestCase):
         baseline = report["baseline"]
         self.assertEqual(baseline["urgent_findings_total"], 5)
         self.assertEqual(len(baseline["urgent_findings_outside_severity_top"]), 4)
+
+    def test_bundled_language_findings_follow_their_manifests(self):
+        report = json.loads(self.cli("--demo"))
+        by_path = {}
+        for group in report["queue"]:
+            if group["package"] != "sample-parser":
+                continue
+            paths = {row["path"] for row in group["evidence"]}
+            self.assertEqual(len(paths), 1)
+            path = paths.pop()
+            self.assertNotIn(path, by_path)
+            by_path[path] = group["assets"]
+        self.assertEqual(by_path, {"/app/requirements.txt": 2, "/plugins/requirements.txt": 1})
+        self.assertEqual(report["policy"]["as_of"], AS_OF.isoformat())
+
+    def test_bundled_demo_reproduces_from_generator(self):
+        write_demo(self.tmp)
+        for path in self.tmp.iterdir():
+            with self.subTest(fixture=path.name):
+                self.assertEqual(path.read_bytes(), (EXAMPLES / path.name).read_bytes())
 
     def test_generic_and_trivy_ingest_produce_reason_coded_actions(self):
         for filename, source in (("portable.json", "sample-adapter"), ("trivy.json", "trivy")):
@@ -187,7 +208,7 @@ runpy.run_module('patchqueue', run_name='__main__')
         result = subprocess.run([sys.executable, "-S", "-c", code], cwd=ROOT, check=True,
                                 capture_output=True, text=True,
                                 env={"PATH": os.defpath}, timeout=10)
-        self.assertEqual(json.loads(result.stdout)["findings_ranked"], 25)
+        self.assertEqual(json.loads(result.stdout)["findings_ranked"], 27)
 
 
 if __name__ == "__main__":
