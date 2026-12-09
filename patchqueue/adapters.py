@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from hashlib import sha256
 import json
+import re
 from typing import NamedTuple
 
 from .pages import Capture
@@ -24,6 +25,14 @@ INSPECTOR_LANGUAGE_MANAGERS = {
     "BUNDLER", "CARGO", "COMPOSER", "DOTNET_CORE", "GEMSPEC", "GOBINARY", "GOMOD",
     "JAR", "NODEPKG", "NPM", "NUGET", "PIP", "PIPENV", "POETRY", "POM", "PYTHONPKG", "YARN",
 }
+EVIDENCE_KINDS = ("installed", "declared_manifest", "os_database", "binary", "unknown")
+TRIVY_NATIVE_ARTIFACTS = {"container_image", "filesystem", "repository", "vm"}
+PYTHON_MANAGERS = {"PIP", "PIPENV", "POETRY", "PYTHONPKG", "PYTHON-PKG", "UV"}
+NODE_MANAGERS = {"NPM", "YARN", "PNPM", "NODEPKG", "NODE-PKG"}
+OS_DATABASE_PATHS = {
+    "lib/apk/db/installed", "var/lib/dpkg/status", "var/lib/rpm/Packages",
+    "var/lib/rpm/rpmdb.sqlite", "usr/lib/sysimage/rpm/Packages", "usr/lib/sysimage/rpm/rpmdb.sqlite",
+}
 
 
 class Package(NamedTuple):
@@ -36,6 +45,7 @@ class Package(NamedTuple):
     epoch: int | None = None
     release: str | None = None
     fix_unavailable: bool = False
+    evidence_kind: str = "unknown"
 
 
 @dataclass(frozen=True)
@@ -75,6 +85,58 @@ def optional_path(value, label):
     if value is not None and not isinstance(value, str):
         raise InputError(f"{label}: expected a string")
     return value or None
+
+
+def package_evidence(manager, path, package, version, *, os_packages=False):
+    """Identify the scanner's evidence from its ecosystem and reported locator."""
+    if not path or "\x00" in path or "://" in path or path.lower() in UNKNOWN_VALUE:
+        return "unknown"
+    location = path.replace("\\", "/").removeprefix("./")
+    parts = location.split("/")
+    name = parts[-1]
+    if not name or ".." in parts or "." in parts or name.lower() in UNKNOWN_VALUE:
+        return "unknown"
+    if os_packages:
+        return "os_database" if location.lstrip("/") in OS_DATABASE_PATHS else "unknown"
+    manager = (manager or "").upper()
+    if manager in PYTHON_MANAGERS:
+        if len(parts) >= 3 and parts[-3] in {"site-packages", "dist-packages"}:
+            directory, _, suffix = parts[-2].rpartition(".")
+            if (name, suffix) in {("METADATA", "dist-info"), ("PKG-INFO", "egg-info")}:
+                # Another distribution's metadata can mention this package as a dependency.
+                trailer = "-" + version
+                if directory.endswith(trailer):
+                    dist = directory.removesuffix(trailer)
+                    if re.sub(r"[-_.]+", "-", dist).lower() == re.sub(r"[-_.]+", "-", package).lower():
+                        return "installed"
+                return "unknown"
+        if (name in {"requirements.txt", "requirements.in", "Pipfile", "Pipfile.lock",
+                     "pyproject.toml", "poetry.lock", "uv.lock"}
+                or (name.startswith("requirements-") and name.endswith((".txt", ".in")))):
+            return "declared_manifest"
+    elif manager in {"GOMOD", "GOBINARY"}:
+        if name in {"go.mod", "go.sum"}:
+            return "declared_manifest"
+        if manager == "GOBINARY":
+            return "binary"
+    elif manager in NODE_MANAGERS:
+        if name == "package.json" and "node_modules" in parts:
+            if len(parts) >= 3 and parts[-3] == "node_modules":
+                return "installed" if parts[-2] == package else "unknown"
+            if len(parts) >= 4 and parts[-4] == "node_modules" and parts[-3].startswith("@"):
+                return "installed" if "/".join(parts[-3:-1]) == package else "unknown"
+        if name in {"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"}:
+            return "declared_manifest"
+    elif manager in {"JAR", "POM"}:
+        if name == "pom.xml":
+            return "declared_manifest"
+        if manager == "JAR" and name.endswith(".jar"):
+            return "binary"
+    elif ((manager == "CARGO" and name in {"Cargo.toml", "Cargo.lock"})
+          or (manager in {"BUNDLER", "GEMSPEC"} and name in {"Gemfile", "Gemfile.lock"})
+          or (manager == "COMPOSER" and name in {"composer.json", "composer.lock"})):
+        return "declared_manifest"
+    return "unknown"
 
 
 def stable_key(data):
@@ -153,18 +215,31 @@ def inspector_records(exports, diagnostics, now, max_age):
                 raise InputError(f"{ref}: no vulnerable package records")
             for raw in packages:
                 fixed = raw.get("fixedInVersion")
+                name = string(raw.get("name"), f"{ref}: package.name")
+                version = string(raw.get("version"), f"{ref}: package.version")
+                manager = optional_string(raw.get("packageManager") or None, "package.packageManager")
+                path = optional_path(raw.get("filePath"), "package.filePath")
                 package = Package(
-                    string(raw.get("name"), f"{ref}: package.name"),
-                    string(raw.get("version"), f"{ref}: package.version"),
+                    name, version,
                     fix(fixed) if item.get("fixAvailable") != "NO" else None,
-                    optional_string(raw.get("packageManager") or None, "package.packageManager"),
+                    manager,
                     optional_string(raw.get("arch") or None, "package.arch"),
-                    optional_path(raw.get("filePath"), "package.filePath"),
+                    path,
                     raw.get("epoch"), raw.get("release"), fix_unavailable=reports_unavailable(fixed),
+                    evidence_kind=package_evidence(manager, path, name, version, os_packages=manager == "OS"),
                 )
                 live, runtime = inspector_runtime(asset.kind, raw, item, image, now, max_age)
                 yield Record("inspector", ref, asset, exact, advisory, keyed_cves(advisory),
                              severity, package, runtime, live, score, epss, item.get("exploitAvailable"))
+
+
+def portable_version(package):
+    if "reported_version" not in package:
+        return string(package.get("installed_version"), "package.reported_version or package.installed_version")
+    version = string(package["reported_version"], "package.reported_version")
+    if "installed_version" in package and string(package["installed_version"], "package.installed_version") != version:
+        raise InputError("package.reported_version and package.installed_version disagree")
+    return version
 
 
 def portable_records(path, document):
@@ -181,11 +256,12 @@ def portable_records(path, document):
         pkg = obj(row.get("package"), "finding.package")
         fixed = optional_string(pkg.get("fixed_version"), "package.fixed_version")
         package = Package(
-            string(pkg.get("name"), "package.name"), string(pkg.get("installed_version"), "package.installed_version"),
+            string(pkg.get("name"), "package.name"), portable_version(pkg),
             fix(fixed),
             optional_string(pkg.get("manager"), "package.manager"),
             optional_string(pkg.get("arch"), "package.arch"),
             optional_path(pkg.get("path"), "package.path"), fix_unavailable=reports_unavailable(fixed),
+            evidence_kind=enum(pkg.get("evidence_kind", "unknown"), EVIDENCE_KINDS, "package.evidence_kind"),
         )
         ref = source + ":" + stable_key([finding_id, asset.account, asset.region, asset.kind, asset.id])
         severity = enum(row.get("severity"), SEVERITIES, "finding.severity")
@@ -207,7 +283,7 @@ def trivy_asset(document, metadata):
 def trivy_records(path, document):
     if type(document.get("SchemaVersion")) is not int or document["SchemaVersion"] != 2:
         raise InputError(f"{path}: expected Trivy JSON SchemaVersion 2")
-    string(document.get("ArtifactType"), "Trivy.ArtifactType")
+    artifact_type = string(document.get("ArtifactType"), "Trivy.ArtifactType")
     metadata = obj(document.get("Metadata") or {}, "Trivy.Metadata")
     asset, exact = trivy_asset(document, metadata)
     config = obj(metadata.get("ImageConfig") or {}, "Trivy.ImageConfig")
@@ -223,14 +299,22 @@ def trivy_records(path, document):
             severity = string(raw.get("Severity"), "Trivy.Severity").upper()
             severity = enum("UNTRIAGED" if severity == "UNKNOWN" else severity, SEVERITIES, "Trivy.Severity")
             fixed = raw.get("FixedVersion")
+            name = string(raw.get("PkgName"), "Trivy.PkgName")
+            version = string(raw.get("InstalledVersion"), "Trivy.InstalledVersion")
+            location = optional_string(raw.get("PkgPath") or None, "Trivy.PkgPath") or target
+            # Imported SBOM labels don't establish how the producer discovered a version.
+            evidence_kind = "unknown"
+            if artifact_type in TRIVY_NATIVE_ARTIFACTS:
+                evidence_kind = package_evidence(manager, location, name, version,
+                                                 os_packages=result.get("Class") == "os-pkgs")
             package = Package(
-                string(raw.get("PkgName"), "Trivy.PkgName"),
-                string(raw.get("InstalledVersion"), "Trivy.InstalledVersion"),
-                fix(fixed), manager, arch,
-                optional_string(raw.get("PkgPath") or None, "Trivy.PkgPath") or target,
-                fix_unavailable=reports_unavailable(fixed),
+                name, version, fix(fixed), manager, arch,
+                location, fix_unavailable=reports_unavailable(fixed), evidence_kind=evidence_kind,
             )
-            ref = "trivy:" + stable_key([asset.id, advisory, package.name, package.version, manager, package.path])
+            identity = [asset.id, advisory, package.name, package.version, manager, package.path]
+            if evidence_kind != "unknown":
+                identity.append(evidence_kind)
+            ref = "trivy:" + stable_key(identity)
             yield Record("trivy", ref, asset, exact, advisory, keyed_cves(advisory), severity, package)
 
 

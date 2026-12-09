@@ -72,7 +72,8 @@ Use this contract to write a small exporter for another scanner. One row describ
     "severity": "HIGH",
     "package": {
       "name": "example-lib",
-      "installed_version": "1.2.3",
+      "reported_version": "1.2.3",
+      "evidence_kind": "declared_manifest",
       "fixed_version": "1.2.4",
       "manager": "pypi",
       "arch": "amd64",
@@ -85,6 +86,6 @@ Use this contract to write a small exporter for another scanner. One row describ
 - `source` is an ASCII adapter name with letters, numbers or hyphens. `inspector` and `trivy` are reserved. Use stable finding IDs, not credentials or personal identifiers.
 - Use `APPLICATION`, `HOST`, `CONTAINER_IMAGE`, or `FILESYSTEM` with an inventory ID you can verify. Qualify non-AWS IDs by your own tenant/environment where needed. `CONTAINER_IMAGE` requires a repository plus digest, not a tag. The same `asset` shape is used for matching the flat workload rows above. Omit `account` and `region` on portable asset types. An adapter that intentionally emits an Inspector asset type must include both.
 - `severity` is one of `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`, `UNTRIAGED`. Optional `cves` lists verified equivalent CVE identifiers when the primary advisory is not a CVE. Do not infer equivalence from a link or advisory description.
-- Only package `name` and `installed_version` are required. A single reported `fixed_version` is a candidate to verify and deploy. Comma-delimited alternatives do not identify one safe fix. Leave it out when unknown. To group across verified change targets, supply the package manager and architecture. Include a lockfile path where it represents a separate change. A portable adapter can explicitly set `manager: "generic"` and supply a concrete package path for an architecture-independent component. This groups only within that adapter’s namespace. Unknown Inspector package managers remain local.
+- Each package needs `name` and `reported_version`. Older exporters can send `installed_version` as an alias. If both fields are present, their values must agree. Specify `evidence_kind` when your source establishes how it found the version. Omission gives `unknown`, including for older exporters. See the five [evidence kinds](outputs.md#package-evidence). A single reported `fixed_version` is a candidate to verify and deploy. Comma-delimited alternatives do not identify one safe fix. Leave it out when unknown. To group across verified change targets, supply the package manager and architecture. Include a lockfile path where it represents a separate change. A portable adapter can explicitly set `manager: "generic"` and supply a concrete package path for an architecture-independent component. This groups only within that adapter’s namespace. Unknown Inspector package managers remain local.
 
 For native Inspector pages, use the [capture manifest and collector](collection.md) and `--findings-dir`. Each JSON input has a 64 MiB per-file limit. Daily EPSS CSV accepts plain or gzip input and limits expanded text and line size. Use actual regular files, not URLs or FIFOs. Keep exports as small and scoped as practical. This pilot does not stream its entire working set. Empty or filtered snapshots do not prove that new findings stopped or old ones were fixed.

@@ -45,7 +45,7 @@ Start with a manual handoff. Pick an action from **private** JSON, confirm the p
 If a connector is approved later:
 
 1. Keep the mapping of `change_target` to Git repository, path and Jira project in the organization’s private configuration. Never guess a repository from a scanner field or use it as a shell command.
-2. Treat `(Jira project, queue action ID)` as the upsert key. Record the mapping to the Jira issue key and Git link outside the ranking CLI. Use one writer per project or a lock and read after a timeout before retrying. Dry-run and show creates/updates before permitting writes. A new proposed fix or changed scope may be a new issue.
+2. Treat `(Jira project, queue action ID)` as the upsert key. Record the mapping to the Jira issue key and Git link outside the ranking CLI. Use one writer per project or a lock and read after a timeout before retrying. Dry-run and show creates/updates before permitting writes. A new proposed fix or changed scope may be a new issue. When upgrading from queue schema v2, [reconcile existing action IDs](outputs.md#package-evidence) before creating more tickets.
 3. Keep Jira open until the owner validates the deployed change and coverage shows a fresh successful scan of the affected assets. A removed finding, invalid input, stale context, or green PR alone is not closure evidence.
 4. Use separate identities for the collector and for ticket writes. Existing ChatGPT Git or Jira connections are separate from the CLI and are not credentials the program can or should read.
 

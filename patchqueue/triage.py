@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 import json
 
-from .adapters import SEVERITIES, read_records
+from .adapters import EVIDENCE_KINDS, SEVERITIES, read_records
 from .inputs import coverage_snapshot, epss_snapshot, fresh, kev_snapshot
 from .inventory import Inventory
 
@@ -83,6 +83,9 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
             reasons.append("criticality_unknown")
         if context.owner is None:
             reasons.append("owner_unknown")
+    declared = package.evidence_kind == "declared_manifest"
+    if declared:
+        reasons.append("declaration_needs_verification")
     if conflict:
         reasons.append("asset_usage_seen_while_workload_reported_inactive")
     if not record.identity_exact:
@@ -95,7 +98,7 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
     if score is None:
         reasons.append("epss_unknown")
     tier, rule = priority(
-        kev=bool(kev_cves), live=workload_live, high_impact=high_impact, prod=prod, epss=score,
+        kev=bool(kev_cves), live=workload_live and not declared, high_impact=high_impact, prod=prod, epss=score,
         high_epss=policy.high_epss, severity=severity, gaps=bool(reasons),
     )
     if package.fix_unavailable:
@@ -118,7 +121,12 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
         "advisory": record.advisory, "cves": record.cves, "asset": asdict(asset),
         "workload": workload.name if workload else None,
         "owner": context.owner if context else None, "change_target": cohort,
-        "package": package.name, "installed_version": package.version, "fixed_version": package.fixed,
+        "package": package.name, "evidence_kind": package.evidence_kind, "reported_version": package.version,
+        "declared_version": package.version if declared else None,
+        "installed_version": package.version if package.evidence_kind in {"installed", "os_database"} else None,
+        "fixed_version": package.fixed,
+        "package_runtime_observed": bool(not declared and runtime_live and record.runtime
+                                         and record.runtime["source"] == "inspector_ec2_process"),
         "manager": package.manager, "arch": package.arch, "epoch": package.epoch,
         "release": package.release, "path": package.path,
         "priority": tier, "action": action, "reasons": [rule, *reasons],
@@ -148,8 +156,10 @@ def group_key(item):
         ]
     if item["manager"] == "generic" and item["scanner"] not in {"inspector", "trivy"}:
         scope.append(item["scanner"])  # The portable adapter defines this package namespace.
+    if item["evidence_kind"] != "unknown":
+        scope.extend(["evidence_kind", item["evidence_kind"]])
     return [*scope, *(item[key] for key in (
-        "action", "manager", "arch", "package", "epoch", "installed_version", "release",
+        "action", "manager", "arch", "package", "epoch", "reported_version", "release",
         "fixed_version",
     ))]
 
@@ -168,7 +178,7 @@ def group_actions(items, baseline):
         queue.append({
             "id": sha256(key.encode()).hexdigest()[:20],
             **{key: best[key] for key in (
-                "priority", "action", "owner", "change_target", "package", "fixed_version",
+                "priority", "action", "owner", "change_target", "package", "fixed_version", "evidence_kind",
             )},
             "findings": len(arns),
             "assets": len({tuple(i["asset"].values()) for i in members}),
@@ -221,7 +231,9 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy, max_findi
     items = []
     base_keys = {}
     matched_assets, finding_assets, inexact = set(), set(), set()
+    evidence_counts = dict.fromkeys(EVIDENCE_KINDS, 0)
     for record in records:
+        evidence_counts[record.package.evidence_kind] += 1
         asset = record.asset
         if workloads is not None:
             finding_assets.add(asset)
@@ -252,7 +264,8 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy, max_findi
     if workloads is not None:
         diagnostics["finding_assets_without_workload_match"] = len(finding_assets - matched_assets)
     report = {
-        "schema_version": 2,
+        "schema_version": 3,
+        "package_evidence_counts": evidence_counts,
         "policy": {**asdict(policy), "as_of": policy.as_of.isoformat()},
         "sources": {
             "finding_files": scanner_files,

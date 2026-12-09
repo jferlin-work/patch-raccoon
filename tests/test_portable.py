@@ -49,7 +49,7 @@ class OutsideUserTest(unittest.TestCase):
 
     def test_public_demo_contract(self):
         report = json.loads(self.cli("--demo"))
-        self.assertEqual(report["schema_version"], 2)
+        self.assertEqual(report["schema_version"], 3)
         self.assertEqual(report["sources"]["finding_files"], {"inspector": 1, "portable": 1})
         baseline = report["baseline"]
         self.assertEqual(baseline["urgent_findings_total"], 5)
