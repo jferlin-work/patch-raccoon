@@ -139,14 +139,14 @@ def group_key(item):
         scope = ["change", item["asset"]["kind"], item["owner"], item["change_target"]]
         if item["scanner"] != "inspector" or item["manager"] != "OS":
             scope.append(item["path"])  # Independent manifests need independent changes.
-        if item["manager"] == "generic" and item["scanner"] not in {"inspector", "trivy"}:
-            scope.append(item["scanner"])  # The portable adapter defines this package namespace.
     else:
         scope = [
             "local", *item["asset"].values(), item["workload"], item["path"],
             item["advisory"] if item["action"] != "PATCH" else None,
             item["finding_ref"] if item["manager"] is None else None,
         ]
+    if item["manager"] == "generic" and item["scanner"] not in {"inspector", "trivy"}:
+        scope.append(item["scanner"])  # The portable adapter defines this package namespace.
     return [*scope, *(item[key] for key in (
         "action", "manager", "arch", "package", "epoch", "installed_version", "release",
         "fixed_version",

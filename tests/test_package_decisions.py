@@ -97,6 +97,9 @@ class PackageDecisionsTest(unittest.TestCase):
                     self.assertEqual(groups[0]["assets"], 2)
                     other, = self.queue(rows, workloads, source="another-sample")
                     self.assertNotEqual(groups[0]["id"], other["id"])
+                    local_one, = self.queue(rows[:1], [], source="sample")
+                    local_two, = self.queue(rows[:1], [], source="another-sample")
+                    self.assertNotEqual(local_one["id"], local_two["id"])
 
     def test_partial_siblings_distinguish_unavailable_from_unreported(self):
         for severity, tier in (("HIGH", "P2_VERIFY"), ("LOW", "P3_PLAN")):
