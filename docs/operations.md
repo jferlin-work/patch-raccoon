@@ -10,23 +10,33 @@ The ranking process is offline. Put optional credentials in the systems that col
 4. Once the manual run is useful, run the same commands on your runner or scheduler with a low-privilege identity. Keep a fixed working directory, owner-only input/output permissions, and a bounded retention period. A separate collection job produces dated, complete snapshots. Publish the finished snapshot as a unit so ranking never sees a half-written input.
 5. Record the run's exit status. If it fails or an input is stale, keep the previous last-good queue clearly labeled with its original time and alert privately. Do not publish a fake zero or close Jira issues. Start with review-only scheduling. Measure a few runs before adding any ticket automation.
 
-Example runner commands from the repository root. Paths are local and the collection job is separate.
+Example private runner script. Replace the checkout path, keep the script outside the public tree, and run it manually once. No collection job or live schedule is installed.
 
 ```sh
+#!/bin/sh
 set -eu
 umask 077
+cd /absolute/path/to/patch-raccoon
 mkdir -p private/out
+exec >private/out/run.log 2>&1
+RACCOON_AS_OF="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 python3 -m patchqueue \
   --findings private/findings.json --workloads private/workloads.json \
-  --kev private/kev.json --epss private/epss.csv.gz \
+  --kev private/kev.json --epss private/epss.csv.gz --as-of "$RACCOON_AS_OF" \
   --output private/out/queue.json
 python3 -m patchqueue \
   --findings private/findings.json --workloads private/workloads.json \
-  --kev private/kev.json --epss private/epss.csv.gz \
+  --kev private/kev.json --epss private/epss.csv.gz --as-of "$RACCOON_AS_OF" \
   --format metrics-jsonl --output private/out/metrics.jsonl
 ```
 
-Use the same immutable snapshots for both commands. When comparing historical runs, pass the same `--as-of` to both and provide inputs from the matching time. The clock does not rewind a current export or feed.
+On a workstation with cron, save this script as `private/run-patch-raccoon.sh`, then add a schedule with `crontab -e` if you want one. This example runs at 07:17 on weekdays in the scheduler’s timezone.
+
+```cron
+17 7 * * 1-5 /bin/sh /absolute/path/to/patch-raccoon/private/run-patch-raccoon.sh
+```
+
+Use the same immutable snapshots for both commands. Watch the private run status or last-good output age. For historical runs, pass the same `--as-of` to both and provide inputs from the matching time. The clock does not rewind a current export or feed.
 
 ## Git and Jira
 

@@ -1,0 +1,54 @@
+# Private pilot and public feedback
+
+You can test this on real data without uploading any of it. Start with one service team and one rollout domain. Run from your own authorized workstation or an approved private runner, not a public CI job.
+
+## 1. Prepare local input
+
+From the repository root:
+
+```sh
+umask 077
+mkdir -p private/out
+python3 -m patchqueue --demo
+```
+
+Save an existing Inspector or Trivy JSON export to `private/findings.json`. Copy `examples/workloads.json` as a shape reference and replace all synthetic rows with fresh facts for your own slice. Use role or team aliases, not individual names or emails. Save it as `private/workloads.json`. Put current local KEV and EPSS files in the same directory. For Inspector, you can also include a separate complete `list-coverage` export with `--coverage`.
+
+If you only have findings, omit the optional inputs you do not have. That still tests parsing and ranking, but cannot validate owner routing or workload-based urgency. Do not guess deployment, exposure, ownership or patch scope to make a pilot look complete.
+
+## 2. Compare queues with a human review
+
+```sh
+RACCOON_AS_OF="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+python3 -m patchqueue \
+  --findings private/findings.json --workloads private/workloads.json \
+  --kev private/kev.json --epss private/epss.csv.gz --as-of "$RACCOON_AS_OF" \
+  --output private/out/queue.json
+python3 -m patchqueue \
+  --findings private/findings.json --workloads private/workloads.json \
+  --kev private/kev.json --epss private/epss.csv.gz --as-of "$RACCOON_AS_OF" \
+  --format metrics-jsonl --output private/out/metrics.jsonl
+```
+
+Open the detailed queue locally. Choose a fixed review budget, for example 20 changes. Walk `baseline.top_refs` and map those findings to the actions in `queue`. Count a proposed fix once even if several baseline findings point to it. Increase `--top` if you need more baseline findings to fill the same review budget. Ask the owner to mark which changes they would actually make and why. Separately sample items in the verify queue for important issues the proposed ordering might have missed. Useful comparisons include:
+
+- Which urgent fixes the owner agreed to ship and whether the priority change mattered.
+- Which apparent duplicate or shared fix turned out to need separate work.
+- Which findings could not be ranked confidently because an input was stale or missing.
+- Which high-impact issue was too low in the queue, or whether none was found in the sample.
+
+A clean parse, a smaller queue, and a better patch decision are different outcomes. Record them separately.
+
+## 3. Share only the feedback you intend
+
+Keep the detailed queue private. Share the aggregate JSONL only if counts are appropriate to release. Otherwise copy this template and use qualitative answers. Do not attach a report, screenshots, logs, or sample production identifiers.
+
+```text
+Input shape: Inspector / Trivy / portable JSON. Parsed: yes / no.
+Useful change: [what would we do first now, in generic terms?]
+Wrong or missing signal: [where did deployment, ownership, grouping, or priority mislead us?]
+Evidence reviewed: [owner review / synthetic only / not yet reviewed]
+Next change: [one generalizable rule, fixture, or documentation fix]
+```
+
+For a reproducible bug, reconstruct the smallest synthetic example that triggers it. Share that example instead of redacting a full production export. No public feedback is posted automatically.
