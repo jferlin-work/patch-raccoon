@@ -7,6 +7,7 @@ import re
 import unicodedata
 
 from .diagnostics import SURFACE_CHECKS
+from .ecr import registry_host
 from .triage import P0, P1, P2, P3, REVIEW_SEVERITIES, p2_action_reasons
 
 
@@ -93,6 +94,9 @@ def short_digest(digest):
 
 def asset_location(asset):
     repository, digest = image_parts(asset["id"])
+    registry, separator, repo_path = repository.partition("/")
+    if separator and registry_host(registry):
+        repository = repo_path
     label = "@".join(filter(None, (repository, short_digest(digest)))) if digest else asset["id"]
     return " / ".join(terminal(part, limit=None) for part in (asset["region"], label) if part)
 
@@ -250,7 +254,9 @@ def handoff(report, format_, stream, route_filter=None):
     else:
         print("# Patch queue\n", file=stream)
         if groups:
-            print(f"    {counted_groups(groups)} grouped changes of {len(groups)} proposed.", file=stream, end="\n\n")
+            grouped = counted_groups(groups)
+            noun = "change" if grouped == 1 else "changes"
+            print(f"    {grouped} grouped {noun} of {len(groups)} proposed.", file=stream, end="\n\n")
         if by_component:
             print(REBUILD_GUIDANCE, file=stream, end="\n\n")
         if not groups:
@@ -373,7 +379,7 @@ def summary(report, out):
         for scope, members in locations:
             name = terminal(scope["workload"], limit=None) if scope["status"] == "confirmed" else "unconfirmed"
             asset = scope["asset"]
-            locator = f" | {asset['kind']} {asset_location(asset)}" if len(locations) > 1 else ""
+            locator = f" | {asset['kind']} {asset_location(asset)}"
             reason = brief_why(group["priority"], members)
             print(f"  workload={name} | {scope['status']}{locator} | {reason}", file=out)
             if scope["verification"]:
@@ -514,8 +520,9 @@ def brief_locations(group, scopes, by_component, shared, stream):
         asset = scope["asset"]
         location = asset_location(asset)
         name = terminal(scope["workload"], limit=None) if scope["workload"] is not None else "Workload unconfirmed"
-        print(f"  Where: {name} ({location})", file=stream)
         verification = scope["verification"]
+        common = f" [shared: {BRIEF_SHARED_CHECKS[verification]}]" if verification in shared else ""
+        print(f"  Where: {name} ({location}){common}", file=stream)
         if verification and verification not in shared:
             print(f"    {verification}", file=stream)
         reason = brief_why(group["priority"], members)
@@ -588,9 +595,7 @@ def brief(report, stream):
         if group["change_target"]:
             print(f"  Change target: {terminal(group['change_target'], limit=None)}", file=stream)
         brief_locations(group, scopes, by_component, shared, stream)
-        common = set(group["verification_steps"])
-        common.update(scope["verification"] for scope, _ in scopes)
-        labels = [BRIEF_SHARED_CHECKS[step] for step in shared if step in common]
+        labels = [BRIEF_SHARED_CHECKS[step] for step in group["verification_steps"] if step in shared]
         if labels:
             print("  Shared checks: " + ", ".join(labels) + ".", file=stream)
         if group["evidence_kind"] == "declared_manifest":
