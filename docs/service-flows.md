@@ -2,6 +2,8 @@
 
 ## In plain English
 
+The update and rollout examples below assume a fixed version exists. If the queue says `MITIGATE` or `VERIFY_FIX`, start with the installed version and the vendor advisory. [Checks for each action](outputs.md#action-and-verification)
+
 | Where the warning came from | What it means | What to do |
 |---|---|---|
 | **Saved copy of an app (ECR)** | AWS found software with a known problem in a saved copy of your app, or saw it on the app’s list of ingredients. | Check which version the app actually contains. Update the part that brought it in, build a new copy, and scan that copy. |
