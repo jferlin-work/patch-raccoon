@@ -9,7 +9,7 @@ import sys
 
 from contrib.private_files import save_new
 from patchqueue.adapters import SEVERITIES
-from patchqueue.inputs import InputError, obj, optional_bool, optional_string, read_json_value, rows, string
+from patchqueue.inputs import MAX_JSON_BYTES, InputError, obj, optional_bool, optional_string, read_json_value, rows, string
 
 IMAGE_PART = r"[a-z0-9]+(?:[._-][a-z0-9]+)*"
 IMAGE = re.compile(rf"[a-z0-9-]+-docker\.pkg\.dev/[a-z][a-z0-9-]*/"
@@ -30,7 +30,9 @@ def occurrence_rows(document):
     data = obj(document, "export")
     if data.get("nextPageToken"):
         raise InputError("Incomplete REST page: collect all pages into one occurrence array.")
-    if set(data) <= {"occurrences", "nextPageToken"} and "occurrences" in data:
+    if data.get("unreachable", []) != []:
+        raise InputError("Incomplete REST response: one or more source locations were unreachable.")
+    if set(data) <= {"occurrences", "nextPageToken", "unreachable"} and "occurrences" in data:
         yield from rows(data["occurrences"], "occurrences")
     elif "vulnerabilities" in data:
         groups = obj(data["vulnerabilities"], "vulnerabilities")
@@ -66,6 +68,8 @@ def patch_version(issue, affected_package):
 def severity(issue, vulnerability):
     for value in (issue.get("effectiveSeverity"), vulnerability.get("effectiveSeverity"),
                   vulnerability.get("severity")):
+        if value == "MINIMAL":
+            return "INFORMATIONAL"
         if value in SEVERITIES:
             return value
         if value not in DEFAULT_SEVERITIES:
@@ -134,6 +138,16 @@ def convert(document, image):
             "conversion": {"scope": "supplied_occurrences_only", **counts}}, counts
 
 
+def write_portable(stream, report):
+    # The private temporary file is only published if the ranker can read its full JSON.
+    size = 0
+    for chunk in json.JSONEncoder(indent=2, ensure_ascii=True).iterencode(report):
+        size += len(chunk)  # The encoder emits ASCII; bytes and characters agree.
+        if size > MAX_JSON_BYTES:
+            raise InputError("Converted JSON exceeds the findings input limit. Export a narrower set of occurrences.")
+        stream.write(chunk)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("export", type=Path)
@@ -144,7 +158,7 @@ def main(argv=None):
         parser.error("Use a simple output name containing letters, numbers, _ or -.")
     try:
         report, counts = convert(read_json_value(args.export), args.image)
-        output = save_new(args.output_name + ".json", lambda stream: json.dump(report, stream, indent=2))
+        output = save_new(args.output_name + ".json", lambda stream: write_portable(stream, report))
     except (OSError, InputError, TypeError, RecursionError) as exc:
         # Input helpers can include a private filename in an error; don't echo the input path.
         if isinstance(exc, InputError) and str(exc).startswith(f"{args.export}:"):

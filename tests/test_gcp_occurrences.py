@@ -6,8 +6,9 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from contrib.gcp_occurrences import convert
+from contrib.gcp_occurrences import convert, main
 from patchqueue.inputs import InputError
 
 IMAGE = "us-docker.pkg.dev/sample-project/example/web@sha256:" + "a" * 64
@@ -33,7 +34,7 @@ class GCPOccurrencesTest(unittest.TestCase):
     def test_raw_shapes_and_source_provenance(self):
         item = sample()
         base, counts = convert({"occurrences": [item]}, IMAGE)
-        for variant in ([item], {"vulnerabilities": {"CRITICAL": [item]}},
+        for variant in ([item], {"occurrences": [item], "unreachable": []}, {"vulnerabilities": {"CRITICAL": [item]}},
                         [{"vulnerabilities": {"CRITICAL": [item]}}]):
             self.assertEqual(convert(variant, IMAGE), (base, counts))
         report, counts = convert([{"kind": "DISCOVERY"}, item], IMAGE)
@@ -60,7 +61,8 @@ class GCPOccurrencesTest(unittest.TestCase):
         missing["vulnerability"]["packageIssue"] = []
         vex = copy.deepcopy(item)
         vex["vulnerability"]["vexAssessment"] = {"state": "NOT_AFFECTED"}
-        for variant in ({}, {"Results": []}, [vex], {"occurrences": [item], "nextPageToken": "more"}, [item, item],
+        for variant in ({}, {"Results": []}, [vex], {"occurrences": [item], "nextPageToken": "more"},
+                        {"occurrences": [item], "unreachable": ["test-location"]}, [item, item],
                         [wrong], [missing], [{"kind": "DISCOVERY"}]):
             with self.subTest(variant=variant):
                 with self.assertRaises(InputError):
@@ -80,6 +82,25 @@ class GCPOccurrencesTest(unittest.TestCase):
         item["vulnerability"]["packageIssue"].append(conflict)
         with self.assertRaisesRegex(InputError, "Conflicting package"):
             convert([item], IMAGE)
+
+    def test_minimal_is_informational_and_oversize_output_is_not_published(self):
+        item = sample()
+        item["vulnerability"]["packageIssue"][0]["effectiveSeverity"] = "MINIMAL"
+        report, _ = convert([item], IMAGE)
+        self.assertIn("INFORMATIONAL", {x["severity"] for x in report["findings"]})
+        with TemporaryDirectory() as temp:
+            work = Path(temp)
+            raw = work / "raw.json"
+            raw.write_text(json.dumps([item]))
+            previous = Path.cwd()
+            try:
+                os.chdir(work)
+                with patch("contrib.gcp_occurrences.MAX_JSON_BYTES", 30):
+                    self.assertEqual(main([str(raw), "--image", IMAGE]), 2)
+                self.assertEqual(list((work / "private").iterdir()), [])
+                self.assertTrue(raw.is_file())
+            finally:
+                os.chdir(previous)
 
     def test_cli_runs_offline_and_ranks_result_without_overwriting(self):
         with TemporaryDirectory() as temp:
