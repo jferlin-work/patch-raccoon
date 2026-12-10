@@ -79,6 +79,33 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(self.invoke([], expected=0), 2)
         self.assertEqual((self.dest / "manifest.json").read_bytes(), before)
 
+    def test_deleted_repo_count_gap_preserves_previous_capture_until_scoped_retry(self):
+        # Independently supplied counts for two fictional scopes.
+        broad_total, retained_repo_total = 2, 1
+        retained, removed = finding(1), finding(2)
+        for row, repo in ((retained, "example-retained"), (removed, "example-removed")):
+            row["resources"] = [{"type": "AWS_ECR_CONTAINER_IMAGE",
+                                 "details": {"awsEcrContainerImage": {"repositoryName": repo}}}]
+        self.assertEqual(self.invoke([{"findings": [retained, removed]}], expected=broad_total), 0)
+        previous = self.dest
+        original = {p: p.read_bytes() for p in previous.iterdir()}
+
+        self.dest = self.root / "incomplete"
+        self.assertEqual(self.invoke([{"findings": [retained]}], expected=broad_total), 2)
+        self.assertFalse(self.dest.exists())
+
+        filters = json.loads(self.filters.read_text())
+        filters["ecrImageRepositoryName"] = [{"comparison": "EQUALS", "value": "example-retained"}]
+        self.filters.write_text(json.dumps(filters))
+        self.dest = self.root / "retained-only"
+        self.assertEqual(self.invoke([{"findings": [retained]}], expected=retained_repo_total), 0)
+        manifest = json.loads((self.dest / "manifest.json").read_text())
+        self.assertNotIn("nextToken", self.requests[-1])
+        self.assertEqual(self.requests[-1]["filterCriteria"], filters)
+        self.assertEqual(manifest["filterCriteria"], filters)
+        self.assertEqual(manifest["expectedTotal"], retained_repo_total)
+        self.assertEqual({p: p.read_bytes() for p in previous.iterdir()}, original)
+
     def test_bound_service_calls_with_fresh_continuations_and_no_progress(self):
         pages = ({"findings": [], "nextToken": f"synthetic-{i}"} for i in range(100))
         self.assertEqual(self.invoke(pages, 0, "--max-pages", "3"), 2)

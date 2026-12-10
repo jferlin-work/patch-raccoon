@@ -40,6 +40,14 @@ The collector asks for one native service page at a time with a fixed region and
 
 The collector runs the offline verifier before renaming the finished capture into place. Interrupted paging, duplicate finding ARNs, checksum or region mismatches, and a different unique count fail the run. Retry with a fresh same-scope count if data changed during pagination. Keep the older successful capture and its timestamp. Successful collection does not establish current fleet coverage or remediation. An abrupt process termination can leave a private `.inspector-*` staging directory for the operator to remove after confirming no collector is using it.
 
+### When the count and listing disagree
+
+Suppose a fictional repository was deleted between the independent count and collection. A terminal page can arrive with fewer distinct findings than expected. The discrepancy alone cannot identify which findings are missing or explain why. Keep the last verified capture. Leave the failed capture unpublished.
+
+1. Check the counting identity, region, accounts, finding statuses, resource types, severity, filters and observation times against the requested listing. Use an independent repository inventory to confirm which repositories still exist and are visible to the collecting identity. Keep repository details and diagnostic counts private.
+2. If the original scope can be reconciled, obtain a fresh independent count for it. If only the remaining repositories can be verified, record a narrower scope, apply equivalent filters to both operations and obtain a fresh independent count for that scope. A count of repositories cannot establish a count of findings. If no independent finding count is available for equivalent filters, leave that scope unverified.
+3. Retry the collection from the first page into a new destination with the same filters and the new independent expected total. Never subtract an estimated deleted-repository contribution or substitute the number of rows the failed run consumed. A successful narrower capture covers only the recorded scope.
+
 ### Findings freshness
 
 Add `--max-finding-age-hours 48` to the offline ranking command to check each input against `--as-of` (current UTC by default). Raw Inspector files are checked independently in argument order. A verified capture is a single input across all pages. The newest `updatedAt` across all statuses and types describes when a finding last changed. A capture's `completedAt` separately records when the collector finished. A quiet workload can return old updates from a freshly collected snapshot.
