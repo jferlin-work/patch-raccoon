@@ -1,7 +1,11 @@
 # Security
 
-Patch Raccoon is a read-only ranking engine with local inputs and outputs. It does not collect credentials, connect to scanners, call external APIs, file tickets, take remediation actions, or publish its output. The optional test workflow uses synthetic fixtures and read-only repository access. The runtime has no third-party Python dependencies.
+The Patch Raccoon ranking engine reads local inputs and writes local outputs. It has no network calls or third-party Python runtime dependencies. It does not apply fixes, file tickets, or publish results.
 
-Run it on files you are authorized to process. Detailed JSON and text may contain infrastructure and other internal identifiers supplied in the files. Keep both private. Aggregate JSONL emits only a fixed set of count fields and an observation timestamp. Counts can still reveal posture.
+The optional [Inspector collector](docs/collection.md) is separate. It calls the AWS CLI with the operator's AWS credentials. Run it only on an authorized private workstation or runner with a scoped, short-lived identity. The ranking engine does not need AWS credentials.
 
-Report software vulnerabilities through GitHub's private vulnerability reporting if enabled. If it's not enabled, request a private contact route in the repository without including the vulnerability, secrets, or asset details in the public issue. Never submit production exports as examples or test fixtures.
+Keep scan exports, generated reports and snapshots private. Detailed JSON, text, Markdown and CSV can contain infrastructure identifiers. Even aggregate counts can reveal security posture. Use only synthetic data in public issues, pull requests and tests.
+
+## Report a vulnerability
+
+Use [GitHub private vulnerability reporting](https://github.com/jferlin-work/patch-raccoon/security/advisories/new) for security issues in Patch Raccoon. Include the affected version or revision and enough detail to understand the impact. Use a sanitized or synthetic example; never attach live credentials or production exports. Do not disclose vulnerability details in a public issue.
