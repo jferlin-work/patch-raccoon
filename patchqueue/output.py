@@ -369,10 +369,14 @@ def package_guidance(row):
                "Check vendor or extended-support coverage. If coverage has ended, plan a move to a supported release.")
     if dep := context.get("dependency"):
         target = terminal(dep["target"], limit=None)
+        source = "Trivy"
+        if context.get("build_graph_match") == "exact_installed_copy":
+            source = "The image build graph"
+            yield "The build graph matches this installed path and version in the same platform image."
         if parents := dep.get("parents"):
             yield f"In {target}, these packages depend on this copy: {package_labels(parents)}."
         if dep["package"].get("relationship") == "direct":
-            yield (f"Trivy marks this as a direct dependency in {target}. "
+            yield (f"{source} marks this as a direct dependency in {target}. "
                    "Check its version range in the project or workspace manifest.")
         if direct := dep.get("direct_introducers"):
             yield (f"From {target}, trace this copy to {package_labels(direct)}. "
@@ -383,6 +387,8 @@ def package_guidance(row):
             yield f"Check the full dependency tree for {target}. The report exceeded the lookup limit."
     elif row["evidence_kind"] == "declared_manifest":
         yield "Check the source manifest and lockfile to see which dependency selects this version."
+    elif context.get("build_graph_match") == "unconfirmed":
+        yield "The supplied build evidence could not identify a parent for this installed copy. Check its source declaration."
     elif row["evidence_kind"] == "installed":
         yield "Trace this installed copy to the dependency declaration or build that supplied it."
     elif row["evidence_kind"] == "binary":

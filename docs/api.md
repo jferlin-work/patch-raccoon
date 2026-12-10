@@ -41,6 +41,7 @@ For reproducible results, provide a fixed, timezone-aware `Policy.as_of` and reu
 | `workloads`, `kev`, `epss` | Local inventory JSON, CISA KEV JSON, and FIRST daily EPSS CSV or gzip. |
 | `coverage` | One complete coverage JSON path or an ordered sequence of paths. |
 | `digest_map`, `base_lineage` | Local manifest map and reviewed base-image bindings. A digest map requires `workloads`. |
+| `package_graph` | Optional private image and dependency graph receipt file beside its content-addressed blobs. [Input contract](installed-dependencies.md) |
 | `retirement_scope` | Explicit reviewed image scope bound to the supplied workload file and any digest map by SHA-256. Results appear under `retirement_review`. |
 | `previous` | Prior private queue or compact snapshot. Requires comparable Inspector captures with verified counts and explicit account filters. |
 | `max_finding_age_hours` | Positive integer. Adds update and collection freshness diagnostics. |

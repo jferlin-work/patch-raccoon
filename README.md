@@ -44,7 +44,7 @@ For ECS, the private brief shows which task-definition revisions were seen runni
 
 If your build system records the final-stage base and verifies build attestations, Patch Raccoon can identify which base recipe owns an inherited package layer. Supply the resulting private map with `connect --base-lineage FILE`. [Build evidence and setup](docs/build-provenance.md)
 
-**Which dependency do I change?** The private brief can trace a vulnerable library to the direct dependency in your project when a Trivy report includes that relationship. If a scanner lists several possible fixed versions, the brief shows them beside the advisory so you can check which applies to your release. Try `python3 start.py local examples/trivy-dependencies.json`. [Work through the example or find the next step for an Inspector package](docs/package-updates.md)
+**Which dependency do I change?** For Inspector, add a graph from the exact image build to trace an installed copy back to the project. [Try the offline two-copy example](docs/installed-dependencies.md). The private brief can trace a vulnerable library to the direct dependency in your project when a Trivy report includes that relationship. If a scanner lists several possible fixed versions, the brief shows them beside the advisory so you can check which applies to your release. Try `python3 start.py local examples/trivy-dependencies.json`. [Work through the example or find the next step for an Inspector package](docs/package-updates.md)
 
 ## Understand a result
 
