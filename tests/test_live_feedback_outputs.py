@@ -84,3 +84,35 @@ class ReaderOutputTests(unittest.TestCase):
                 self.assertNotIn("Base build for unknown", body)
             self.assertIn(WEB, export("json"))
             self.assertIn(WEB, export("csv"))
+
+    def test_colliding_short_labels_and_local_scope_reasons_stay_distinct(self):
+        second_account = "222222222222"
+        high = finding(1, WEB, kind=ECR, package="shared", severity="CRITICAL")
+        other = finding(2, WEB, kind=ECR, package="shared", severity="HIGH")
+        other["awsAccountId"] = second_account
+        other["findingArn"] = other["findingArn"].replace(ACCOUNT, second_account)
+        inventory = [target(WEB, "shared-name", kind=ECR, change_target="demo/build"),
+                     dict(target(WEB, "shared-name", kind=ECR, change_target="demo/build", env="nonprod"),
+                          account=second_account)]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            scan, workloads, output = (root / name for name in ("scan", "workloads", "out"))
+            scan.write_text(json.dumps({"findings": [high, other]}))
+            workloads.write_text(json.dumps({"workloads": inventory}))
+            args = ("--findings", scan, "--workloads", workloads, "--as-of", AS_OF.isoformat())
+            for format_ in ("brief", "text", "markdown", "csv"):
+                cli(*args, "--format", format_, "--output", output)
+                content = output.read_text()
+                self.assertIn("[asset 1 of 2]", content)
+                self.assertIn("[asset 2 of 2]", content)
+                if format_ != "csv":
+                    self.assertNotIn(ACCOUNT, content)
+                    self.assertNotIn(second_account, content)
+                else:
+                    rows = {row["account"]: row for row in csv.DictReader(StringIO(content))}
+                    self.assertEqual(len({row["action_id"] for row in rows.values()}), 1)
+                    self.assertEqual(rows[ACCOUNT]["scope_priority"], "P1_NEXT")
+                    self.assertEqual(rows[second_account]["scope_priority"], "P2_VERIFY")
+                    self.assertEqual(rows[second_account]["action_priority"], "P1_NEXT")
+                    self.assertNotIn("critical_on_live_priority_workload", rows[second_account]["scope_reasons"])
+                    self.assertIn("critical_on_live_priority_workload", rows[second_account]["action_reasons"])
