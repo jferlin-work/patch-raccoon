@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 from contrib.ecs_inventory import main
+from contrib.tickets import make_plan
 from make_demo import ACCOUNT, REGION, WEB, finding
 from patchqueue.__main__ import main as queue_main
 from patchqueue.inputs import Asset, ECR, InputError
@@ -32,6 +33,11 @@ def container(**changes):
 def task(n=1, **changes):
     return {"taskArn": f"{TASK_SCOPE}:task/cluster/{n:032x}", "clusterArn": f"{TASK_SCOPE}:cluster/cluster",
             "lastStatus": "RUNNING", "group": "service:example", "containers": [container()], **changes}
+
+
+def cli(module, *args):
+    return subprocess.check_output([sys.executable, "-B", "-S", "-m", module, *args],
+                                   cwd=Path(__file__).resolve().parents[1], text=True, timeout=10)
 
 
 class EcsInventoryTests(unittest.TestCase):
@@ -84,10 +90,6 @@ class EcsInventoryTests(unittest.TestCase):
         self.assertEqual(self.out.stat().st_mode & 0o777, 0o600)
 
     def test_cli_rollout_counts_stay_scoped_and_do_not_change_actions(self):
-        def cli(module, *args):
-            return subprocess.check_output([sys.executable, "-S", "-m", module, *args],
-                                           cwd=Path(__file__).resolve().parents[1], text=True, timeout=10)
-
         image = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/web:release"
         findings = self.root / "findings.json"
         findings.write_text(json.dumps({"findings": [finding(i, f"web@{digest}", kind=ECR)
@@ -301,3 +303,83 @@ class EcsInventoryTests(unittest.TestCase):
         response = {"tasks": [], "failures": []}
         self.assertEqual(self.run_converter([response], output=page), 2)
         self.assertEqual(json.loads(page.read_text()), response)
+
+    def test_task_definition_split_is_scoped_optional_and_private(self):
+        def private_brief(queue):
+            path = self.root / "brief.txt"
+            cli("patchqueue", *queue, "--format", "brief", "--output", path)
+            return path.read_text()
+
+        image = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/web:release"
+        page = self.root / "describe.json"
+        findings = self.root / "findings.json"
+        findings.write_text(json.dumps({"findings": [finding(1, f"web@{DIGEST}", kind=ECR)]}))
+        queue = ["--findings", findings, "--workloads", self.out, "--as-of", STAMP]
+        tasks = [task(n, containers=[container(image=image)]) for n in range(4)]
+        extra = task(9, group="service:second", containers=[container(image=image)])
+        baseline = None
+        for revisions in ((), (7, 7, 8), (7, 8, 8)):
+            for item, rev in zip(tasks, revisions):
+                item["taskDefinitionArn"] = f"{TASK_SCOPE}:task-definition/fictional-rollout:{rev}"
+            batch = [*tasks, tasks[0], extra]
+            converted = []
+            for ordered in (batch, list(reversed(batch))):
+                page.write_text(json.dumps({"tasks": ordered, "failures": []}))
+                cli("contrib.ecs_inventory", "--observed-at", STAMP, "--output", self.out, page)
+                converted.append(self.out.read_bytes())
+            self.assertEqual(*converted)
+            report = json.loads(cli("patchqueue", *queue))
+            decisions = [(g["id"], g["action"], g["priority"]) for g in report["queue"]]
+            metrics = cli("patchqueue", *queue, "--format", "metrics-jsonl")
+            if baseline is None:
+                baseline = (decisions, metrics)
+            self.assertEqual((decisions, metrics), baseline)
+            evidence = {e["workload"].split("/service/")[-1]: e for g in report["queue"] for e in g["evidence"]}
+            row = evidence["example#api"]
+            self.assertEqual(row["observed_running_tasks"], 4)
+            self.assertNotIn("task_definition_counts", evidence["second#api"])
+            brief = private_brief(queue)
+            if not revisions:
+                self.assertNotIn("task_definition_counts", row)
+                self.assertIn("revision unreported (4)", brief)
+                continue
+            self.assertEqual(row["task_definition_counts"], {
+                "fictional-rollout:7": revisions.count(7), "fictional-rollout:8": revisions.count(8)})
+            self.assertIn(f"fictional-rollout:7 ({revisions.count(7)})", brief)
+            self.assertIn("revision unreported (1)", brief)
+            self.assertNotIn("fictional-rollout", metrics)
+            self.assertNotIn("fictional-rollout", json.dumps(make_plan([], report)))
+
+        stale = [*queue[:-1], "2026-01-09T00:00:00Z"]
+        self.assertNotIn("fictional-rollout", private_brief(stale))
+        old = json.loads(cli("patchqueue", *stale))
+        self.assertTrue(any(e.get("task_definition_counts") and e["context_state"] == "stale"
+                            and not e["workload_live_confirmed"] for g in old["queue"] for e in g["evidence"]))
+
+    def test_invalid_or_conflicting_task_definition_preserves_prior_capture(self):
+        valid = f"{TASK_SCOPE}:task-definition/example:3"
+        self.out.write_text("prior")
+        for bad in (valid.replace("us-east-1", "us-west-2"), valid.replace("222222222222", "111111111111"),
+                    valid.replace("arn:aws:", "arn:aws-cn:"), valid[:-2], valid[:-1] + "0", "example:3", False):
+            with self.subTest(value=bad):
+                self.assertEqual(self.run_converter([{"failures": [], "tasks": [task(taskDefinitionArn=bad)]}]), 2)
+                self.assertEqual(self.out.read_text(), "prior")
+        for different in ({"taskDefinitionArn": valid[:-1] + "4"}, {}):
+            self.assertEqual(self.run_converter([{"tasks": [task(taskDefinitionArn=valid)], "failures": []},
+                                                 {"tasks": [task(**different)], "failures": []}]), 2)
+            self.assertEqual(self.out.read_text(), "prior")
+
+    def test_inventory_validates_task_definition_totals_and_source(self):
+        self.assertEqual(self.run_converter([{"failures": [], "tasks": [task()]}]), 0)
+        row, = json.loads(self.out.read_text())["workloads"]
+        for value in (None, [], {"demo": 1}, {"demo:1": 0}, {"demo:1": True},
+                      {"demo:1": 1, "demo:2": 1}, {"demo:1": -1}, {"demo:1": "1"}):
+            self.out.write_text(json.dumps({"workloads": [{**row, "task_definition_counts": value}]}))
+            with self.assertRaisesRegex(InputError, "task_definition_counts"):
+                Inventory.load(self.out, None, datetime(2026, 1, 2, 4, tzinfo=UTC))
+        for source in ("ecs_describe_tasks", "workload_inventory"):
+            edited = {**row, "deployment_source": source, "task_definition_counts": {"demo:1": 1}}
+            del edited["observed_running_tasks"]
+            self.out.write_text(json.dumps({"workloads": [edited]}))
+            with self.assertRaisesRegex(InputError, "task_definition_counts"):
+                Inventory.load(self.out, None, datetime(2026, 1, 2, 4, tzinfo=UTC))

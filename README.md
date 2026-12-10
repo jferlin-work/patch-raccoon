@@ -40,7 +40,7 @@ Open the printed `brief.txt` to see the proposed work. The same private run dire
 
 **Set your team's SLA.** During setup, enter the severities you track and your own day limits, or leave them blank. The clock starts when the scanner first observed the finding. Unknown ages stay visible. Limits affect overdue reporting and leave priority and action IDs intact. Automations can use `--sla SEVERITY=DAYS,...` or a reusable `--policy FILE`. [Connection setup and policy examples](docs/connections.md)
 
-The [container evidence review](docs/container-evidence.md) identifies which ECS tags, EKS labels and runtime observations could improve routing or priority.
+For ECS, the private brief shows which task-definition revisions were seen running the affected image, even when several revisions share a digest. [Read an ECS rollout](docs/ecs.md#which-task-definition-should-i-check) · [Which additional evidence helps](docs/container-evidence.md)
 
 ## Understand a result
 

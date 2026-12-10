@@ -46,7 +46,7 @@ capture = Path(sys.argv[1])
 listed = capture / "listed.json"
 task_arns = json.loads(listed.read_text())["taskArns"]
 fields = ("{failures:failures[].{failed:`true`},tasks:tasks[].{taskArn:taskArn,"
-          "clusterArn:clusterArn,group:group,lastStatus:lastStatus,containers:containers[]."
+          "clusterArn:clusterArn,group:group,taskDefinitionArn:taskDefinitionArn,lastStatus:lastStatus,containers:containers[]."
           "{name:name,image:image,imageDigest:imageDigest,lastStatus:lastStatus}}}")
 files = []
 for start in range(0, len(task_arns), 100):
@@ -77,3 +77,11 @@ Use `"$capture_dir/workloads.json"` as the queue's `--workloads` input. If tasks
 - ECS provenance requires a directly observed image digest. A hand-written ECS row that uses a platform hint to select a child also needs the observed `running_digest` and a matching digest map. A platform hint alone cannot establish that ECS ran that child.
 - The row records `deployed=true` and `deployment_source=ecs_describe_tasks`. ECS saw the container running at collection time. Individual package loading and code execution require independent evidence. Ownership, exposure, environment, privilege and remediation target remain unknown until separately established.
 - A missing row leaves the running-task count unknown for that service, container and digest. Check the listing scope and skip counters, especially for running containers with a missing digest. An explicitly empty, reconciled listing records zero described tasks for that listing. Other clusters and skipped containers can still have running copies.
+
+## Which task definition should I check?
+
+Two revisions can run the same image digest during a rollout. The optional `taskDefinitionArn` field on each running task supplies its actual family and revision. The converter validates the partition, account and region against the **task** ARN. This matters for cross-account registry pulls. A foreign or malformed definition, or conflicting observations for a replayed task, fails conversion and preserves the previous inventory. [ECS Task fields](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_Task.html)
+
+In the private brief, `example:7 (2), example:8 (1), revision unreported (1)` means four distinct running tasks were seen for this service, named container and digest. Check both named revisions when verifying a rollout. Identify the fourth task's definition before declaring that rollout complete. A new revision can reuse the same image and a change to a task definition alone does not establish a package fix. An older export that omitted task definitions still supplies its original task counts.
+
+The private JSON field `task_definition_counts` maps the observed family and revision to counts within the row. Subtract their sum from `observed_running_tasks` to find the number without a reported revision. An absent breakdown with a known total means all those tasks lack revision evidence. An absent total leaves both counts unknown. Stale and future inventory can describe that capture in private JSON. Only confirmed workload matches show the breakdown in the brief.
