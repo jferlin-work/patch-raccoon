@@ -182,6 +182,7 @@ print("fictional-provider-diagnostic", file=sys.stderr)
     def test_export_only_manual_checks_and_local_drafts(self):
         plan = self.cli(*self.setup_args("gcp", "jira"))
         self.assertIn("gcloud artifacts vulnerabilities list "+IMAGE+" --project=sample-project", plan)
+        self.assertIn("python3 -m contrib.gcp_occurrences", plan)
         self.assertIn("https://sample-team.atlassian.net/rest/api/3/project/DEMO", plan)
         for action in (["--preview", "draft"], ["--check", "source"], ["--check", "destination"]):
             self.cli(*self.setup_args("gcp", "jira"), *action, rc=2)

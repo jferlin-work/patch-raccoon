@@ -301,9 +301,10 @@ def plan(config, name, policy_path=None):
             ["gcloud", "artifacts", "vulnerabilities", "list", image, "--project=" + project,
              "--format=json"]) + ' </dev/null > "$d/occurrences.partial" && '
               'mv "$d/occurrences.partial" "$d/occurrences.json" && echo "$d/occurrences.json")')
-        print("The command prints the private export path on success. Have your approved exporter map the "
-              "occurrences to patch-raccoon/v1, preserving the digest and versions. See docs/connections.md. "
-              "Raw occurrences cannot be ranked directly.")
+        print("Set EXPORT_JSON to the path printed by the export command. Convert locally (no GCP calls):")
+        print('python3 -m contrib.gcp_occurrences "${EXPORT_JSON:?path to exported JSON}" --image '
+              + shlex.quote(image))
+        print("The converter requires full v1 package details. See docs/read-only-setup.md for formats and IAM.")
         file_config = {**config, "source": {"type": "file", "file": "private/gcp-portable.json"}}
         if name and config.get("policy"):
             print("For the converted input, copy your saved setup to a new name and replace only its source "

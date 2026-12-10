@@ -33,9 +33,11 @@ For ECR images, attach a private rebuild map with `--base-lineage FILE` or set `
 | `aws` | Supply `--profile NAME --region REGION --account ACCOUNT`. Use an existing AWS CLI v2 SSO profile with read-only Inspector access. Obtain a fresh independent count for ACTIVE package findings in the same account and region across all severities and resources. Run `python3 start.py run team --collect --expect-total "$EXPECTED_TOTAL"`. Collection uses the existing paginated, count-verified collector. To reuse a capture, use `python3 start.py run team --capture "$CAPTURE"`. Replay verifies scope, checksums and the independent count. [Count and retry guidance](collection.md) |
 | `gcp` | Supply `--image LOCATION-docker.pkg.dev/PROJECT/REPOSITORY/IMAGE@sha256:DIGEST` with the full immutable digest. Setup generates the scoped `gcloud artifacts vulnerabilities list` command. Run it separately in your approved read-only session against an already enabled service. An empty listing does not establish coverage. |
 
+[Create reader roles, see the exact APIs, and choose a file format](read-only-setup.md).
+
 GCP is export-only. Listing existing occurrences requires permission to read them in the selected project, such as the Occurrences Viewer role. Review the permissions of the existing identity with your administrator. The wizard never invokes gcloud, activates scanning or changes IAM. [Google CLI reference](https://docs.cloud.google.com/sdk/gcloud/reference/artifacts/vulnerabilities/list) · [Artifact Analysis investigation guide](https://cloud.google.com/artifact-analysis/docs/investigate-vulnerabilities)
 
-Native occurrences JSON is not a supported findings document. Have an approved exporter produce `patch-raccoon/v1` rows with stable finding IDs, the exact image digest, advisory, severity and observed package version. Preserve supported fix evidence. Omit an unknown fixed version or first-observed time. Use a file setup for the converted JSON. Mapping and completeness are the exporter's responsibility. [Portable JSON contract](inputs.md#scanner-neutral-json)
+Raw v1 occurrences are not ranked directly. Use the [offline GCP converter](read-only-setup.md#gcp-project-scoped-artifact-analysis-export) to retain the source occurrence and exact asset digest, then use a file setup with the converted JSON. Conversion does not verify completeness.
 
 ## Choose where to track the work
 

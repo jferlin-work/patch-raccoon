@@ -37,8 +37,10 @@ Open the printed `brief.txt` to see the proposed work. The same private run dire
 |---|---|
 | An Inspector, Trivy or scanner-neutral JSON file | Read it locally. Optionally add `--workloads FILE` to match findings to a deployment. |
 | Amazon Inspector access | Select an SSO profile, one region and one account. Collect explicitly with a fresh independent count, or replay a verified capture offline. |
-| GCP Artifact Analysis | Generate a read-only export command for one image digest. Convert its occurrences to the documented portable format before running the queue. |
+| GCP Artifact Analysis | Generate a read-only export command for one image digest, then convert the resulting v1 JSON locally before running the queue. |
 | GitHub, GitLab and Jira Cloud | Choose any combination, including multiple projects on one tracker. Opt in to creating issues and appending changed observations. Each destination has its own mapping and retry state. |
+
+[Create least-privilege roles, see the APIs, and choose an export format](docs/read-only-setup.md).
 
 **Configure once, select delivery per run.** Repeat `--target` to add destinations. Use a plain run to prepare work, `--sync-to PROVIDER:SCOPE` for selected destinations, or `--sync-tickets` for all of them. [Copy the fictional template](examples/setups/team.json) · [Setup, permissions and retry examples](docs/ticket-delivery.md)
 
