@@ -15,7 +15,7 @@ from .age import age_summary, finding_age, validate_sla
 from .inputs import EC2, ECR, InputError, coverage_snapshot, epss_snapshot, fresh, kev_snapshot, number
 from .diagnostics import package_diagnostics, verification_steps
 from .inventory import Inventory
-from .history import attach_priorities, compare
+from .history import attach_actions, attach_priorities, compare
 from .pages import Capture
 from .layers import layer_report
 from .retirement import RetirementScope
@@ -446,6 +446,7 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
         report["base_layers"] = layers
     if snapshot is not None:
         attach_priorities(snapshot, items, policy)
+        attach_actions(snapshot, queue)
         report["finding_snapshot"] = snapshot
         if previous is not None:
             report["delta"] = compare(snapshot, previous)
