@@ -67,14 +67,14 @@ def main(argv=None):
     parser.add_argument("--max-epss-age-days", type=positive_int, default=7)
     parser.add_argument("--high-epss", default="0.10", help="EPSS escalation threshold, 0–1")
     parser.add_argument("--top", type=positive_int, default=20, help="severity-baseline comparison size")
-    parser.add_argument("--format", choices=("json", "text", "metrics-jsonl", "markdown", "csv", "snapshot-json"),
-                        help="private JSON, text, Markdown or CSV; aggregate-only metrics-jsonl")
+    parser.add_argument("--format", choices=("json", "brief", "text", "metrics-jsonl", "markdown", "csv", "snapshot-json"),
+                        help="private brief, JSON, text, Markdown or CSV; aggregate-only metrics-jsonl")
     parser.add_argument("--output", type=Path, help="write atomically to a local file; default: stdout")
     args = parser.parse_args(argv)
     if args.format == "snapshot-json" and (not args.findings_dir or not args.output):
         parser.error("private snapshot-json requires --findings-dir and --output")
-    if args.format in {"markdown", "csv"} and not args.demo and not args.output:
-        parser.error("private Markdown and CSV handoffs require --output PATH")
+    if args.format in {"brief", "markdown", "csv"} and not args.demo and not args.output:
+        parser.error(f"private {args.format} output requires --output PATH")
     if args.digest_map and not args.workloads:
         parser.error("--digest-map requires --workloads")
     if args.retirement_scope and (args.demo or not args.workloads):
@@ -93,7 +93,7 @@ def main(argv=None):
         args.kev = demo / "kev.json"
         args.epss = demo / "epss.csv"
         args.coverage = [demo / "coverage.json"]
-    format_ = args.format or ("text" if args.demo else "json")
+    format_ = args.format or ("brief" if args.demo else "json")
     try:
         if args.demo:
             args.as_of = (demo / "as-of.txt").read_text(encoding="ascii").strip()

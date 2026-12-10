@@ -2,6 +2,12 @@
 
 The CLI writes to stdout by default. `--output PATH` atomically replaces a local file after a successful write. On POSIX the new file is owner-readable and owner-writable, not world-readable. It does not append or transmit anything.
 
+## First view
+
+`python3 -m patchqueue --demo --top 2` shows the first two decisions in queue order. With your own data, use `--format brief --output PATH` and keep the file private. Bare finding inputs still return JSON. The brief uses each group's existing priority and verification steps. The reason and reported paths sit beside the workload they describe, including when several workloads share one proposed change. Match the action ID in `--format text` or `--format json` for the reason codes or individual observations. “Start now,” “Next in line,” “Check first” and “Plan routine work” give relative urgency. A deadline requires a separately specified policy.
+
+In the first view, a running-task count belongs to the displayed workload and image at the indicated capture time. An out-of-window count cannot confirm deployment now. A verified base build appears beside the package copy it covers. Actions for other packages and separate workload rollouts remain in the queue. When a source layer has no verified rebuild for that copy, the first view asks for build lineage. The [reader trial](reader-trial.md) exercises each case with fictional inputs.
+
 ## Detailed JSON (schema version 3)
 
 The default `--format json` is for a **private** consumer. It includes policy, scanner and threat-feed availability, diagnostics, a severity baseline, and the ordered `queue`.

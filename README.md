@@ -9,10 +9,10 @@ Patch Raccoon turns vulnerability exports into proposed changes. For each findin
 ```sh
 git clone https://github.com/jferlin-work/patch-raccoon.git
 cd patch-raccoon
-python3 -m patchqueue --demo
+python3 -m patchqueue --demo --top 2
 ```
 
-The demo reads bundled synthetic data. Run `python3 -m patchqueue --demo --top 2` to see two findings with the same urgency. Both need attention now. Read the checks directly below each action. For `demo-lib`, the scanner names version `1.2.4` (`PATCH`). For `no-patch-lib`, it reports that a fix is unavailable (`MITIGATE`). Check the installed copy and the vendor advisory before considering a temporary protection. [How to read each action](docs/outputs.md#action-and-verification)
+The demo shows two fictional changes that need attention now. Each entry names the package and workload, explains its urgency, and gives checks for that action. Read both entries to see how the next step changes when a fix is unavailable. Use `--format text` for priority and reason codes or `--format json` for the underlying observations. [How to read each action](docs/outputs.md#action-and-verification)
 
 If two reports disagree about whether a fix exists for the same package copy, the queue keeps its urgency and asks you to verify the fix. The private JSON shows what each source finding reported. [Reading conflicting fix reports](docs/outputs.md#conflicting-fix-reports)
 
@@ -52,7 +52,8 @@ For a paginated Inspector capture, use `--findings-dir private/capture --expect-
 
 | Output | Use it for |
 |---|---|
-| `--format text` | Local review of the top proposed actions and evidence gaps. |
+| `--format brief` | Plain-language first view of the top changes. Supply `--output` with your own data. |
+| `--format text` | Developer summary with priority and reason codes, action IDs and evidence gaps. |
 | `--format json` (default) | **Private** queue with finding references, workload evidence, reasons, and action IDs. |
 | `--format markdown` or `csv` | Private handoff with each change, its scoped assets, and the confirmed workload or deployment evidence still needed. Supply `--output` with your own data. |
 | `--format snapshot-json` | Compact private baseline for [comparing verified Inspector captures](docs/history.md) with `--previous`. |
