@@ -20,49 +20,18 @@ For additional pairs, alternate which case packet comes first. For the rollout e
 
 ## Facilitator setup
 
-Use the same candidate commit, frozen inputs and display width for every participant. Record the commit locally. Run from the repository root. The first case uses the documented quick start. The second adds three fictional findings to distinguish kinds of evidence that can receive similar timing labels. Keep the developer reports and this page off the participant's screen.
+From a clean source checkout, generate one pair's materials from the real offline CLI. Use a new output directory under a private location.
 
 ```sh
-umask 077
-trial_dir=$(mktemp -d)
-git rev-parse HEAD > "$trial_dir/commit"
-python3 -S -m patchqueue --demo --top 2 > "$trial_dir/first.txt"
-python3 -S -m patchqueue --demo --top 2 --format text > "$trial_dir/first-legacy.txt"
-python3 -S -m patchqueue --demo --top 2 --format json --output "$trial_dir/first.json"
-
-PYTHONPATH=tests python3 -S - "$trial_dir" <<'PY'
-import json
-import sys
-from pathlib import Path
-from make_demo import ECR, cve, finding, target
-
-out = Path(sys.argv[1])
-findings, workloads = [], []
-for n, package, digit, advisory, severity, environment, exposure in (
-    (1, "amber-wheel", "a", 1, "HIGH", "nonprod", "private"),
-    (2, "fern-wheel", "b", 21, "MEDIUM", "unknown", "private"),
-    (3, "maple-wheel", "c", 20, "HIGH", "prod", "public"),
-):
-    image = f"sample@sha256:{digit * 64}"
-    path = ("/app/requirements.txt" if n == 3 else
-            f"/app/site-packages/{package.replace('-', '_')}-1.2.3.dist-info/METADATA")
-    findings.append(finding(n, image, kind=ECR, package=package, manager="PYTHON", arch=None,
-                            path=path, advisory=cve(advisory), severity=severity, image_count=1))
-    workloads.append(target(image, f"sample-{n}", kind=ECR, owner="sample-team",
-                            env=environment, exposure=exposure))
-(out / "scan.json").write_text(json.dumps({"findings": findings}))
-(out / "inventory.json").write_text(json.dumps({"workloads": workloads}))
-PY
-
-second_view() {
-  python3 -S -m patchqueue --findings "$trial_dir/scan.json" \
-    --workloads "$trial_dir/inventory.json" --kev examples/kev.json \
-    --epss examples/epss.csv --as-of "$(cat examples/as-of.txt)" "$@"
-}
-second_view --format brief --output "$trial_dir/second.txt"
-second_view --format text --output "$trial_dir/second-legacy.txt"
-second_view --format json --output "$trial_dir/second.json"
+mkdir -p private
+python3 -B -S tests/make_reader_trial.py private/reader-pair
 ```
+
+Give one first-time reader only `reader-A.zip` and the other only `reader-B.zip`. Each contains neutral instructions and two numbered text files. Keep `facilitator.zip` private. It contains the randomized format assignment, frozen analysis times, source revision, output hashes, displayed JSON actions, this key and a blank CSV scoring sheet. The two readers receive the same cases in the same order. The quick-start arm uses the actual `start.py` entry point.
+
+For the next pair, use a new directory and `--order context-first` to reverse the packet order. From a downloaded source archive, supply `--archive-revision FULL_SHA` after independently checking the source revision. The facilitator manifest labels an operator-supplied revision. The program refuses an absent archive revision, a dirty Git checkout or an existing output directory.
+
+Record the agreed time budget and comparable display conditions privately before starting. Use the prefilled reader, case and action ID to locate each row in `scores.csv`. All response and score fields start blank. After the session record attempted status, first exposure, help, elapsed seconds, the reader's own answer and the five scores. Mark unresolved answers explicitly. An empty sheet records zero observations.
 
 Start the timer when each packet is first displayed. Record the time spent on each action until the reader gives a supported answer, identifies a missing fact, or reaches the agreed time limit. Preserve unanswered items. After recording the first pass, offer the developer report and record any revised answers separately.
 
@@ -72,7 +41,7 @@ Before inviting a reader, compare the following expectations against the detaile
 
 | Case | Expected decision and evidence |
 |---|---|
-| Quick start, `demo-lib` | Start now. The advisory is in the supplied known-exploited catalog and fresh inventory places the affected image in the public `web-prod` workload. Check the affected copy, candidate `1.2.4`, replacement image and the digest actually deployed there. The image observation does not establish execution of the package. |
+| Quick start, `demo-lib` | Start now. The advisory is in the supplied known-exploited catalog and fresh inventory places the affected image in the public `web-prod` workload. Check the affected copy, candidate `1.2.4`, replacement image and the digest actually deployed there. The image observation does not establish execution of the package. The catalog documents exploitation in the wild. Whether this workload was attacked remains unknown. |
 | Quick start, `no-patch-lib` | Same workload and urgency. No fixed version is reported available. Verify the installed copy and vendor advisory. If the vendor documents a temporary control, and operators approve and apply it, verify that control on the confirmed workload. There is no patch rollout to schedule from these inputs. |
 | `amber-wheel` | Check first. Installed metadata identifies the affected copy in the image used by `sample-1`. High scanner severity warrants review. Inventory is fresh, private and nonproduction, with a low EPSS score and no KEV match. High severity alone explains this review. Score identification of that reason. The feed scores and inventory fields are facilitator context. Check the candidate update and replacement digest. |
 | `fern-wheel` | Check first. Installed metadata identifies the copy used by `sample-2`. With an elevated EPSS score, the missing production/nonproduction classification can change urgency. Holding everything else constant, production gives Next and nonproduction gives Plan. Credit the reader for identifying the missing production status and checking it for this workload. The forecast and alternative priorities are facilitator checks. |

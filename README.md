@@ -46,7 +46,7 @@ If your build system records the final-stage base and verifies build attestation
 
 ## Understand a result
 
-- **Act now or next** reflects evidence such as known exploitation and a confirmed high-impact workload. A scanner's severity alone can warrant review.
+- **Act now or next** reflects evidence such as known exploitation and a confirmed high-impact workload. Catalog evidence describes exploitation in the wild. A local attack requires separate incident evidence. A scanner's severity alone can warrant review.
 - **Check first** explains what evidence is missing or why a severe finding needs investigation. A dependency named in a manifest and one observed installed can require different next steps.
 - A running image establishes deployment evidence. It does not prove a particular package executed. A proposed patch, mitigation or base rebuild still needs verification.
 
