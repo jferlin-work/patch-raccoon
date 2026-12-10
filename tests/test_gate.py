@@ -10,6 +10,7 @@ from patchqueue.gate import critical_live_fix
 
 from make_demo import AS_OF, ECR, STALE, WEB, cve, finding, target
 from test_brief import cli
+from test_digest_map import AMD, AMD64, INDEX, OCI, REPO
 
 
 GATE = ("--gate", "kev-or-critical-live-fix")
@@ -64,6 +65,37 @@ class GateTests(unittest.TestCase):
         declared = finding(11, WEB, severity="CRITICAL", kind=ECR, manager="PYTHON",
                            path="/srv/requirements.txt")
         self.assertEqual(self.gate([declared], workloads=both).returncode, 3)
+
+    def test_inferred_only_live_is_visible_but_cannot_block(self):
+        base = target(f"{REPO}@{INDEX}", "private-inferred-workload", kind=ECR)
+        index = {"account": base["account"], "region": base["region"], "repository": REPO,
+                 "index_digest": INDEX, "observed_at": AS_OF.isoformat(),
+                 "manifests": [{"digest": AMD, "mediaType": OCI, "platform": AMD64}]}
+        path = self.root / "map"
+        path.write_text(json.dumps({"format": "patch-raccoon/digest-map/v1", "images": [index]}))
+        critical = finding(11, f"{REPO}@{AMD}", kind=ECR, severity="CRITICAL",
+                           manager="OS", path="/var/lib/dpkg/status")
+        inferred = dict(base, platform=AMD64)
+        another = dict(inferred, workload="private-inferred-replica")
+        observed = dict(base, workload="private-observed-workload", running_digest=AMD)
+
+        def evaluate(workloads):
+            result = self.gate([critical], workloads=workloads, extra=("--digest-map", path))
+            for private in (REPO, AMD, cve(11), "private-inferred", "private-observed"):
+                self.assertNotIn(private, result.stdout + result.stderr)
+            return result
+
+        result = evaluate([inferred, another])
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("inconclusive; matched=0; unresolved=1; evaluated=1;", result.stdout)
+        self.assertIn("observed_live_findings=0; inferred_only_live_findings=1;", result.stdout)
+        result = evaluate([inferred, observed])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("blocked; matched=1; unresolved=0; evaluated=1;", result.stdout)
+        self.assertIn("observed_live_findings=1; inferred_only_live_findings=0;", result.stdout)
+        result = evaluate([dict(inferred, observed_at=STALE)])
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("observed_live_findings=0; inferred_only_live_findings=0;", result.stdout)
 
     def test_exact_image_and_fix_requirements_are_not_combined_across_candidates(self):
         row = {"severity": "CRITICAL", "fixed_version": "9.9.9",

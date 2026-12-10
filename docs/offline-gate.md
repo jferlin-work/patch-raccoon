@@ -49,3 +49,26 @@ Standard output contains only a preset, a result, aggregate counts, and
 static freshness states. The gate refuses report-format and output options.
 To debug privately, rerun without `--gate` and make a separate local report.
 Existing commands, priorities and metrics are unchanged.
+
+## Resolve an inferred live match
+
+`observed_live_findings` counts distinct evaluated finding references with a
+fresh positive workload match on an exact image or directly observed child.
+`inferred_only_live_findings` counts different finding references with a
+fresh positive workload match based only on platform inference. A finding
+with both types counts only in the observed column, and finding rows repeated
+across workloads or packages count once. These are context counts, not gate
+matches or workload totals; a live finding may have no fix or may not be
+Critical.
+
+If the gate is inconclusive and the inferred-only count is nonzero, open the
+private report to see which findings need runtime evidence. The repository's
+tag, multi-architecture index digest and image config ID are not proof of the
+platform manifest actually running. Record the child manifest digest from the
+running workload and the actual observation time. Supply the scoped
+`repository@sha256:…` child as `resource_id`, or add `running_digest` to the
+existing index/tag inventory row and pass `--digest-map` to validate the join.
+See the [digest map guide](digest-map.md) for the two inventory shapes and
+the [ECS converter](ecs.md) for capturing running task digests. Rerun the gate
+with the observed evidence. An inferred match alone still cannot block or
+clear an otherwise unresolved finding.
