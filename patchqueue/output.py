@@ -38,6 +38,27 @@ def terminal(value, limit=72):
     return json.dumps(str(value)[:limit], ensure_ascii=True)[1:-1]
 
 
+def print_coverage_gaps(report, stream):
+    coverage = report["sources"]["coverage"]
+    if coverage["state"] != "scan_rows_only":
+        return
+    counts = coverage["scan_scope_counts"]
+    gaps = sum(count for name, count in counts.items() if name != "fresh_active")
+    identified = coverage["identified_scan_scopes"]
+    if identified:
+        print(f"Scanner coverage: {gaps} of {identified} identified scan scopes need review "
+              f"({counts['not_scanned_reported']} explicitly reported not scanned; {counts['inactive']} inactive).",
+              file=stream)
+    else:
+        print("Scanner coverage: no exact scan scopes identified in the supplied rows.", file=stream)
+    unbound = coverage["unidentified_scan_rows"]
+    if unbound:
+        reported = coverage["unidentified_scan_row_counts"]["not_scanned_reported"]
+        print(f"Coverage rows without exact scope: {unbound} ({reported} report a scan gap; rows, not unique scopes).",
+              file=stream)
+    print("Coverage evidence is not a CVE count or a fleet coverage rate.", file=stream)
+
+
 def action_reasons(group):
     # Only members at the group's priority explain why it holds that position.
     return list(dict.fromkeys(reason for row in group["evidence"]
@@ -357,6 +378,7 @@ def summary(report, out):
     print(f"KEV snapshot: {report['sources']['kev']['state']}; "
           f"EPSS snapshot: {report['sources']['epss']['state']}; "
           f"coverage: {report['sources']['coverage']['state']}.", file=out)
+    print_coverage_gaps(report, out)
     print("Package evidence before workload matching: " + ", ".join(
         f"{kind}={count}" for kind, count in report["package_evidence_counts"].items()
     ), file=out)
@@ -690,11 +712,22 @@ def brief_rebuilds(parts, labels, shared, stream):
 
 
 def brief(report, stream):
+    actions = len(report["queue"])
     groups = report["queue"][:report["policy"]["top"]]
+    if groups:
+        print(f"Showing {len(groups)} of {actions} proposed changes.", file=stream)
+    findings = report["diagnostics"]["distinct_findings_ranked"]
+    ratio = f"{findings / actions:.2f}" if actions else "not applicable (no proposed changes)"
+    print(f"Full queue: {findings} ranked findings / {actions} proposed changes. "
+          f"Findings per proposed change: {ratio}.", file=stream)
+    suppressed = report["diagnostics"].get("excluded_suppressed", 0)
+    print(f"Suppressed finding records excluded from these inputs: {suppressed}.", file=stream)
+    if suppressed:
+        print("These inputs do not establish suppression reasons or review dates.", file=stream)
+    print_coverage_gaps(report, stream)
     if not groups:
         print("No supported active package findings in these inputs.", file=stream)
         return
-    print(f"Showing {len(groups)} of {len(report['queue'])} proposed changes.", file=stream)
     by_component = rebuild_index(report)
     if by_component:
         count = len(report["base_layers"]["rebuild_recommendations"])
