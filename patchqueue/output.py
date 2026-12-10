@@ -601,7 +601,8 @@ def brief_locations(group, scopes, shared, labels, stream):
             reason = reason.replace(GAP_TEXT["context_missing"], "").strip()
         paths = tuple(sorted({row["path"] for row in members if row["path"] and row["path"].strip()}))
         hints = tuple(dict.fromkeys(hint for row in members for hint in package_guidance(row)))
-        key = (asset_key(asset), status, verification, reason, paths, hints)
+        local_priority = min(row["priority"] for row in members)
+        key = (local_priority, asset_key(asset), status, verification, reason, paths, hints)
         locations.setdefault(key, []).append((name, members))
 
     if len(live) > 1:
@@ -613,13 +614,16 @@ def brief_locations(group, scopes, shared, labels, stream):
     elif not live and len(locations) > BRIEF_LIMIT:
         print("  Workload deployment is unconfirmed.", file=stream)
 
-    for (asset, status, verification, reason, paths, hints), entries in list(locations.items())[:BRIEF_LIMIT]:
+    samples = sorted(locations.items(), key=lambda item: item[0][0])[:BRIEF_LIMIT]
+    for (_, asset, status, verification, reason, paths, hints), entries in samples:
         names = sample_labels(terminal(name) for name, _ in entries if name is not None)
         marker = ""
         if verification in shared:
             marker = f" [shared: {BRIEF_SHARED_CHECKS[verification]}]"
         elif verification == INFERRED_CHILD_CHECK:
             marker = " [platform-inferred digest]"
+        elif verification:
+            marker = " [" + status.replace("_", " ") + "]"
         print(f"  Where: {names or 'Workload unconfirmed'} ({labels[asset]}){marker}", file=stream)
         if reason:
             print(f"    Why: {reason}", file=stream)
