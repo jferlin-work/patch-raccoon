@@ -418,23 +418,143 @@ def epss_snapshot(path, now, max_age_days):
     }
 
 
+# Reasons that explicitly report a resource was not scanned or is no longer scanned.
+# Pending, scan-on-push, stale inventory and unknown provider reasons are not in this set.
+COVERAGE_NOT_SCANNED = frozenset({
+    "EXCLUDED_BY_TAG", "IMAGE_ARCHIVED", "INVALID_ARTIFACT", "NO_SCAN_CONFIGURATION_ASSOCIATED",
+    "SCAN_ELIGIBILITY_EXPIRED", "SCAN_FREQUENCY_MANUAL", "UNSUPPORTED_CODE_ARTIFACTS",
+    "UNSUPPORTED_LANGUAGE", "UNSUPPORTED_MEDIA_TYPE", "UNSUPPORTED_OS", "UNSUPPORTED_RUNTIME",
+})
+COVERAGE_SCOPE_STATES = (
+    "fresh_active", "stale_active", "future_active", "unknown_active", "inactive",
+    "not_scanned_reported", "unknown_status", "conflicting_observations",
+)
+COVERAGE_REPOSITORY = r"repository/[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*"
+COVERAGE_ECR_ID = re.compile(COVERAGE_REPOSITORY + r"/sha256:[0-9a-f]{64}", re.ASCII)
+COVERAGE_EC2_ID = re.compile(r"i-(?:[0-9a-f]{8}|[0-9a-f]{17})", re.ASCII)
+
+
+def coverage_text(value):
+    return value if isinstance(value, str) and value and value == value.strip() else ""
+
+
+def coverage_partition(region):
+    # Explicitly scope AWS regional identifiers; do not merge isolated partitions.
+    for prefix, partition in (("cn-", "aws-cn"), ("us-gov-", "aws-us-gov"),
+                              ("us-iso-", "aws-iso"), ("us-isob-", "aws-iso-b"),
+                              ("eu-isoe-", "aws-iso-e"), ("us-isof-", "aws-iso-f"),
+                              ("eusc-", "aws-eusc")):
+        if region.startswith(prefix):
+            return partition
+    return "aws"
+
+
+def coverage_identity(row):
+    """Use AWS scope or a bound ARN; a missing region cannot identify a bare instance ID."""
+    kind, resource, scan = (coverage_text(row.get(field)) for field in ("resourceType", "resourceId", "scanType"))
+    aws_account = coverage_text(row.get("accountId"))
+    provider = coverage_text(row.get("provider"))
+    account = coverage_text(row.get("providerAccountId"))
+    region = coverage_text(row.get("providerRegion"))
+    partition = coverage_text(row.get("providerPartition"))
+    arn = AWS_ARN.fullmatch(resource)
+    if not provider and (kind.startswith("AWS_") or kind in {"MACHINE_IMAGE", "CODE_REPOSITORY"} or arn):
+        provider = "AWS"
+    identity = {"provider": provider, "account": account or (aws_account if provider == "AWS" else ""),
+                "region": region, "partition": partition, "resource_type": kind, "resource_id": resource, "scan_type": scan}
+    scope_fields = ("provider", "providerAccountId", "providerRegion", "providerPartition", "accountId")
+    if any(row.get(field) is not None and not coverage_text(row[field]) for field in scope_fields):
+        return "incomplete_identity", identity
+    if provider != "AWS":
+        # Keep other provider observations private without assuming their resource locator rules.
+        return "unsupported_provider" if provider else "incomplete_identity", identity
+    if account and aws_account and account != aws_account:
+        return "conflicting_identity", identity
+    if arn:
+        if ((account or aws_account) not in ("", arn[4]) or region not in ("", arn[3])
+                or partition not in ("", arn[1])):
+            return "conflicting_identity", identity
+        identity.update(account=arn[4], region=arn[3], partition=arn[1])
+    scoped_region = identity["region"]
+    if scoped_region:
+        expected_partition = coverage_partition(scoped_region)
+        if identity["partition"] and identity["partition"] != expected_partition:
+            return "conflicting_identity", identity
+        identity["partition"] = expected_partition
+    if not all(identity.values()) or scan not in {"PACKAGE", "NETWORK", "CODE"}:
+        return "incomplete_identity", identity
+    if not re.fullmatch(r"[0-9]{12}", identity["account"]) or not re.fullmatch(r"[a-z]{2,4}(?:-[a-z]+)+-[0-9]+", identity["region"]):
+        return "incomplete_identity", identity
+    if kind == EC2:
+        locator = arn[5].removeprefix("instance/") if arn and arn[2] == "ec2" and arn[5].startswith("instance/") else resource
+        if not COVERAGE_EC2_ID.fullmatch(locator):
+            return "unverified_resource_id", identity
+        identity["resource_id"] = locator
+    elif kind == ECR:
+        if not arn or arn[2] != "ecr" or not COVERAGE_ECR_ID.fullmatch(arn[5]):
+            return "unverified_resource_id", identity
+    elif not arn or "*" in resource:
+        return "unverified_resource_id", identity
+    elif kind == "AWS_ECR_REPOSITORY" and (arn[2] != "ecr" or not re.fullmatch(COVERAGE_REPOSITORY, arn[5])):
+        return "conflicting_identity", identity
+    elif kind == "AWS_LAMBDA_FUNCTION" and (arn[2] != "lambda" or not re.fullmatch(r"function:[A-Za-z0-9_.-]+(?::(?:[$]LATEST|[A-Za-z0-9_-]+))?", arn[5])):
+        return "conflicting_identity", identity
+    elif kind not in {"AWS_ECR_REPOSITORY", "AWS_LAMBDA_FUNCTION"}:
+        return "unsupported_resource_type", identity
+    return "identified", identity
+
+
 def coverage_snapshot(paths, now, max_age):
     if not paths:
         return {"state": "not_provided"}
-    statuses = Counter()
-    fresh_active = total = 0
+    statuses, scopes, unidentified = Counter(), {}, []
+    scope_counts = dict.fromkeys(COVERAGE_SCOPE_STATES, 0)
+    unidentified_counts = dict.fromkeys(COVERAGE_SCOPE_STATES[:-1], 0)
+    fresh_active = total = duplicate = 0
     for path in paths:
         for row in export_rows(path, "coveredResources"):
             total += 1
             status = obj(row.get("scanStatus") or {}, "coverage.scanStatus")
             code = status.get("statusCode") or "UNKNOWN"
+            if not isinstance(code, str):
+                code = "UNKNOWN"
             statuses[code] += 1
+            reason = coverage_text(status.get("reason")) or None
             last_scan = optional_time(row.get("lastScannedAt"), "coverage.lastScannedAt")
-            fresh_active += code == "ACTIVE" and fresh(last_scan, now, max_age)
+            stamp = ("unknown" if last_scan is None else "future" if last_scan > now
+                     else "fresh" if fresh(last_scan, now, max_age) else "stale")
+            fresh_active += code == "ACTIVE" and stamp == "fresh"
+            state = ("not_scanned_reported" if reason in COVERAGE_NOT_SCANNED else
+                     f"{stamp}_active" if code == "ACTIVE" else "inactive" if code == "INACTIVE" else "unknown_status")
+            observation = {"state": state, "status_code": code, "status_reason": reason,
+                           "last_scanned_at": last_scan.isoformat() if last_scan is not None else None,
+                           "timestamp_state": stamp, "scan_mode": coverage_text(row.get("scanMode")) or None}
+            identity_state, identity = coverage_identity(row)
+            if identity_state != "identified":
+                unidentified_counts[state] += 1
+                unidentified.append({"identity_state": identity_state, "identity": identity, "observation": observation})
+                continue
+            variants = scopes.setdefault(tuple(identity.values()), (identity, {}))[1]
+            observation_key = json.dumps(observation, sort_keys=True)
+            duplicate += observation_key in variants
+            variants[observation_key] = observation
+    evidence = []
+    for _, (identity, variants) in sorted(scopes.items()):
+        observations = [variants[key] for key in sorted(variants)]
+        state = observations[0]["state"] if len(observations) == 1 else "conflicting_observations"
+        scope_counts[state] += 1
+        evidence.append({"identity": identity, "state": state, "observations": observations})
     return {
         "state": "scan_rows_only",
         "reported_scan_rows": total,
         "by_status": dict(sorted(statuses.items())),
         "fresh_active_scan_rows": fresh_active,
         "percent_covered": None,
+        "identified_scan_scopes": len(evidence),
+        "unidentified_scan_rows": len(unidentified),
+        "duplicate_scan_rows": duplicate,
+        "scan_scope_counts": scope_counts,
+        "unidentified_scan_row_counts": unidentified_counts,
+        "scan_scope_evidence": evidence,
+        "unidentified_scan_evidence": sorted(unidentified, key=lambda entry: json.dumps(entry, sort_keys=True)),
     }
