@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import asdict
 from typing import NamedTuple
 
-from .adapters import UNKNOWN_VALUE
+from .adapters import UNKNOWN_VALUE, file_locator_parts
 from .inputs import DIGEST, ECR, InputError, complete_rows, read_json, string
 from .inventory import scoped_image
 
@@ -39,6 +39,28 @@ def read_lineage(path):
             raise InputError("base lineage: conflicting builds for the same platform image and layer")
         bindings[key] = base
     return bindings
+
+
+def shared_unbound_layers(layers, bindings):
+    """Point to shared scanner observations without inferring a shared build."""
+    advisories = []
+    for layer, group in sorted(layers.items()):
+        by_image = defaultdict(list)
+        for record in group:
+            path = record.package.path
+            if (record.asset, layer) in bindings or (path is not None and not file_locator_parts(path)):
+                continue
+            by_image[record.asset].append(record)
+        if len(by_image) < 2:
+            continue
+        advisories.append({
+            "source_layer_hash": layer,
+            "platform_images": len(by_image),
+            "distinct_findings": len({row.ref for rows in by_image.values() for row in rows}),
+            "images": [{"asset": asdict(asset), "finding_refs": sorted({row.ref for row in rows})}
+                       for asset, rows in sorted(by_image.items())],
+        })
+    return advisories
 
 
 def layer_report(records, path):
@@ -82,4 +104,5 @@ def layer_report(records, path):
                                 "platform_images": len({r.asset for r in group}), "components": components})
     return {"os_package_observations": total, "without_valid_source_layer": missing_layer,
             "with_layer_but_unbound_image": unbound, "layers": summaries, "rebuild_recommendations": recommendations,
-            "unmatched_bindings": len(bindings) - len(matched)}
+            "unmatched_bindings": len(bindings) - len(matched),
+            "unbound_shared_layers": shared_unbound_layers(layers, bindings)}
