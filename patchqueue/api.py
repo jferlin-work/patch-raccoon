@@ -81,8 +81,11 @@ def diagnose(
         raise InputError(str(exc)) from exc
     if expected_finding_drop is not None:
         action_delta = report["delta"]["actions"]
+        observed = action_delta["observed_net_active_finding_drop"]
+        if observed is None:
+            raise InputError("expected_finding_drop requires equivalent capture filters that include ACTIVE findings")
         action_delta["expected_finding_drop"] = expected_finding_drop
-        action_delta["observed_minus_expected"] = action_delta["observed_net_active_finding_drop"] - expected_finding_drop
+        action_delta["observed_minus_expected"] = observed - expected_finding_drop
     if expect_total is not None and not isinstance(findings, Capture):
         if set(report["sources"]["finding_files"]) != {"inspector"}:
             raise InputError("--expect-total requires Inspector findings only")

@@ -53,15 +53,29 @@ def validate_actions(snapshot):
         raise InputError("snapshot actions do not account for every ranked finding")
 
 
+def includes_active_status(filters):
+    rules = filters.get("findingStatus")
+    if rules is None:
+        return True
+    # Only establish inclusion from the explicit EQUALS form. Ambiguous filters
+    # can still compare memberships but cannot measure an active-finding drop.
+    return isinstance(rules, list) and bool(rules) and all(
+        isinstance(rule, dict) and rule.get("comparison") == "EQUALS" and rule.get("value") in STATUSES
+        for rule in rules
+    ) and any(rule["value"] == "ACTIVE" for rule in rules)
+
+
 def compare_actions(previous, current, same_policy):
     before, after = previous.get("actions"), current.get("actions")
     before_active, after_active = (
         sum(row["status"] == "ACTIVE" for row in snapshot["findings"].values())
         for snapshot in (previous, current)
     )
+    active_visible = includes_active_status(current["filter_criteria"])
     result = {
-        "active_findings_before": before_active, "active_findings_after": after_active,
-        "observed_net_active_finding_drop": before_active - after_active,
+        "active_findings_before": before_active if active_visible else None,
+        "active_findings_after": after_active if active_visible else None,
+        "observed_net_active_finding_drop": before_active - after_active if active_visible else None,
         "expected_finding_drop": None,
     }
     if before is None or after is None or not same_policy:

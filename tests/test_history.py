@@ -102,6 +102,15 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(self.cli("--findings-dir", second, "--previous", self.baseline,
                                   "--expected-finding-drop", "-1")[0], 2)
 
+    def test_closed_only_capture_never_measures_active_drop(self):
+        filters = {**self.filters, "findingStatus": [{"comparison": "EQUALS", "value": "CLOSED"}]}
+        self.record(self.capture("a", 1, [(1, "CLOSED")], filterCriteria=filters))
+        second = self.capture("b", 2, [(1, "CLOSED")], filterCriteria=filters)
+        self.assertIsNone(self.delta(second)["actions"]["observed_net_active_finding_drop"])
+        code, _, err = self.cli("--findings-dir", second, "--previous", self.baseline, "--expected-finding-drop", 1)
+        self.assertEqual(code, 2)
+        self.assertIn("include ACTIVE findings", err)
+
     def test_empty_different_scopes_and_ambiguous_time_fail_atomically(self):
         self.record(self.capture("a", 2))
         previous = self.baseline.read_bytes()

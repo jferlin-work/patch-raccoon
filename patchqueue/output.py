@@ -369,8 +369,11 @@ def report_action_history(report, stream):
     observed = history["observed_net_active_finding_drop"]
     expected = history["expected_finding_drop"]
     expectation = "not supplied" if expected is None else str(expected)
-    print(f"Net active-finding drop in comparable captures: {observed}; expected: {expectation}. "
-          "This does not verify a rollout.", file=stream)
+    if observed is None:
+        print("Net active-finding drop unavailable: the capture filters do not establish ACTIVE coverage.", file=stream)
+    else:
+        print(f"Net active-finding drop in comparable captures: {observed}; expected: {expectation}. "
+              "This does not verify a rollout.", file=stream)
     if history["state"] != "compared":
         print("Exact action comparison unavailable: " + history["state"].replace("_", " ") + ".", file=stream)
         return {}
