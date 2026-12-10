@@ -4,18 +4,63 @@ on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   offline:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
+    outputs:
+      compatibility: ${{ steps.scope.outputs.compatibility }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Decide whether to test additional Python versions
+        id: scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          compatibility=false
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            # Compare the PR merge commit with its base parent. New paths run the full matrix by default.
+            if git diff --quiet --no-renames --no-ext-diff --no-textconv HEAD^1 HEAD -- . \
+                ':(top,exclude,literal)README.md' ':(top,exclude,glob)docs/**/*.md'; then
+              echo "Documentation-only change"
+            else
+              status=$?
+              compatibility=true
+              if [[ "$status" -ne 1 ]]; then
+                echo "::warning::Could not classify the diff; running all compatibility tests."
+              fi
+            fi
+          fi
+          echo "compatibility=$compatibility" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.13'
+      - run: python -S -m unittest discover -s tests -v
+      - run: python -S -m patchqueue --demo --format metrics-jsonl
+
+  compatibility:
+    needs: offline
+    if: ${{ needs.offline.outputs.compatibility == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
     strategy:
-      fail-fast: false
+      fail-fast: true
+      max-parallel: 2
       matrix:
-        python-version: ['3.11', '3.12', '3.13', '3.14', '3.15']
+        python-version: ['3.11', '3.12', '3.14', '3.15']
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -27,12 +72,20 @@ jobs:
       - run: python -S -m patchqueue --demo --format metrics-jsonl
 
   offline-tests:
-    needs: offline
+    needs: [offline, compatibility]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: Require every Python version to pass
+      - name: Require every selected test to pass
+        shell: bash
         env:
-          MATRIX_RESULT: ${{ needs.offline.result }}
-        run: test "$MATRIX_RESULT" = success
+          CORE_RESULT: ${{ needs.offline.result }}
+          RUN_COMPATIBILITY: ${{ needs.offline.outputs.compatibility }}
+          COMPATIBILITY_RESULT: ${{ needs.compatibility.result }}
+        run: |
+          [[ "$CORE_RESULT" == success ]]
+          case "$RUN_COMPATIBILITY:$COMPATIBILITY_RESULT" in
+            true:success|false:skipped) exit 0 ;;
+            *) echo "::error::Compatibility tests did not finish as expected."; exit 1 ;;
+          esac

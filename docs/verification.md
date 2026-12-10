@@ -4,7 +4,7 @@ The public fixtures exercise parsing, ranking and grouping offline. Evaluate pri
 
 | Check | Result |
 |---|---|
-| Regression suite | The [CI workflow](../.github/workflows/test.yml) runs the suite and synthetic demo on Python 3.11 through 3.15. The `offline-tests` check requires every matrix job to pass. |
+| Regression suite | Every PR to main and each main push runs the offline suite and synthetic demo on Python 3.13. PRs that change anything beyond README.md and Markdown under docs/ also run Python 3.11, 3.12, 3.14 and 3.15. The `offline-tests` check verifies every required result. |
 | Offline execution | The full demo runs with Python site packages off, a minimal environment, and an audit hook that rejects sockets, network-library requests, and subprocess creation. |
 | Inspector outside sample | 7 finding references and 9 candidate actions parsed from the [DefectDojo public fixture](https://github.com/DefectDojo/django-DefectDojo/blob/cfebb2092345c3a7be0a0e6249fe98537ea1ec49/unittests/scans/aws_inspector2/aws_inspector2_many_vul.json). |
 | Trivy outside sample | 4 finding references and 4 candidate actions parsed from the [Trivy public golden report](https://github.com/aquasecurity/trivy/blob/d18962e8f8177361e8397924f6aa6838c4a351aa/integration/testdata/alpine-310.json.golden). It is a local archive export and does not receive a deployment identity. |
