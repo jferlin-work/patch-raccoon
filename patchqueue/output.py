@@ -98,6 +98,52 @@ def workload_scope(group):
     return [scopes[key] for key in sorted(scopes)]
 
 
+def component_key(row, layer):
+    # One finding may contain more than one installed copy, only some of which are covered.
+    fields = ("asset", "finding_ref", "advisory", "package", "reported_version", "arch",
+              "epoch", "release", "path", "fixed_version")
+    return json.dumps([layer, *(row[key] for key in fields)], sort_keys=True)
+
+
+def rebuild_index(report):
+    by_component = {}
+    for rebuild in report.get("base_layers", {}).get("rebuild_recommendations", ()):
+        build = {key: rebuild[key] for key in ("action", "base_target", "base_owner", "base_manifest_digest")}
+        for part in rebuild["components"]:
+            by_component[component_key(part, rebuild["source_layer_hash"])] = build
+    return by_component
+
+
+def rebuild_scope(group, by_component):
+    entries = {}
+    for row in group["evidence"]:
+        layer = row.get("source_layer_hash")
+        if (not layer or row["scanner"] != "inspector" or row["manager"] != "OS"
+                or row["remediation_surface"] != "ecr_image_build"):
+            continue
+        build = None
+        if by_component and row["remediation_evidence"]["basis"] == "inspector_repository_digest":
+            build = by_component.get(component_key(row, layer))
+        entry = {"asset": row["asset"], "source_layer_hash": layer, "path": row["path"], "rebuild": build}
+        entries[json.dumps(entry, sort_keys=True)] = entry
+    return [entries[key] for key in sorted(entries)]
+
+
+REBUILD_GUIDANCE = "Package actions can share one base rebuild. Verify each downstream rollout separately."
+
+
+def print_rebuilds(entries, stream):
+    for entry in entries:
+        build = entry["rebuild"]
+        if build:
+            detail = (f"REBUILD_BASE {terminal(build['base_target'], limit=None)} "
+                      f"(owner {terminal(build['base_owner'], limit=None)}, base {build['base_manifest_digest']})")
+        else:
+            detail = "No verified base rebuild for this component. Check its build lineage and package evidence."
+        print(f"    {detail} | image {json.dumps(entry['asset'])} | layer {entry['source_layer_hash']}"
+              f" | path {terminal(entry['path'], limit=None)}", file=stream)
+
+
 def spreadsheet_cell(value):
     # CSV quoting keeps cells separate. A literal prefix also protects formula-like text.
     if isinstance(value, str):
@@ -109,14 +155,17 @@ def spreadsheet_cell(value):
 
 
 def handoff(report, format_, stream):
+    by_component = rebuild_index(report)
     columns = ("action_id", "priority", "action", "package", "reported_version", "fixed_version",
                "owner", "change_target", "evidence_kind", "reasons", "diagnostic_codes", "paths", "assets",
-               "remediation_surfaces", "remediation_evidence", "verification_steps", "workload_scope")
+               "remediation_surfaces", "remediation_evidence", "verification_steps", "workload_scope", "base_rebuilds")
     if format_ == "csv":
         writer = csv.writer(stream, quoting=csv.QUOTE_ALL, lineterminator="\n")
         writer.writerow(columns)
     else:
         print("# Patch queue\n", file=stream)
+        if by_component:
+            print(REBUILD_GUIDANCE, file=stream, end="\n\n")
         if not report["queue"]:
             print("No supported active package findings in these inputs.", file=stream)
 
@@ -126,12 +175,14 @@ def handoff(report, format_, stream):
         surfaces, surface_basis = action_surfaces(group)
         paths = sorted({row["path"] for row in group["evidence"] if row["path"]})
         scope = workload_scope(group)
+        rebuilds = rebuild_scope(group, by_component)
         reported = group["evidence"][0]["reported_version"]
         if format_ == "csv":
             values = (group["id"], group["priority"], group["action"], group["package"], reported,
                       group["fixed_version"], group["owner"], group["change_target"], group["evidence_kind"],
                       ", ".join(reasons), ", ".join(diagnostics), json.dumps(paths), json.dumps(scoped_assets(group)),
-                      surfaces, surface_basis, json.dumps(group["verification_steps"]), json.dumps(scope))
+                      surfaces, surface_basis, json.dumps(group["verification_steps"]), json.dumps(scope),
+                      json.dumps(rebuilds))
             writer.writerow(spreadsheet_cell(value) for value in values)
         else:
             # The heading contains only policy enums. Literal, single-line values cannot add markup.
@@ -152,6 +203,7 @@ def handoff(report, format_, stream):
                     print(f"    Confirmed workload: {terminal(entry['workload'], limit=None)}", file=stream)
                     if entry["verification"]:
                         print(f"    Verify: {entry['verification']}", file=stream)
+            print_rebuilds(rebuilds, stream)
             for step in group["verification_steps"]:
                 print(f"    Verify: {step}", file=stream)
             for path in paths:
@@ -184,6 +236,8 @@ def summary(report, out):
     if layers and layers["layers"]:
         print(f"ECR OS packages: {len(layers['layers'])} distinct source layers, "
               f"{len(layers['rebuild_recommendations'])} base rebuild recommendations.", file=out)
+        if layers["rebuild_recommendations"]:
+            print(REBUILD_GUIDANCE, file=out)
     sla = report["finding_age"].get("sla")
     if sla is not None:
         print(f"SLA: {sla['overdue_findings']} overdue of {sla['applicable_findings']} applicable "
@@ -211,6 +265,7 @@ def summary(report, out):
         print("No supported active package findings in these inputs. Fleet coverage is not implied.", file=out)
         return
     displayed = report["queue"][:counts["comparison_size"]]
+    by_component = rebuild_index(report)
     for group in displayed:
         why = ", ".join(action_reasons(group))
         codes = action_diagnostics(group)
@@ -220,6 +275,7 @@ def summary(report, out):
         print(f"{group['priority']} {group['action']} {terminal(group['package'])}{fix}"
               f" | {group['evidence_kind']} | owner={terminal(group['owner'])} | {group['assets']} asset(s)"
               f" | {surfaces} ({surface_basis}) | {why}{diagnostic_text} | {group['id']}", file=out)
+        print_rebuilds(rebuild_scope(group, by_component), out)
         for step in group["verification_steps"]:
             print("  - " + step, file=out)
 
