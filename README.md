@@ -1,83 +1,53 @@
 # Patch Raccoon
 
-Patch Raccoon turns vulnerability exports into proposed changes. For each finding, it shows which package copy the scanner identified, what evidence connects it to a workload, and where to verify or apply the fix.
+Turn vulnerability findings into a private work queue. Each proposed change tells you what to fix or investigate, which workload the evidence supports, and what to verify afterward. Teams can set their own deadlines, preview the work locally and send updates to any combination of GitHub, GitLab and Jira.
 
-**Runs locally on Python 3.11+. No dependencies, keys, cloud account, model, or network calls.** Reads Amazon Inspector v2 exports, Trivy v2 JSON, and a documented scanner-neutral format.
+## Try it
 
-## Try it in a minute
+Use Python 3.11 or newer. Unzip the source and open its directory, or clone it with Git. From that directory:
 
 ```sh
-git clone https://github.com/jferlin-work/patch-raccoon.git
-cd patch-raccoon
-python3 -m patchqueue --demo --top 2
+python3 start.py
 ```
 
-The demo shows two fictional changes that need attention now. Each entry names the package and workload, explains its urgency, and gives checks for that action. Read both entries to see how the next step changes when a fix is unavailable. Use `--format text` for priority and reason codes or `--format json` for the underlying observations. [How to read each action](docs/outputs.md#action-and-verification)
+The demo uses fictional findings and needs no installation or account. Compare its two actions. One has a candidate patch. The other needs a mitigation check because the scanner reports no fix.
 
-If two reports disagree about whether a fix exists for the same package copy, the queue keeps its urgency and asks you to verify the fix. The private JSON shows what each source finding reported. [Reading conflicting fix reports](docs/outputs.md#conflicting-fix-reports)
+## Set up once, run again
 
-## Choose a remediation path
+```sh
+python3 start.py connect
+```
 
-| Start with | What you can decide |
+Choose where the findings come from, any combination of issue trackers, and any severity-based deadlines. Enter a name to save the setup locally. Press Return at the save prompt to see the plan without writing a file. The wizard shows the next command for your choices.
+
+For a first run with the bundled example:
+
+```sh
+python3 start.py connect --source file --file examples/portable.json --destination none --save team
+python3 start.py run team
+```
+
+Open the printed `brief.txt` to see the proposed work. The same private run directory contains `queue.json` with the evidence and stable action IDs. Choosing destinations also produces a detailed private draft and a minimal outbound plan. Keep work local, send it to selected projects, or deliver to all configured trackers. You can schedule the same run command against refreshed inputs. Each successful run gets its own directory.
+
+| What you have | What you can do today |
 |---|---|
-| Inspector finding on an ECR digest | Identify the package copy in the scanned image. Check the build or base layer that supplied it. A [verified base lineage](docs/layers.md) can tie many findings to one rebuild. |
-| Running ECS task | Convert [local DescribeTasks responses](docs/ecs.md) to workload inventory. Join the observed container digest to the ECR finding. Recheck running digests after the rollout. |
-| Inspector finding on an EC2 instance | Inspect the host package or the AMI build that supplies it. A recent positive process observation is specific to the package and scan. |
-| EKS workload, Lambda finding or EC2 network finding | Use the [service-by-service evidence guide](docs/service-flows.md) for workload identity, supported inputs and the separate remediation paths for excluded finding types. |
+| An Inspector, Trivy or scanner-neutral JSON file | Read it locally. Optionally add `--workloads FILE` to match findings to a deployment. |
+| Amazon Inspector access | Select an SSO profile, one region and one account. Collect explicitly with a fresh independent count, or replay a verified capture offline. |
+| GCP Artifact Analysis | Generate a read-only export command for one image digest. Convert its occurrences to the documented portable format before running the queue. |
+| GitHub, GitLab and Jira Cloud | Choose any combination, including multiple projects on one tracker. Opt in to creating issues and appending changed observations. Each destination has its own mapping and retry state. |
 
-The [Python API](docs/api.md) returns the same detailed report as the CLI. Both run offline.
+**Configure once, select delivery per run.** Repeat `--target` to add destinations. Use a plain run to prepare work, `--sync-to PROVIDER:SCOPE` for selected destinations, or `--sync-tickets` for all of them. [Copy the fictional template](examples/setups/team.json) · [Setup, permissions and retry examples](docs/ticket-delivery.md)
 
-## Use your own export
+**Set your team's SLA.** During setup, enter the severities you track and your own day limits, or leave them blank. The clock starts when the scanner first observed the finding. Unknown ages stay visible. Limits affect overdue reporting and leave priority and action IDs intact. Automations can use `--sla SEVERITY=DAYS,...` or a reusable `--policy FILE`. [Connection setup and policy examples](docs/connections.md)
 
-Start with an existing Inspector `list-findings` JSON export or a Trivy JSON report from the scanner you already run.
+The [container evidence review](docs/container-evidence.md) identifies which ECS tags, EKS labels and runtime observations could improve routing or priority.
 
-```sh
-python3 -m patchqueue --findings path/to/report.json --format text
-```
+## Understand a result
 
-That works without an inventory. It shows what can be ranked and where the evidence is thin. To decide what to patch first, add fresh workload data and local copies of [CISA KEV](https://github.com/cisagov/kev-data) and [FIRST EPSS](https://www.first.org/epss/data).
+- **Act now or next** reflects evidence such as known exploitation and a confirmed high-impact workload. A scanner's severity alone can warrant review.
+- **Check first** explains what evidence is missing or why a severe finding needs investigation. A dependency named in a manifest and one observed installed can require different next steps.
+- A running image establishes deployment evidence. It does not prove a particular package executed. A proposed patch, mitigation or base rebuild still needs verification.
 
-```sh
-umask 077
-mkdir -p private
-python3 -m patchqueue \
-  --findings private/findings.json \
-  --workloads private/workloads.json \
-  --kev private/kev.json \
-  --epss private/epss.csv.gz \
-  --output private/queue.json
-```
+Use the [output guide](docs/outputs.md) to read the developer evidence and the [service guide](docs/service-flows.md) for ECR, ECS, EC2 and unsupported findings. For custom pipelines, the [Python API](docs/api.md) and `python3 -m patchqueue --help` expose the native inputs, formats and aggregate-only metrics. The [private pilot protocol](docs/pilot.md) measures whether the tool improves real decisions. Production benefit remains unverified.
 
-For a paginated Inspector capture, use `--findings-dir private/capture --expect-total N` with an independently obtained count for the same scope. The [collection guide](docs/collection.md) covers the optional AWS CLI collector and verified offline replay. For multi-platform ECR images, pair `--workloads` with the [offline digest map](docs/digest-map.md). Unresolved platforms stay visible for review. Repeat `--findings` to read multiple complete sources or regional exports. For Inspector, `--coverage` optionally reads complete `list-coverage` exports. [See the input formats and workload example](docs/inputs.md).
-
-| Output | Use it for |
-|---|---|
-| `--format brief` | Plain-language first view of the top changes. Supply `--output` with your own data. |
-| `--format text` | Developer summary with priority and reason codes, action IDs and evidence gaps. |
-| `--format json` (default) | **Private** queue with finding references, workload evidence, reasons, and action IDs. |
-| `--format markdown` or `csv` | Private handoff with each change, its scoped assets, and the confirmed workload or deployment evidence still needed. Supply `--output` with your own data. |
-| `--format snapshot-json` | Compact private baseline for [comparing verified Inspector captures](docs/history.md) with `--previous`. |
-| `--format metrics-jsonl` | One aggregate-only record for logs or dashboards. No raw CVEs, assets, names, owners, paths, or action IDs. |
-
-Use `--sla critical=15,high=30` to count distinct findings past their first-observation deadlines. Findings with unknown ages are counted separately. With inventory, the text summary counts unmatched assets. The [retirement review](docs/retirement.md) requires explicit evidence of consumer and retention coverage before it suggests reviewing a specific image.
-
-## How it decides
-
-- **P0 now** — known exploitation (CISA KEV) on a confirmed live workload that is public, privileged, or marked critical to the business.
-- **P1 next** — other KEV matches, or high EPSS / Critical severity on a confirmed live production or high-impact workload.
-- **P2 verify** — important evidence is missing or the severity warrants a review.
-- **P3 plan** — no urgent signal in the inputs. This is not a suppression or a finding of safety.
-
-A requirements file can name a different version from the deployed package. The queue labels [how each version was found](docs/outputs.md#package-evidence) and keeps a declaration out of live-workload escalation. A known-exploited declaration still reaches P1 for verification. Inspector’s `PYTHON` and `GO` labels need a qualifying path. An executable-looking filename by itself leaves the package evidence unknown. [Inspector input rules](docs/inputs.md)
-
-Patch availability changes the recommended action, not the priority. The program does not assume a tagged image is running, treat an Inspector path heuristic as runtime proof, or turn “we didn’t see it” into “not affected.” A patch group requires evidence for the same change. Distinct language manifests stay separate. The comparison baseline sorts by scanner severity and, where present, Inspector score. It does not reproduce a vendor console exactly.
-
-## Run it safely with your team
-
-Start with the [private pilot and feedback guide](docs/pilot.md). Read the [operator runbook](docs/operations.md) for a local scheduled run, a Git/Jira handoff, credential boundaries for future connectors, and how to evaluate a possible Datadog integration. Git, Jira and Datadog handoffs remain manual. AWS credentials belong only to the optional standalone collector. Keep detailed exports out of the public repo and shared logs. See the [output contracts](docs/outputs.md) and [security policy](SECURITY.md).
-
-```sh
-python3 -S -m unittest discover -s tests -v
-```
-
-There is no proof yet that this policy improves an actual team's remediation decisions. [Verification and a pilot plan](docs/verification.md) explain what would count. Source is under the [MIT license](LICENSE). [Prior art and reuse decisions](docs/prior-art.md) are documented separately.
+Keep reports, previews and configurations on private storage. The [operator runbook](docs/operations.md) covers scheduling and human handoff. [Security policy](SECURITY.md) · [MIT license](LICENSE) · [Prior art](docs/prior-art.md)

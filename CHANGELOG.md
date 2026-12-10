@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A saved setup can target multiple GitHub, GitLab and Jira projects. Choose local preparation, selected destinations or all destinations per run. Optional issue delivery keeps separate mappings and stops uncertain writes for reconciliation.
+
+- Added a connection wizard and repeatable local runs. Teams can save their source, issue destination and optional first-observed SLA limits. Runs prepare a brief, evidence and optional private ticket draft.
+
+- Added a checkout starter for the offline demo, private reports from local files, and an opt-in single-account Inspector capture. The AWS plan runs offline. Collection requires a named SSO profile, region, account and independent count.
+
 - The demo opens with a plain-language brief for each displayed action. It identifies where to act, why and how soon, and what to verify. Private exports can select `--format brief --output PATH`.
 
 - Private ECS inventory and JSON evidence preserve the number of distinct running tasks seen for each service, container and image digest. The converter records its capture scope and exclusions. [#11](https://github.com/jferlin-work/patch-raccoon/issues/11)

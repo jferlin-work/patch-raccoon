@@ -200,6 +200,8 @@ def handoff(report, format_, stream):
                                  ("Remediation surface", surfaces), ("Surface evidence", surface_basis),
                                  ("Reasons", ", ".join(reasons)), ("Action ID", group["id"])):
                 print(f"    {label}: {terminal(value, limit=None)}", file=stream)
+            if group.get("overdue_findings"):
+                print(f"    Findings past your SLA in this change: {group['overdue_findings']}", file=stream)
             if diagnostics:
                 print(f"    Diagnostics: {', '.join(diagnostics)}", file=stream)
             for entry in scope:
@@ -391,6 +393,8 @@ def brief(report, stream):
             action = "Verify whether a fixed version applies"
         print(f"\n{TIMING[group['priority']]} | {package} (reported {version})", file=stream)
         print(f"  Next step: {action}.", file=stream)
+        if group.get("overdue_findings"):
+            print(f"  Findings past your SLA in this change: {group['overdue_findings']}", file=stream)
         if group["change_target"]:
             print(f"  Change target: {terminal(group['change_target'], limit=None)}", file=stream)
         brief_locations(group, by_component, stream)

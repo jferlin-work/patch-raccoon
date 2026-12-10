@@ -1,0 +1,9 @@
+{
+  "format": "patch-raccoon/connections/v1",
+  "source": {"type": "file", "file": "examples/portable.json"},
+  "destinations": [
+    {"type": "github", "repo": "sample-org/review"},
+    {"type": "gitlab", "repo": "sample-group/tools/review"},
+    {"type": "jira", "site": "sample-team.atlassian.net", "key": "DEMO", "issue_type_id": "10001"}
+  ]
+}

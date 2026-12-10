@@ -1,0 +1,115 @@
+"""Start from a source checkout with a fictional demo, a local file, or an Inspector collection plan."""
+
+import sys
+
+if __name__ == "__main__" and sys.argv[1:2] in (["connect"], ["tickets"]):
+    sys.dont_write_bytecode = True  # A setup preview must also leave a fresh source tree clean.
+
+import argparse
+from contextlib import redirect_stderr
+import os
+from pathlib import Path
+import re
+
+from contrib.collect_inspector import CollectionError, collect_selected
+from contrib.private_files import staged_run
+from patchqueue.__main__ import main as rank
+from patchqueue.inputs import InputError
+
+
+def write_brief(source, output, workloads):
+    if workloads is not None:
+        source.extend(["--workloads", str(workloads)])
+    # Native validation can name the source finding. Keep onboarding errors safe for terminal logs.
+    with open(os.devnull, "w") as sink, redirect_stderr(sink):
+        try:
+            return rank([*source, "--format", "brief", "--output", str(output)])
+        except SystemExit as exc:
+            if exc.code != 2:
+                raise
+    raise InputError("Could not rank the input. Supply complete Inspector list-findings, Trivy v2 JSON, "
+                     "or patch-raccoon/v1 JSON. Check any workload inventory against docs/inputs.md. "
+                     "For private diagnostics see docs/collection.md#start-from-a-checkout.")
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["connect"]:
+        from contrib.connections import main as connect
+        return connect(argv[1:])
+    if argv[:1] == ["tickets"]:
+        from contrib.tickets import main as tickets
+        return tickets(argv[1:])
+    if argv[:1] == ["run"]:
+        from contrib.connections import run_saved
+        return run_saved(argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    modes = parser.add_subparsers(dest="source")
+    modes.add_parser("tickets", help="preview or explicitly sync issue observations")
+    modes.add_parser("connect", help="set up a findings source and your choice of issue destinations")
+    modes.add_parser("run", help="prepare work from a saved setup")
+    local = modes.add_parser("local", help="read a local Inspector, Trivy or portable JSON file", allow_abbrev=False)
+    local.add_argument("findings", type=Path)
+    aws = modes.add_parser("aws", help="preview single-account Inspector collection", allow_abbrev=False)
+    aws.add_argument("--profile", help="existing read-only AWS CLI v2 SSO role profile")
+    aws.add_argument("--region", help="one Inspector region")
+    aws.add_argument("--account", help="one 12-digit target AWS account ID")
+    aws.add_argument("--expect-total", type=int, help="independent same-scope distinct finding count")
+    aws.add_argument("--run", action="store_true", help="explicitly collect and verify before ranking")
+    for mode in (local, aws):
+        mode.add_argument("--workloads", type=Path, help="optional local deployment inventory JSON")
+    args = parser.parse_args(argv)
+    if args.source is None:
+        return rank(["--demo", "--top", "2"])
+    if args.source == "aws":
+        if not args.run:
+            print("Plan only. No AWS calls or run output.\n"
+                  "Count distinct ACTIVE package findings across all severities and resources for one account "
+                  "and region, using the same read-only identity. See docs/collection.md.\n"
+                  "Once you have the independent count, run:\n"
+                  "python3 start.py aws --run --profile NAME --region REGION --account ACCOUNT --expect-total N")
+            return 0
+        if not (args.profile and args.profile.strip() and not args.profile.startswith("-")
+                and re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+-[0-9]+", args.region or "")
+                and re.fullmatch(r"[0-9]{12}", args.account or "")):
+            aws.error("--run requires an explicit --profile, --region and one 12-digit --account")
+        if args.expect_total is None or args.expect_total < 0:
+            aws.error("--run requires --expect-total from an independent count for the same scope (zero is valid)")
+    if args.source == "local" and not args.findings.is_file():
+        local.error("supply a local findings JSON file. For a verified capture directory, use patchqueue --findings-dir.")
+    if args.workloads is not None and not args.workloads.is_file():
+        parser.error("workload inventory file missing. Supply a local JSON file or omit --workloads.")
+
+    # Stage both the verified capture and the brief. A failed rank must leave neither published.
+    try:
+        with staged_run() as (run, destination):
+            if args.source == "aws":
+                collect_selected(run / "capture", args.profile, args.region, args.account, args.expect_total)
+                source = ["--findings-dir", str(run / "capture"), "--expect-total", str(args.expect_total)]
+            else:
+                source = ["--findings", str(args.findings)]
+            rc = write_brief(source, run / "brief.txt", args.workloads)
+            if rc:
+                raise InputError("Could not finish the report.")
+    except CollectionError as exc:
+        print(f"Collection failed. {exc}", file=sys.stderr)
+        return 2
+    except InputError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    except OSError:
+        print("Could not write the private run. Check local directory permissions and free space.", file=sys.stderr)
+        return 2
+    print(f"Read your private report at {destination / 'brief.txt'}")
+    if args.workloads is None:
+        if args.source == "aws":
+            print("Workload inventory omitted. Check deployment later using the saved capture offline:\n"
+                  f"python3 -m patchqueue --findings-dir {destination / 'capture'} --workloads PATH "
+                  f"--format brief --output {destination / 'workload-brief.txt'}")
+        else:
+            print("Workload inventory omitted. To check deployment, rerun with --workloads PATH.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -4,6 +4,8 @@ The Patch Raccoon ranking engine reads local inputs and writes local outputs. It
 
 The optional [Inspector collector](docs/collection.md) is separate. It calls the AWS CLI with the operator's AWS credentials. Run it only on an authorized private workstation or runner with a scoped, short-lived identity. The ranking engine does not need AWS credentials.
 
+The optional [ticket writer](docs/ticket-delivery.md) sends a limited action summary only when a run explicitly selects delivery. Each configured destination has its own audience and persistent local issue mapping. Review the outbound preview and the project’s access policy before enabling delivery on a runner.
+
 Keep scan exports, generated reports and snapshots private. Detailed JSON, text, Markdown and CSV can contain infrastructure identifiers. Even aggregate counts can reveal security posture. Use only synthetic data in public issues, pull requests and tests.
 
 ## Report a vulnerability
