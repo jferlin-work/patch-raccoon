@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- For Inspector, Trivy and portable inputs, the private brief retains multiple reported fix versions so a developer can check which applies to their release. An explicit Inspector denial also withholds a conflicting target on the same identified copy.
+
 - The private brief and detailed JSON show which packages pull in a vulnerable dependency when native Trivy reports the relationship. An explicit OS end-of-support flag prompts a vendor coverage check. [Package update guide](docs/package-updates.md)
 
 - The private brief explains catalog exploitation separately from a local attack and names the local reason for each shared change. The first-view trial now generates separate reader packets and a blank facilitator scorecard.

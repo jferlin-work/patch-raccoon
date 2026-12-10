@@ -186,8 +186,8 @@ def no_fix_hint(value, finding_fix_available=None):
     hint = value.strip().lower() if isinstance(value, str) else None
     if hint in EXPLICIT_NO_FIX:
         return hint
-    # Multi-branch version suggestions do not give a single availability claim.
-    if finding_fix_available == "NO" and (not hint or "," not in hint):
+    # A list of candidate versions does not cancel an explicit finding-level denial.
+    if finding_fix_available == "NO":
         return "no fix"
     return None
 
@@ -198,6 +198,26 @@ def fix(value):
         if value and value.lower() not in NO_FIX and "," not in value:
             return value
     return None  # Multi-branch vendor suggestions are not a single verified fix target.
+
+
+def fix_options(value, availability=None):
+    """Retain a bounded list of version tokens as evidence, never as a selected fix."""
+    if not isinstance(value, str) or "," not in value or len(value) > 2048 or not value.isprintable():
+        return {}
+    parts = [part.strip() for part in value.split(",")]
+    if len(parts) > 16:
+        return {}
+    for part in parts:
+        if (len(part) > 128 or not re.fullmatch(r"[vV]?[0-9][A-Za-z0-9]*(?:[.+_~:-][A-Za-z0-9]+)*", part)
+                or re.match(r"[vV]?[0-9]+(?:\.[0-9]+)*\.[xX](?:$|[.+-])", part)):
+            return {}
+    options = sorted(set(parts))
+    if len(options) < 2:
+        return {}
+    context = {"reported_fix_versions": options}
+    if availability == "NO":
+        context["scanner_also_reports_no_fix"] = True
+    return context
 
 
 def keyed_cves(advisory, aliases=()):
@@ -308,7 +328,8 @@ def inspector_records(exports, diagnostics, now, max_age, retirement=None):
                 yield Record("inspector", ref, asset, exact, advisory, keyed_cves(advisory),
                              severity, package, runtime, live, score, epss, item.get("exploitAvailable"),
                              first_observed_at=first_observed, ec2_launch_ami=launch_ami,
-                             unverified_resource=unverified)
+                             unverified_resource=unverified,
+                             package_context=fix_options(fixed, item.get("fixAvailable")) or None)
 
 
 def portable_version(package):
@@ -348,7 +369,7 @@ def portable_records(path, document):
         manifest_hint = (package.evidence_kind == "unknown" and
                          package_evidence(manager, package.path, package.name, package.version) == "declared_manifest")
         yield Record(source, ref, asset, True, advisory, keyed_cves(advisory, aliases), severity, package,
-                     manifest_provenance_unknown=manifest_hint,
+                     manifest_provenance_unknown=manifest_hint, package_context=fix_options(fixed) or None,
                      first_observed_at=optional_time(row.get("first_observed_at"), "finding.first_observed_at"))
 
 
@@ -407,13 +428,13 @@ def trivy_records(path, document):
             if evidence_kind != "unknown":
                 identity.append(evidence_kind)
             ref = "trivy:" + stable_key(identity)
-            context = None
+            context = fix_options(fixed)
             if graph and (dependency := graph.evidence(raw, result.get("Target"))):
-                context = {"dependency": dependency}
+                context["dependency"] = dependency
             elif os_release:
-                context = {"os_support": os_release}
+                context["os_support"] = os_release
             yield Record("trivy", ref, asset, exact, advisory, keyed_cves(advisory), severity, package,
-                         package_context=context)
+                         package_context=context or None)
 
 
 def fix_scope(record, alias_scopes=()):
@@ -510,7 +531,10 @@ def read_records(paths, now, runtime_hours, timings=None, snapshot=None, retirem
                 if previous.package_context != record.package_context:
                     # Same finding identity, differing optional provenance. Preserve the decision
                     # and withhold attribution regardless of which report was read first.
-                    record = replace(record, package_context=None)
+                    previous_context = previous.package_context or {}
+                    agreed = {key: value for key, value in (record.package_context or {}).items()
+                              if previous_context.get(key) == value}
+                    record = replace(record, package_context=agreed or None)
             records[record.ref] = record
     from_aws = inspector_records(aws_exports, diagnostics, now, timedelta(hours=runtime_hours), retirement)
     return [*from_aws, *(records[k] for k in sorted(records))], diagnostics, dict(sorted(sources.items()))
