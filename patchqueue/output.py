@@ -690,11 +690,21 @@ def brief_rebuilds(parts, labels, shared, stream):
 
 
 def brief(report, stream):
+    actions = len(report["queue"])
     groups = report["queue"][:report["policy"]["top"]]
+    if groups:
+        print(f"Showing {len(groups)} of {actions} proposed changes.", file=stream)
+    findings = report["diagnostics"]["distinct_findings_ranked"]
+    ratio = f"{findings / actions:.2f}" if actions else "not applicable (no proposed changes)"
+    print(f"Full queue: {findings} ranked findings / {actions} proposed changes. "
+          f"Findings per proposed change: {ratio}.", file=stream)
+    suppressed = report["diagnostics"].get("excluded_suppressed", 0)
+    print(f"Suppressed finding records excluded from these inputs: {suppressed}.", file=stream)
+    if suppressed:
+        print("These inputs do not establish suppression reasons or review dates.", file=stream)
     if not groups:
         print("No supported active package findings in these inputs.", file=stream)
         return
-    print(f"Showing {len(groups)} of {len(report['queue'])} proposed changes.", file=stream)
     by_component = rebuild_index(report)
     if by_component:
         count = len(report["base_layers"]["rebuild_recommendations"])
