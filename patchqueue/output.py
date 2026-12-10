@@ -178,9 +178,8 @@ def summary(report, out):
         print(f"{group['priority']} {group['action']} {terminal(group['package'])}{fix}"
               f" | {group['evidence_kind']} | owner={terminal(group['owner'])} | {group['assets']} asset(s)"
               f" | {surfaces} ({surface_basis}) | {why}{diagnostic_text} | {group['id']}", file=out)
-    print("Verification steps for the displayed actions:", file=out)
-    for step in dict.fromkeys(step for group in displayed for step in group["verification_steps"]):
-        print("  " + step, file=out)
+        for step in group["verification_steps"]:
+            print("  - " + step, file=out)
 
 
 def render(report, format_, stream):

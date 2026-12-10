@@ -10,15 +10,25 @@ The default `--format json` is for a **private** consumer. It includes policy, s
 |---|---|
 | `queue[].id` | Correlate the same proposed change across runs. Within a single policy version and rollout scope, adding a matching CVE isn't a new issue. Changing the scope, package/version, or action can produce a new ID. Do not treat it as a permanent asset, CVE, or global issue ID. |
 | `queue[].priority` and `action` | Route a human review. Actions are `PATCH`, `MITIGATE`, and `VERIFY_FIX`. They are not instructions to execute changes. |
-| `queue[].owner`, `change_target`, `fixed_version` | Suggest the owner, approved rollout scope, and candidate package change. Unknown values remain null. |
+| `queue[].owner`, `change_target`, `fixed_version` | Identify the reported owner, inventory-supplied change target, and candidate package version. Unknown values remain null. |
 | `queue[].evidence[]` | Private source references, source type, advisory, package, asset, workload, context, threat signals, and reason codes. Avoid copying these rows verbatim into other systems. |
 | `baseline.top_refs` | Ordered source finding references in the severity comparison. The older `top_arns` remains for AWS entries only. |
 
 The portable `finding_ref` is a namespaced stable hash. Inspector still uses its original ARN. Different scanners can report the same underlying problem under different references.
 
-## Remediation surface
+## Action and verification
 
-Each change group includes `verification_steps` for the evidence it contains. Markdown and CSV carry those steps alongside the proposed change. Text prints a deduplicated checklist for its displayed actions.
+Priority tells you how soon to investigate. Read the action and its `verification_steps` to decide what to check.
+
+| Action | What to verify |
+|---|---|
+| `PATCH` | The scanner names a candidate fixed version. Check the affected copy and, after an approved change, verify the version on the host or in the replacement artifact. For an image rollout, check which digest the intended workload actually runs. |
+| `MITIGATE` | Read whether the scanner explicitly reports a fix as unavailable or supplies no confirmed version. Check the installed copy against the vendor advisory for that release. If the vendor documents a temporary protection and your team approves and applies it, verify its effective setting or behavior on the affected workload. Otherwise, leave protection unverified. |
+| `VERIFY_FIX` | Check the installed copy and consult the advisory for that release. Schedule a patch only when you can identify an applicable fixed version. |
+
+Both no-fix actions have a null `fixed_version`. For a group with both explicitly unavailable and unknown observations, the steps describe both. Text lists the verification steps directly beneath each displayed action. The action ID at the end of the row distinguishes groups with the same package name. `--top` limits both the action rows and their checks. Private JSON, Markdown and CSV include the steps for every group.
+
+## Remediation surface
 
 Each private evidence row identifies the artifact or host to investigate in `remediation_surface`. The row’s `remediation_evidence.basis` records how the scanner identified it. Use the action and package evidence to decide whether to patch, mitigate, or verify a candidate fix. A surface alone never changes priority.
 
@@ -32,7 +42,7 @@ Each private evidence row identifies the artifact or host to investigate in `rem
 
 Contradictory Inspector account, region or parsed native resource identifiers withhold inventory and runtime confirmation. An EC2 row with a conflicting scope uses `verify_artifact_source`. Detailed output retains the scanner's raw reachability and usage fields for investigation.
 
-A fresh, positive ECS task inventory match on the observed image digest adds `remediation_evidence.rollout_observation = "ecs_running_image_digest"`. That observation identifies a workload where the rebuilt digest needs verification. Package execution requires separate evidence. A generic workload inventory, Inspector’s image-in-use count, or a platform-inferred child digest alone cannot establish an ECS observation. Private text, Markdown and CSV show the distinct surfaces and evidence codes for a change group. Read each JSON evidence row to see which asset supplied each fact. [Inspector EC2 details](https://docs.aws.amazon.com/inspector/v2/APIReference/API_AwsEc2InstanceDetails.html) · [ECS container digest](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_Container.html)
+A fresh, positive ECS task inventory match on the observed image digest adds `remediation_evidence.rollout_observation = "ecs_running_image_digest"`. For a planned image patch, that observation identifies a workload to check for the replacement digest after rollout. Package execution requires separate evidence. A generic workload inventory, Inspector’s image-in-use count, or a platform-inferred child digest alone cannot establish an ECS observation. Private text, Markdown and CSV show the distinct surfaces and evidence codes for a change group. Read each JSON evidence row to see which asset supplied each fact. [Inspector EC2 details](https://docs.aws.amazon.com/inspector/v2/APIReference/API_AwsEc2InstanceDetails.html) · [ECS container digest](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_Container.html)
 
 ## Review gaps and exclusions
 
@@ -71,7 +81,7 @@ Private `package_diagnostics` counts package observations before workload joins.
 | Code | Next check |
 |---|---|
 | `declared_installed_versions_differ` | The same scanner reported different declaration and installation versions for a package on the same scoped asset. Compare paths and environments. Several installations can be legitimate. |
-| `dependency_bundled_in_npm` | The matching installed package metadata is nested inside npm's own dependencies. Inspect which npm or parent image release ships the corrected copy. |
+| `dependency_bundled_in_npm` | The matching installed package metadata is nested inside npm's own dependencies. Check whether an npm or parent image update addresses that bundled copy. |
 | `image_kernel_package_scope` | An OS package in a scanned image has a recognized kernel or kernel-header package name. Inspect its contents and advisory, and verify any host-kernel impact independently. |
 
 These diagnostics preserve the original finding, priority and candidate version.
