@@ -17,7 +17,7 @@ The brief and developer text show scopes that need review, separate from rows wh
 - `not_scanned_reported` means Inspector states a reason such as an exclusion,
   unsupported resource or expired scan eligibility. It is not a claim that the
   resource was **never** scanned. A paused or inactive row and an active row
-  with a missing scan timestamp are not equivalent. The underlying code,
+  with a missing scan timestamp are not equivalent. A recent check is not a successful scan: only a supplied `SUCCESSFUL` reason qualifies an active row as fresh; other active reasons, including stale inventory or pending/unknown status reasons, need review under `active_unverified`. The underlying code,
   reason, mode, timestamp and its freshness remain separately visible.
 - Repeated identical observations of the same exact scope are counted once.
   Disagreeing coverage claims for one scope, or an active status paired with a reason that says it is not scanned, go into `conflicting_observations`;

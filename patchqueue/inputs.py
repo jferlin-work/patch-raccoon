@@ -426,7 +426,7 @@ COVERAGE_NOT_SCANNED = frozenset({
     "UNSUPPORTED_LANGUAGE", "UNSUPPORTED_MEDIA_TYPE", "UNSUPPORTED_OS", "UNSUPPORTED_RUNTIME",
 })
 COVERAGE_SCOPE_STATES = (
-    "fresh_active", "stale_active", "future_active", "unknown_active", "inactive",
+    "fresh_active", "stale_active", "future_active", "unknown_active", "active_unverified", "inactive",
     "not_scanned_reported", "unknown_status", "conflicting_observations",
 )
 COVERAGE_REPOSITORY = r"repository/[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*"
@@ -526,8 +526,11 @@ def coverage_snapshot(paths, now, max_age):
             fresh_active += code == "ACTIVE" and stamp == "fresh"
             if reason in COVERAGE_NOT_SCANNED:
                 state = "conflicting_observations" if code == "ACTIVE" else "not_scanned_reported"
+            elif code == "ACTIVE":
+                # lastScannedAt is a check timestamp, not a guarantee the scan succeeded.
+                state = f"{stamp}_active" if reason == "SUCCESSFUL" else "active_unverified"
             else:
-                state = f"{stamp}_active" if code == "ACTIVE" else "inactive" if code == "INACTIVE" else "unknown_status"
+                state = "inactive" if code == "INACTIVE" else "unknown_status"
             observation = {"state": state, "status_code": code, "status_reason": reason,
                            "last_scanned_at": last_scan.isoformat() if last_scan is not None else None,
                            "timestamp_state": stamp, "scan_mode": coverage_text(row.get("scanMode")) or None}

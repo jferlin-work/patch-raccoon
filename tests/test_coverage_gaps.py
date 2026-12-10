@@ -13,7 +13,7 @@ from patchqueue.inputs import InputError, coverage_snapshot
 from patchqueue.output import metrics, render
 
 
-def entry(resource=HOST_1, *, kind=EC2, scan="PACKAGE", code="ACTIVE", reason=None, stamp=T, **extra):
+def entry(resource=HOST_1, *, kind=EC2, scan="PACKAGE", code="ACTIVE", reason="SUCCESSFUL", stamp=T, **extra):
     return {"accountId": ACCOUNT, "resourceType": kind, "scanType": scan, "resourceId": resource,
             "scanStatus": {"statusCode": code, "reason": reason}, "lastScannedAt": stamp, **extra}
 
@@ -62,8 +62,8 @@ class CoverageGapsTests(unittest.TestCase):
         ]})
         counts = snapshot["scan_scope_counts"]
         self.assertEqual(counts, {
-            "fresh_active": 1, "stale_active": 1, "future_active": 1, "unknown_active": 2,
-            "inactive": 1, "not_scanned_reported": 2, "unknown_status": 1, "conflicting_observations": 1,
+            "fresh_active": 1, "stale_active": 1, "future_active": 1, "unknown_active": 1,
+            "active_unverified": 1, "inactive": 1, "not_scanned_reported": 2, "unknown_status": 1, "conflicting_observations": 1,
         })
         self.assertEqual(sum(counts.values()), snapshot["identified_scan_scopes"])
         conflict, = [e for e in snapshot["scan_scope_evidence"] if e["state"] == "conflicting_observations"]
@@ -114,6 +114,15 @@ class CoverageGapsTests(unittest.TestCase):
         self.assertEqual(both["scan_scope_counts"]["not_scanned_reported"], 0)
         self.assertEqual(both["unidentified_scan_row_counts"]["conflicting_observations"], 1)
 
+
+    def test_recent_check_does_not_count_as_a_successful_scan(self):
+        snapshot = self.analyze({"coveredResources": [
+            entry(HOST_1, providerRegion=REGION, reason="STALE_INVENTORY"),
+            entry(HOST_2, providerRegion=REGION, reason=None),
+        ]})
+        self.assertEqual(snapshot["fresh_active_scan_rows"], 2)  # Legacy row count only.
+        self.assertEqual(snapshot["scan_scope_counts"]["fresh_active"], 0)
+        self.assertEqual(snapshot["scan_scope_counts"]["active_unverified"], 2)
 
     def test_paginated_single_input_is_still_rejected(self):
         with self.assertRaisesRegex(InputError, "pagination token present"):
