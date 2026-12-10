@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 import re
 
-from .adapters import NODE_MANAGERS, PYTHON_MANAGERS
+from .adapters import INSPECTOR_MANAGER_ALIASES, NODE_MANAGERS, PYTHON_MANAGERS
 from .inputs import ECR
 
 GUIDANCE = {
@@ -71,6 +71,8 @@ def verification_steps(members):
 def comparison_key(record):
     pkg = record.package
     manager = (pkg.manager or "").upper()
+    if record.source == "inspector":
+        manager = INSPECTOR_MANAGER_ALIASES.get(manager, manager)
     if manager in PYTHON_MANAGERS or manager == "PYPI":
         return record.source, record.asset, "python", re.sub(r"[-_.]+", "-", pkg.name).lower()
     if manager in NODE_MANAGERS:

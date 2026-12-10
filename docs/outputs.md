@@ -34,7 +34,9 @@ When one observation names a fixed version and another explicitly reports no fix
 
 In private JSON, each member of that decision retains its `finding_ref`, priority and the reason `conflicting_fix_reports`. Its `fix_observation` records the scanner’s `reported_fixed_version` and whether it explicitly `reported_unavailable`. A member with null and false supplied neither claim. The group takes its highest member urgency. A disputed version cannot supply a package or base rebuild recommendation.
 
-Cross-record matching requires the same scanner, exact scoped asset, advisory, package name and manager, reported version and usable path. Architecture, epoch, release and evidence kind must also agree. A layer hash records build provenance. A missing layer hash on one finding does not erase a disagreement at an identified package path. OS packages need a known architecture. Recognized language managers can identify a copy by path when both omit architecture. An unverified asset or package copy cannot corroborate another finding. An internally inconsistent finding with `fix_scope_unverified` stays tied to its own reference. An omitted version or multiple candidate releases alone do not establish an availability conflict.
+Cross-record matching requires the same scanner, exact scoped asset, advisory, package name, reported version and usable path. Architecture, epoch, release and evidence kind must also agree. The manager must match unless Inspector identifies the same copy under compatible labels. A `PYTHON` observation can match a recognized Python manager at the same manifest or matching distribution metadata. A `GO` observation can match `GOMOD` or `GOBINARY` at the same module manifest. The original manager remains in each private evidence row.
+
+A layer hash records build provenance. A missing layer hash on one finding does not erase a disagreement at an identified package path. OS packages need a known architecture. Recognized language managers can identify a copy by path when both omit architecture. An unverified asset or package copy cannot corroborate another finding. An internally inconsistent finding with `fix_scope_unverified` stays tied to its own reference. An omitted version or multiple candidate releases alone do not establish an availability conflict.
 
 ## Remediation surface
 
@@ -77,6 +79,8 @@ Each action and each of its evidence rows has an `evidence_kind`. The private re
 | `unknown` | The discovery method is absent, ambiguous, or unsupported | `reported_version` |
 
 Portable exporters can explicitly supply a kind. Native scanner adapters use a conservative set of manager and path patterns. A filename such as `helm`, an OS manager without a database locator, or an imported SBOM with unspecified provenance stays unknown. A recognized path describes the scanner’s evidence and cannot establish that the package executed. Unavailable version fields are JSON null.
+
+When a broad Inspector label and a compatible specific label identify the same change, the combined action uses the broad label for its ID. An unrelated broad label leaves existing action IDs alone. Separate install roots keep separate actions.
 
 A manifest can warrant a source patch. Its version may differ from the installed build. When a declaration is the only package evidence, check the deployed artifact before routing a runtime patch to an owner. A KEV match still reaches P1. Workload deployment alone cannot promote a declaration to P0 or a Critical declaration to P1. `package_runtime_observed` requires a fresh Inspector EC2 package process observation and excludes declarations. A false value means execution is unconfirmed. ECR image usage and image path heuristics cannot set this flag.
 

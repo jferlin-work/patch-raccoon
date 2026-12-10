@@ -41,6 +41,8 @@ For ECR multi-architecture images, use the optional [offline digest map](digest-
 
 For Inspector OS packages, grouping across assets requires matching package architecture. A recognized language package manager can group observations without architecture when the package path identifies the same manifest or binary. A path change, different owner or different rollout target requires separate actions. Absent a [conflicting version claim](outputs.md#conflicting-fix-reports), explicit no-fix spellings such as `NotAvailable`, `NOT_AVAILABLE` and `not available` produce MITIGATE with a null fix. A missing candidate version on its own can produce VERIFY_FIX. A PARTIAL finding may yield different actions for its individual packages.
 
+Inspector exports may label a Python package `PYTHON`. A recognized manifest such as `requirements.txt` identifies a declaration. Installed evidence requires distribution metadata under `site-packages` or `dist-packages` that matches both the package name and reported version. For the `GO` label, only a file named `go.mod` or `go.sum` identifies a module declaration. An executable-looking path with `GO`, `GENERIC` or an unfamiliar manager stays unknown. None of these labels alone establishes an installation or a shared change target.
+
 Package URLs and paths with parent-directory traversal stay visible as reported. They cannot identify a file for grouping a language or generic package change across assets. The original spelling of a usable file path remains part of the action identity.
 
 ## Threat and scan evidence
