@@ -1,0 +1,5 @@
+# Request the maintainer on changes to repository controls.
+/.github/workflows/ @jferlin-work
+/.github/rulesets/ @jferlin-work
+/.github/CODEOWNERS @jferlin-work
+/AGENTS.md @jferlin-work
