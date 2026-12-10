@@ -358,6 +358,12 @@ def package_labels(nodes):
 
 def package_guidance(row):
     context = row.get("package_context", {})
+    if options := context.get("reported_fix_versions"):
+        advisory = terminal(row["advisory"], limit=None)
+        path = f" at {terminal(row['path'], limit=None)}" if row["path"] else ""
+        conflict = " The finding also reports no fix available." if context.get("scanner_also_reports_no_fix") else ""
+        yield (f"The scanner lists {', '.join(options)} for {advisory}{path}.{conflict} "
+               "Check the vendor advisory for your installed release to see whether any applies.")
     if os := context.get("os_support"):
         yield (f"Trivy flags {terminal(os['family'])} {terminal(os['release'])} as past its support window. "
                "Check vendor or extended-support coverage. If coverage has ended, plan a move to a supported release.")
