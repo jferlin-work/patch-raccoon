@@ -112,6 +112,21 @@ class KubernetesInventoryTests(unittest.TestCase):
         self.capture(item, kind="PodList")
         self.assertEqual(convert(self.path, STAMP, "cluster-one")[1]["container_not_confirmed_running"], 1)
 
+    def test_ephemeral_workload_requires_its_own_running_status(self):
+        item = pod()
+        item["spec"]["ephemeralContainers"] = [{"name": "debug", "image": f"{REF}:debug"}]
+        self.capture(item)
+        report, counts = convert(self.path, STAMP, "cluster-one")
+        self.assertEqual(len(report["workloads"]), 1)
+        self.assertEqual(counts["missing_container_status"], 1)
+        item["status"]["ephemeralContainerStatuses"] = [
+            {"name": "debug", "imageID": IMAGE_ID, "state": {"running": {}}},
+        ]
+        self.capture(item)
+        report, counts = convert(self.path, STAMP, "cluster-one")
+        self.assertEqual(counts["workload_rows"], 2)
+        self.assertTrue(any(row["workload"].endswith("#ephemeralContainers/debug") for row in report["workloads"]))
+
     def test_missing_pod_or_owner_uid_does_not_confirm(self):
         item, other = pod(), pod("other", "other")
         del item["metadata"]["uid"], other["metadata"]["ownerReferences"][0]["uid"]
