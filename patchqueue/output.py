@@ -1,6 +1,6 @@
 """Private evidence output and an allowlisted operational metrics projection."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 import csv
 import json
 import re
@@ -746,7 +746,17 @@ def brief_locations(group, scopes, shared, labels, stream):
         print("  Workload deployment is unconfirmed.", file=stream)
 
     samples = sorted(locations.items(), key=lambda item: item[0][0])[:BRIEF_LIMIT]
-    for (_, asset, status, verification, reason, paths, hints), entries in samples:
+    why_groups, hint_groups = defaultdict(list), defaultdict(list)
+    for index, ((_, _, _, _, reason, _, hints), _) in enumerate(samples, 1):
+        if reason:
+            why_groups[reason].append(index)
+        for hint in hints[:BRIEF_LIMIT]:
+            hint_groups[hint].append(index)
+    repeated = [(label, wording, indices)
+                for label, groups in (("Why", why_groups), ("Where to look", hint_groups))
+                for wording, indices in groups.items() if len(indices) > 1]
+    referenced = {index for _, _, indices in repeated for index in indices}
+    for index, ((_, asset, status, verification, reason, paths, hints), entries) in enumerate(samples, 1):
         names = sample_labels(terminal(name) for name, _ in entries if name is not None)
         if len(entries) > 1 and len(locations) == 1 and (len(live) > 1 or inferred):
             names = "affected asset"
@@ -757,19 +767,25 @@ def brief_locations(group, scopes, shared, labels, stream):
             marker = " [platform-inferred digest]"
         elif verification:
             marker = " [" + status.replace("_", " ") + "]"
-        print(f"  Where: {names or 'Workload unconfirmed'} ({labels[asset]}){marker}", file=stream)
-        if reason:
+        scope_label = f" [scope {index}]" if index in referenced else ""
+        print(f"  Where: {names or 'Workload unconfirmed'} ({labels[asset]}){marker}{scope_label}", file=stream)
+        if reason and len(why_groups[reason]) == 1:
             print(f"    Why: {reason}", file=stream)
         if paths:
             print("    Reported path: " + sample_labels(terminal(path, limit=None) for path in paths), file=stream)
         for hint in hints[:BRIEF_LIMIT]:
-            print(f"    Where to look: {hint}", file=stream)
+            if len(hint_groups[hint]) == 1:
+                print(f"    Where to look: {hint}", file=stream)
         if len(hints) > BRIEF_LIMIT:
             print(f"    {len(hints) - BRIEF_LIMIT} more package checks in private JSON.", file=stream)
         if len(entries) == 1:
             brief_capture(entries[0][1], status == "confirmed", stream)
         elif any("observed_running_tasks" in row for _, members in entries for row in members):
             print("    Per-workload captures and task revisions are in private JSON.", file=stream)
+
+    for label, wording, indices in repeated:
+        scopes_label = ", ".join(map(str, indices))
+        print(f"  {label}: {wording} [scopes {scopes_label}]", file=stream)
 
     if len(locations) > BRIEF_LIMIT:
         print(f"  {len(locations) - BRIEF_LIMIT} more scope groups in private JSON; match the action ID.", file=stream)
