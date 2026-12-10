@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Private ECS inventory and briefs distinguish task-definition revisions sharing an image digest and identify tasks with missing revision evidence. Existing exports still work.
+
 - A saved setup can target multiple GitHub, GitLab and Jira projects. Choose local preparation, selected destinations or all destinations per run. Optional issue delivery keeps separate mappings and stops uncertain writes for reconciliation.
 
 - Added a connection wizard and repeatable local runs. Teams can save their source, issue destination and optional first-observed SLA limits. Runs prepare a brief, evidence and optional private ticket draft.

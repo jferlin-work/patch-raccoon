@@ -372,6 +372,8 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
                 item["deployment_source"] = workload.deployment_source
                 if workload.observed_running_tasks is not None:
                     item["observed_running_tasks"] = workload.observed_running_tasks
+                if workload.task_definition_counts:
+                    item["task_definition_counts"] = dict(workload.task_definition_counts)
             if workload and workload.identity_basis != "exact":
                 item["image_identity_basis"] = workload.identity_basis
                 item["requested_image_reference"] = workload.image_reference

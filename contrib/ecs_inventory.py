@@ -9,7 +9,7 @@ import sys
 
 from patchqueue.__main__ import atomic_output
 from patchqueue.ecr import REFERENCE, registry_host
-from patchqueue.inputs import DIGEST, ECR, Asset, InputError, read_json, rows, time
+from patchqueue.inputs import DIGEST, ECR, ECS_FAMILY_REVISION, Asset, InputError, read_json, rows, time
 from patchqueue.inventory import DigestMap
 
 
@@ -84,7 +84,15 @@ def task_observation(task, arn, mapping):
     """Compare only fields that affect deployment evidence across repeated task ARNs."""
     status = required_string(task, "lastStatus")
     if status != "RUNNING":
-        return status, "", ()
+        return status, "", None, ()
+    definition = task.get("taskDefinitionArn")
+    revision = None
+    if definition is not None:
+        if not isinstance(definition, str):
+            raise CaptureError("Invalid task definition on a running task.")
+        scope, sep, revision = definition.partition(":task-definition/")
+        if scope != arn["scope"] or not sep or not ECS_FAMILY_REVISION.fullmatch(revision):
+            raise CaptureError("Task definition must identify a revision in the task account and region.")
     prefix = workload_prefix(task, arn)
     containers = {}
     for container in rows(task.get("containers"), "containers"):
@@ -96,7 +104,7 @@ def task_observation(task, arn, mapping):
         containers[name] = (name, state, identity, reason)
     if not containers:
         raise CaptureError("Running task has no container observations.")
-    return status, prefix, tuple(sorted(containers.values()))
+    return status, prefix, revision, tuple(sorted(containers.values()))
 
 
 def convert(paths, observed_at, listed_tasks=None, digest_map=None):
@@ -132,7 +140,7 @@ def convert(paths, observed_at, listed_tasks=None, digest_map=None):
                 counts["duplicate_tasks"] += 1
                 continue
             seen[task_id] = observation
-            status, prefix, containers = observation
+            status, prefix, revision, containers = observation
             if status != "RUNNING":
                 counts["task_not_running"] += 1
                 continue
@@ -144,15 +152,22 @@ def convert(paths, observed_at, listed_tasks=None, digest_map=None):
                 workload = f"{prefix}#{name}"
                 key = account, region, resource_id, workload
                 if key in workloads:
-                    workloads[key]["observed_running_tasks"] += 1
                     counts["additional_replicas"] += 1
-                    continue
-                workloads[key] = dict(account=account, region=region, resource_type=ECR,
-                                      resource_id=resource_id, workload=workload, deployed=True,
-                                      observed_at=stamp, deployment_source="ecs_describe_tasks",
-                                      observed_running_tasks=1)
+                else:
+                    workloads[key] = dict(account=account, region=region, resource_type=ECR,
+                                          resource_id=resource_id, workload=workload, deployed=True,
+                                          observed_at=stamp, deployment_source="ecs_describe_tasks",
+                                          observed_running_tasks=0)
+                row = workloads[key]
+                row["observed_running_tasks"] += 1
+                if revision is not None:
+                    by_revision = row.setdefault("task_definition_counts", {})
+                    by_revision[revision] = by_revision.get(revision, 0) + 1
     if expected is not None and seen.keys() != expected:
         raise CaptureError("Described task ARNs differ from the full ListTasks response. Recollect missing batches.")
+    for row in workloads.values():
+        if "task_definition_counts" in row:
+            row["task_definition_counts"] = dict(sorted(row["task_definition_counts"].items()))
     counts.update(tasks_observed=len(seen), workload_rows=len(workloads))
     counts = dict(sorted(counts.items()))
     capture = {"scope": "listed_tasks_reconciled" if expected is not None else "described_tasks_only",

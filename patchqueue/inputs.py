@@ -23,6 +23,7 @@ MAX_EPSS_CHARS = 96 * 1024 * 1024
 CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}", re.ASCII)
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}", re.ASCII)
 AWS_ARN = re.compile(r"arn:(aws(?:-[a-z0-9-]+)?):([a-z0-9-]+):([a-z0-9-]+):([0-9]{12}):(.+)")
+ECS_FAMILY_REVISION = re.compile(r"[a-zA-Z0-9_-]{1,255}:[1-9][0-9]{0,9}")
 
 
 class InputError(ValueError):
@@ -52,6 +53,7 @@ class Workload:
     image_reference: str | None = None
     deployment_source: str = "workload_inventory"
     observed_running_tasks: int | None = None
+    task_definition_counts: tuple[tuple[str, int], ...] = ()
 
 
 def obj(value, label):
@@ -318,6 +320,13 @@ def workload_entries(path, *, expected_sha256=None):
         observed = row.get("observed_running_tasks")
         if observed is not None and (source != "ecs_describe_tasks" or type(observed) is not int or observed < 1):
             raise InputError("observed_running_tasks requires a positive integer on an ECS task observation")
+        definitions = row.get("task_definition_counts", {})
+        if "task_definition_counts" in row and (
+            observed is None or not isinstance(definitions, dict)
+            or any(not ECS_FAMILY_REVISION.fullmatch(key) or type(n) is not int or n < 1
+                   for key, n in definitions.items()) or sum(definitions.values()) > observed
+        ):
+            raise InputError("task_definition_counts requires ECS family:revision counts within the observed task total")
         yield row, Workload(
             name,
             optional_string(row.get("owner"), "workload.owner"),
@@ -329,6 +338,7 @@ def workload_entries(path, *, expected_sha256=None):
             enum(row.get("criticality", "unknown"), {"crown_jewel", "standard", "unknown"}, "criticality"),
             optional_bool(row.get("privileged"), "workload.privileged"),
             deployment_source=source, observed_running_tasks=observed,
+            task_definition_counts=tuple(sorted(definitions.items())),
         )
 
 

@@ -362,6 +362,14 @@ def brief_locations(group, by_component, stream):
             unit = "task" if count == 1 else "tasks"
             suffix = "" if scope["status"] == "confirmed" else " This count cannot establish current deployment."
             print(f"    Capture: {count} running {unit} observed at {observed_at}.{suffix}", file=stream)
+        # A confirmed asset/workload pair has exactly one inventory observation.
+        if scope["status"] == "confirmed" and "observed_running_tasks" in members[0]:
+            revisions = members[0].get("task_definition_counts", {})
+            parts = [f"{name} ({n})" for name, n in sorted(revisions.items())]
+            missing = members[0]["observed_running_tasks"] - sum(revisions.values())
+            if missing:
+                parts.append(f"revision unreported ({missing})")
+            print("    Tasks by definition at capture: " + ", ".join(parts) + ".", file=stream)
         for part in rebuild_scope(members, by_component):
             path = terminal(part["path"], limit=None)
             if build := part["rebuild"]:
