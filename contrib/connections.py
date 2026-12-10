@@ -125,12 +125,13 @@ def targets(config):
 
 def validate(config):
     if (not isinstance(config, dict) or config.get("format") != FORMAT
-            or set(config) - {"format", "source", "destination", "destinations", "workloads", "policy"}):
+            or set(config) - {"format", "source", "destination", "destinations", "workloads", "base_lineage", "policy"}):
         raise SetupError("Unknown configuration version or fields.")
     endpoint(config.get("source"), SOURCES)
     targets(config)
-    if "workloads" in config:
-        field("file", config["workloads"])
+    for name in ("workloads", "base_lineage"):
+        if name in config:
+            field("file", config[name])
     make_policy(config)
     return config
 
@@ -161,7 +162,9 @@ def configure(args):
     interactive = args.source is None and args.destination is None and not args.target and not args.config
     values = {k: getattr(args, k) for k in PROMPTS if getattr(args, k) is not None}
     if args.config is not None:
-        if args.target or values or any(v is not None for v in (args.source, args.destination, args.workloads, args.sla, args.policy, args.issue_type_id)):
+        overrides = (args.source, args.destination, args.workloads, args.base_lineage, args.sla,
+                     args.policy, args.issue_type_id)
+        if args.target or values or any(v is not None for v in overrides):
             raise SetupError("Use the saved configuration on its own. To change scope, save a new configuration.")
         return load_config(args.config)
     if interactive:
@@ -206,6 +209,8 @@ def configure(args):
         raise SetupError("Remove scope fields that do not belong to the selected providers.")
     if args.workloads is not None:
         config["workloads"] = args.workloads
+    if args.base_lineage is not None:
+        config["base_lineage"] = args.base_lineage
     if interactive and args.sla is None and args.policy is None:
         args.sla = input("Optional SLA (severity=days, comma-separated; Return for none): ").strip() or None
     if args.sla is not None:
@@ -252,6 +257,8 @@ def reuse_command(config, name, policy_path=None):
         argv.extend(["--issue-type-id", config["destination"]["issue_type_id"]])
     if "workloads" in config:
         argv.extend(["--workloads", config["workloads"]])
+    if "base_lineage" in config:
+        argv.extend(["--base-lineage", config["base_lineage"]])
     if policy_path:
         argv.extend(["--policy", policy_path])
     elif "sla_days" in config.get("policy", {}):
@@ -270,8 +277,10 @@ def plan(config, name, policy_path=None):
               "ACTIVE package findings in this account and region. Set EXPECTED_TOTAL to that count before running:")
         cmd = ["python3", "start.py", "aws", "--profile", source["profile"], "--region", source["region"],
                "--account", source["account"], *workloads, "--run"]
-        if name:
-            cmd = ["python3", "start.py", "run", name, "--collect"]
+        if name or "base_lineage" in config:
+            if not name:
+                print("Save this setup as pilot before collecting with the lineage map.")
+            cmd = ["python3", "start.py", "run", name or "pilot", "--collect"]
         print(shlex.join(cmd) + ' --expect-total "${EXPECTED_TOTAL:?supply independent count}"')
         capture = ' --capture "${CAPTURE:?path to the verified capture directory}"'
     elif source["type"] == "file":
@@ -335,7 +344,7 @@ def local_report(config, capture):
     if source["type"] == "aws" and not capture:
         raise SetupError("Supply --capture from the scoped AWS starter run. This check reads local evidence only.")
     report = diagnose(Capture(Path(capture)) if capture else source["file"], workloads=config.get("workloads"),
-                      policy=make_policy(config))
+                      base_lineage=config.get("base_lineage"), policy=make_policy(config))
     if capture:
         scope = report["finding_snapshot"]
         if (scope["expected_total"] is None or scope["region"] != source["region"]
@@ -444,6 +453,7 @@ def main(argv):
     for key, prompt in PROMPTS.items():
         parser.add_argument("--" + key, help=prompt)
     parser.add_argument("--workloads", help="optional local workload inventory JSON")
+    parser.add_argument("--base-lineage", help="optional local ECR base-lineage map JSON")
     policy = parser.add_mutually_exclusive_group()
     policy.add_argument("--sla", metavar="SEVERITY=DAYS,...", help="your first-observed age limits; omitted by default")
     policy.add_argument("--policy", metavar="FILE", help="local JSON with your SLA and optional ranking settings")

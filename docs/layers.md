@@ -2,6 +2,8 @@
 
 Inspector can name the image layer that supplied a vulnerable package. Many images can reuse that layer. To find repeated work, run against an existing export and inspect `base_layers.layers` in the private JSON. Each row gives the source layer digest, package observations, distinct finding references, and distinct scoped platform images. Search the queue’s evidence rows for the same `source_layer_hash` to see the affected assets and packages. The layer digest alone cannot tell you which build can replace it. [Inspector package fields](https://docs.aws.amazon.com/inspector/v2/APIReference/API_VulnerablePackage.html) · [Inspector ECR image fields](https://docs.aws.amazon.com/inspector/v2/APIReference/API_AwsEcrContainerImageDetails.html)
 
+If you already have verified build records, use the [offline build-provenance converter](build-provenance.md) to generate the map from the final and base images.
+
 ## Generate base rebuild proposals
 
 Supply a local map if your build system can substantiate which base supplied a layer to each final platform manifest. Use the registry account, region, repository and platform digest from the scan. For each image, resolve its pinned base manifest from the build’s recorded inputs and verify that the layer was inherited from that base. Set the target to the actual recipe and rollout line your team controls. Update the private owner/target map when ownership or build routing changes.

@@ -23,6 +23,8 @@ The equivalent SLA flag is `--sla high=10,medium=45`. Select any subset of CRITI
 
 Policy JSON can also set the engine's existing `max_context_age_hours`, `max_runtime_age_hours`, `max_epss_age_days` and `high_epss` settings. Missing settings inherit the native defaults. Thresholds apply only where the input supplies relevant evidence. [Python policy and input contract](api.md)
 
+For ECR images, attach a private rebuild map with `--base-lineage FILE` or set `base_lineage` in a saved setup. [Generate the map from build evidence](build-provenance.md)
+
 ## Choose the source
 
 | Source | Scope and next step |
