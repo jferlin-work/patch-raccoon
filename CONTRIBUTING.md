@@ -14,3 +14,22 @@
 4. Describe what changed, what you tested, and any limitations in the pull request. Keep user-facing behavior and docs in sync. Before merging, resolve review conversations and verify the required `offline-tests` check passed for the current change against `main`.
 
 See [repository guidance](AGENTS.md) for engineering and spending rules. Report vulnerabilities privately using the [security policy](SECURITY.md).
+
+## Review an unpublished candidate offline
+
+Send a screened binary-capable Git patch (for example, `git diff --binary BASE TIP > candidate.patch`) with the exact base commit, candidate tree, changed paths, SHA-256 of the patch, and the bounded test command. Keep the patch outside the checkout and do not include private data. A cited author test is not an independent test.
+
+In a clean disposable checkout at the recorded base, check the patch before running its tests. The lowercase placeholder variables below are the expected values supplied by the author:
+
+```sh
+set -e
+test -z "$(git status --porcelain)"
+test "$(git rev-parse HEAD)" = "$base"
+test "$(shasum -a 256 "$patch" | cut -d ' ' -f 1)" = "$patch_sha256"
+git apply --check --index "$patch"
+git apply --index "$patch"
+test "$(git write-tree)" = "$candidate_tree"
+git diff --cached --name-only
+```
+
+Compare the printed paths with the reviewed list. If any check differs, stop before running tests. Keep the original checkout untouched; record independently reproduced checks and any missing checks separately.
