@@ -7,7 +7,7 @@ scan type, not a CVE. A response that still contains a pagination token is
 not accepted. Even a response with no token can cover a filtered subset,
 so Patch Raccoon does not infer the size or coverage percentage of your fleet.
 
-Detailed private JSON stores the evidence under `sources.coverage`:
+The brief and developer text show scopes that need review, separate from rows whose resource scope could not be identified. Neither is added to the vulnerability queue. Detailed private JSON stores the evidence under `sources.coverage`:
 
 - `scan_scope_counts` counts each identifiable AWS resource and scan type once.
   Scope includes account, partition, Region, resource type and resource ID.
@@ -20,9 +20,9 @@ Detailed private JSON stores the evidence under `sources.coverage`:
   with a missing scan timestamp are not equivalent. The underlying code,
   reason, mode, timestamp and its freshness remain separately visible.
 - Repeated identical observations of the same exact scope are counted once.
-  Disagreeing observations for one scope go into `conflicting_observations`;
+  Disagreeing coverage claims for one scope, or an active status paired with a reason that says it is not scanned, go into `conflicting_observations`;
   `lastScannedAt` is the date of a scan, not evidence of which status snapshot
-  was collected last. Keep all variants until you check a fresh export.
+  was collected last. Separate timestamps with the same reported state and freshness are not treated as a conflict. Keep the original observations until you check a fresh export.
 - Missing or conflicting scope, a tag without an immutable image locator, and
   unsupported provider/resource types remain separate `unidentified_scan_rows`.
   Some AWS CLI examples omit Region for bare EC2 IDs. These rows are intentionally

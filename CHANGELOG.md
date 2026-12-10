@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show Inspector scan gaps and unidentified coverage rows separately from findings, without inferring a fleet coverage percentage.
+
 - The brief shows findings per proposed change and excluded suppression records from the supplied inputs. Aggregate metrics v1 is unchanged.
 
 - Brief cards sample confirmed workloads and scope details, pool repeated base-lineage checks, and show urgency as Act now (P0), Next (P1), Review (P2), or Plan (P3). Full scope evidence remains in private outputs.

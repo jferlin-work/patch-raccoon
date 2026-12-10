@@ -509,7 +509,7 @@ def coverage_snapshot(paths, now, max_age):
         return {"state": "not_provided"}
     statuses, scopes, unidentified = Counter(), {}, []
     scope_counts = dict.fromkeys(COVERAGE_SCOPE_STATES, 0)
-    unidentified_counts = dict.fromkeys(COVERAGE_SCOPE_STATES[:-1], 0)
+    unidentified_counts = dict.fromkeys(COVERAGE_SCOPE_STATES, 0)
     fresh_active = total = duplicate = 0
     for path in paths:
         for row in export_rows(path, "coveredResources"):
@@ -524,8 +524,10 @@ def coverage_snapshot(paths, now, max_age):
             stamp = ("unknown" if last_scan is None else "future" if last_scan > now
                      else "fresh" if fresh(last_scan, now, max_age) else "stale")
             fresh_active += code == "ACTIVE" and stamp == "fresh"
-            state = ("not_scanned_reported" if reason in COVERAGE_NOT_SCANNED else
-                     f"{stamp}_active" if code == "ACTIVE" else "inactive" if code == "INACTIVE" else "unknown_status")
+            if reason in COVERAGE_NOT_SCANNED:
+                state = "conflicting_observations" if code == "ACTIVE" else "not_scanned_reported"
+            else:
+                state = f"{stamp}_active" if code == "ACTIVE" else "inactive" if code == "INACTIVE" else "unknown_status"
             observation = {"state": state, "status_code": code, "status_reason": reason,
                            "last_scanned_at": last_scan.isoformat() if last_scan is not None else None,
                            "timestamp_state": stamp, "scan_mode": coverage_text(row.get("scanMode")) or None}
@@ -541,7 +543,8 @@ def coverage_snapshot(paths, now, max_age):
     evidence = []
     for _, (identity, variants) in sorted(scopes.items()):
         observations = [variants[key] for key in sorted(variants)]
-        state = observations[0]["state"] if len(observations) == 1 else "conflicting_observations"
+        claims = {(row["state"], row["status_code"], row["status_reason"]) for row in observations}
+        state = observations[0]["state"] if len(claims) == 1 else "conflicting_observations"
         scope_counts[state] += 1
         evidence.append({"identity": identity, "state": state, "observations": observations})
     return {

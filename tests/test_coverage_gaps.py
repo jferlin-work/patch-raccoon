@@ -1,6 +1,7 @@
 """ListCoverage scopes are not findings, and no export establishes a fleet denominator."""
 
 from datetime import timedelta
+from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,7 +10,7 @@ import unittest
 from make_demo import ACCOUNT, AS_OF, EC2, ECR, HOST_1, HOST_2, REGION, STALE, T
 from patchqueue import Policy, diagnose
 from patchqueue.inputs import InputError, coverage_snapshot
-from patchqueue.output import metrics
+from patchqueue.output import metrics, render
 
 
 def entry(resource=HOST_1, *, kind=EC2, scan="PACKAGE", code="ACTIVE", reason=None, stamp=T, **extra):
@@ -72,7 +73,7 @@ class CoverageGapsTests(unittest.TestCase):
 
     def test_ecr_scope_cannot_use_a_tag_only_or_contradict_the_arn(self):
         prefix = f"arn:aws:ecr:{REGION}:{ACCOUNT}:repository/demo-image"
-        full = entry(f"{prefix}/sha256:" + "a" * 64, kind=ECR, reason="SCAN_ELIGIBILITY_EXPIRED")
+        full = entry(f"{prefix}/sha256:" + "a" * 64, kind=ECR, code="INACTIVE", reason="SCAN_ELIGIBILITY_EXPIRED")
         incomplete = entry(prefix, kind=ECR)
         wrong_region = dict(full, providerRegion="us-west-2")
         wrong_account = entry(HOST_2, providerRegion=REGION, providerAccountId="222222222222")
@@ -95,6 +96,24 @@ class CoverageGapsTests(unittest.TestCase):
             self.assertEqual(covered["diagnostics"], ordinary["diagnostics"])
             self.assertEqual(metrics(covered), metrics(ordinary))
             self.assertNotIn(ACCOUNT, json.dumps(metrics(covered)))
+            for format_ in ("brief", "text"):
+                output = StringIO()
+                render(covered, format_, output)
+                self.assertIn("1 of 1 identified scan scopes need review", output.getvalue())
+                self.assertIn("1 explicitly reported not scanned", output.getvalue())
+                self.assertNotIn(ACCOUNT, output.getvalue())
+
+    def test_same_state_new_timestamps_do_not_conflict_and_impossible_pair_does(self):
+        both = self.analyze({"coveredResources": [
+            entry(providerRegion=REGION), entry(providerRegion=REGION, stamp=AS_OF.isoformat()),
+            entry(HOST_2, providerRegion=REGION, reason="SCAN_ELIGIBILITY_EXPIRED"),
+            entry(reason="SCAN_ELIGIBILITY_EXPIRED"),
+        ]})
+        self.assertEqual(both["scan_scope_counts"]["fresh_active"], 1)
+        self.assertEqual(both["scan_scope_counts"]["conflicting_observations"], 1)
+        self.assertEqual(both["scan_scope_counts"]["not_scanned_reported"], 0)
+        self.assertEqual(both["unidentified_scan_row_counts"]["conflicting_observations"], 1)
+
 
     def test_paginated_single_input_is_still_rejected(self):
         with self.assertRaisesRegex(InputError, "pagination token present"):
