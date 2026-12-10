@@ -344,6 +344,45 @@ def brief_why(priority, members):
     return " ".join(lines)
 
 
+def package_labels(nodes):
+    labels = set()
+    for node in nodes:
+        name = terminal(node["name"], limit=None)
+        if "version" in node:
+            name += "@" + terminal(node["version"], limit=None)
+        labels.add(name)
+    names = sorted(labels)
+    listed = ", ".join(names[:4])
+    return f"{listed} (+{len(names) - 4} more in the private JSON output)" if len(names) > 4 else listed
+
+
+def package_guidance(row):
+    context = row.get("package_context", {})
+    if os := context.get("os_support"):
+        yield (f"Trivy flags {terminal(os['family'])} {terminal(os['release'])} as past its support window. "
+               "Check vendor or extended-support coverage. If coverage has ended, plan a move to a supported release.")
+    if dep := context.get("dependency"):
+        target = terminal(dep["target"], limit=None)
+        if parents := dep.get("parents"):
+            yield f"In {target}, these packages depend on this copy: {package_labels(parents)}."
+        if dep["package"].get("relationship") == "direct":
+            yield (f"Trivy marks this as a direct dependency in {target}. "
+                   "Check its version range in the project or workspace manifest.")
+        if direct := dep.get("direct_introducers"):
+            yield (f"From {target}, trace this copy to {package_labels(direct)}. "
+                   "Check the allowed ranges in the project or workspace manifest.")
+        elif dep["package"].get("relationship") != "direct":
+            yield f"Use the project dependency tree for {target} to locate the declaration you control."
+        if dep.get("search_limited"):
+            yield f"Check the full dependency tree for {target}. The report exceeded the lookup limit."
+    elif row["evidence_kind"] == "declared_manifest":
+        yield "Check the source manifest and lockfile to see which dependency selects this version."
+    elif row["evidence_kind"] == "installed":
+        yield "Trace this installed copy to the dependency declaration or build that supplied it."
+    elif row["evidence_kind"] == "binary":
+        yield "Locate the build or upstream distribution that supplied this binary."
+
+
 def brief_locations(group, by_component, stream):
     for scope, members in workload_evidence(group):
         asset = scope["asset"]
@@ -356,6 +395,8 @@ def brief_locations(group, by_component, stream):
         paths = sorted({row["path"] for row in members if row["path"]})
         for path in paths:
             print(f"    Reported path: {terminal(path, limit=None)}", file=stream)
+        for hint in dict.fromkeys(message for row in members for message in package_guidance(row)):
+            print(f"    Where to look: {hint}", file=stream)
         if scope["status"] == "confirmed" and any(row["remediation_surface"] in {"container_image_build", "ecr_image_build"}
                                                   for row in members):
             print("    Inventory confirms image deployment. Package execution is unconfirmed.", file=stream)

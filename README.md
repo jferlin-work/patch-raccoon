@@ -44,6 +44,8 @@ For ECS, the private brief shows which task-definition revisions were seen runni
 
 If your build system records the final-stage base and verifies build attestations, Patch Raccoon can identify which base recipe owns an inherited package layer. Supply the resulting private map with `connect --base-lineage FILE`. [Build evidence and setup](docs/build-provenance.md)
 
+**Which dependency do I change?** The private brief can trace a vulnerable library to the direct dependency in your project when a Trivy report includes that relationship. Try `python3 start.py local examples/trivy-dependencies.json`. [Work through the example or find the next step for an Inspector package](docs/package-updates.md)
+
 ## Understand a result
 
 - **Act now or next** reflects evidence such as known exploitation and a confirmed high-impact workload. Catalog evidence describes exploitation in the wild. A local attack requires separate incident evidence. A scanner's severity alone can warrant review.

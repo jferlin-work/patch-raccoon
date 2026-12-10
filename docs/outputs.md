@@ -20,6 +20,8 @@ The default `--format json` is for a **private** consumer. It includes policy, s
 | `queue[].evidence[]` | Private source references, source type, advisory, package, asset, workload, context, threat signals, and reason codes. Avoid copying these rows verbatim into other systems. |
 | `baseline.top_refs` | Ordered source finding references in the severity comparison. The older `top_arns` remains for AWS entries only. |
 
+Private evidence can include `package_context.dependency` (Trivy target, package, immediate parents and reachable direct dependencies) or `package_context.os_support` (a reported end-of-support flag for the sole matching OS result). Parent versions are observed versions. The nearest explicitly direct dependencies on each reported path are listed under `direct_introducers`. A lookup that exceeds 256 edges sets `search_limited` and omits the unfinished list. Ambiguous IDs and contradictory duplicate reports withhold attribution. These fields inform the private brief. The metrics and outbound ticket plan retain their existing fields. [Package update guide](package-updates.md)
+
 The portable `finding_ref` is a namespaced stable hash. Inspector still uses its original ARN. Different scanners can report the same underlying problem under different references.
 
 ## Action and verification
