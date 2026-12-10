@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import json
 
-from .adapters import EVIDENCE_KINDS, SEVERITIES, read_records
+from .adapters import EVIDENCE_KINDS, SEVERITIES, UNAVAILABLE_FIX, read_records
 from .age import age_summary, finding_age, validate_sla
 from .inputs import EC2, ECR, InputError, coverage_snapshot, epss_snapshot, fresh, kev_snapshot, number
 from .diagnostics import package_diagnostics, verification_steps
@@ -168,11 +168,12 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
         kev=bool(kev_cves), live=live_for_priority, high_impact=high_impact, prod=prod,
         epss_high=epss_high, severity=severity, gaps=bool(reasons),
     )
-    if package.fix_unavailable:
+    if package.no_fix_hint:
         reasons.append("package_fix_reported_unavailable")
+    # Preserve existing routing: package sentinels alone trigger mitigation at any tier.
     if package.fixed:
         action = "PATCH"
-    elif package.fix_unavailable or tier in {P0, P1}:
+    elif package.no_fix_hint in UNAVAILABLE_FIX or tier in {P0, P1}:
         action = "MITIGATE"
     else:
         action = "VERIFY_FIX"

@@ -20,7 +20,8 @@ SEVERITIES = {"UNTRIAGED": 0, "INFORMATIONAL": 1, "LOW": 2, "MEDIUM": 3, "HIGH":
 PORTABLE_FORMAT = "patch-raccoon/v1"
 UNAVAILABLE_FIX = {"notavailable", "not_available", "not available"}
 UNKNOWN_VALUE = {"none", "n/a", "unknown"} | UNAVAILABLE_FIX
-NO_FIX = {"unfixed", "no fix"} | UNKNOWN_VALUE
+EXPLICIT_NO_FIX = {"unfixed", "no fix"} | UNAVAILABLE_FIX
+NO_FIX = EXPLICIT_NO_FIX | UNKNOWN_VALUE
 INSPECTOR_LANGUAGE_MANAGERS = {
     "BUNDLER", "CARGO", "COMPOSER", "DOTNET_CORE", "GEMSPEC", "GOBINARY", "GOMOD",
     "JAR", "NODEPKG", "NPM", "NUGET", "PIP", "PIPENV", "POETRY", "POM", "PYTHONPKG", "YARN",
@@ -44,7 +45,7 @@ class Package(NamedTuple):
     path: str | None = None
     epoch: int | None = None
     release: str | None = None
-    fix_unavailable: bool = False
+    no_fix_hint: str | None = None
     evidence_kind: str = "unknown"
     source_layer_hash: str | None = None
 
@@ -160,8 +161,14 @@ def stable_key(data):
     return sha256(raw.encode("ascii")).hexdigest()
 
 
-def reports_unavailable(value):
-    return isinstance(value, str) and value.strip().lower() in UNAVAILABLE_FIX
+def no_fix_hint(value, finding_fix_available=None):
+    hint = value.strip().lower() if isinstance(value, str) else None
+    if hint in EXPLICIT_NO_FIX:
+        return hint
+    # A concrete package version conflicts with a finding-level NO.
+    if finding_fix_available == "NO" and (not hint or hint in NO_FIX):
+        return "no fix"
+    return None
 
 
 def fix(value):
@@ -266,7 +273,7 @@ def inspector_records(exports, diagnostics, now, max_age, retirement=None):
                     manager,
                     optional_string(raw.get("arch") or None, "package.arch"),
                     path,
-                    raw.get("epoch"), raw.get("release"), fix_unavailable=reports_unavailable(fixed),
+                    raw.get("epoch"), raw.get("release"), no_fix_hint=no_fix_hint(fixed, item.get("fixAvailable")),
                     evidence_kind=package_evidence(manager, path, name, version, os_packages=manager == "OS"),
                     source_layer_hash=layer if isinstance(layer, str) and DIGEST.fullmatch(layer) else None,
                 )
@@ -307,7 +314,7 @@ def portable_records(path, document):
             fix(fixed),
             optional_string(pkg.get("manager"), "package.manager"),
             optional_string(pkg.get("arch"), "package.arch"),
-            optional_path(pkg.get("path"), "package.path"), fix_unavailable=reports_unavailable(fixed),
+            optional_path(pkg.get("path"), "package.path"), no_fix_hint=no_fix_hint(fixed),
             evidence_kind=enum(pkg.get("evidence_kind", "unknown"), EVIDENCE_KINDS, "package.evidence_kind"),
         )
         ref = source + ":" + stable_key([finding_id, asset.account, asset.region, asset.kind, asset.id])
@@ -362,7 +369,7 @@ def trivy_records(path, document):
                                                  os_packages=result.get("Class") == "os-pkgs")
             package = Package(
                 name, version, fix(fixed), manager, arch,
-                location, fix_unavailable=reports_unavailable(fixed), evidence_kind=evidence_kind,
+                location, no_fix_hint=no_fix_hint(fixed), evidence_kind=evidence_kind,
             )
             identity = [asset.id, advisory, package.name, package.version, manager, package.path]
             if evidence_kind != "unknown":
