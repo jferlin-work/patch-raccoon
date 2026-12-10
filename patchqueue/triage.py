@@ -193,6 +193,7 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
         cohort = None
     return {
         "finding_ref": record.ref, "scanner": record.source,
+        **({"package_context": record.package_context} if record.package_context else {}),
         "finding_arn": record.ref if record.source == "inspector" else None,
         "advisory": record.advisory, "cves": record.cves, "asset": asdict(asset),
         **({"unverified_resource": record.unverified_resource} if record.unverified_resource is not None else {}),

@@ -1,0 +1,29 @@
+{
+  "SchemaVersion": 2,
+  "ArtifactType": "container_image",
+  "ArtifactName": "registry.example/lantern@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "Metadata": {
+    "RepoDigests": ["registry.example/lantern@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"],
+    "ImageConfig": {"architecture": "amd64"},
+    "OS": {"Family": "alpine", "Name": "3.0-example", "EOSL": true}
+  },
+  "Results": [
+    {
+      "Class": "lang-pkgs", "Type": "npm", "Target": "app/package-lock.json",
+      "Packages": [
+        {"ID": "lantern-shell@2.1.0", "Name": "lantern-shell", "Version": "2.1.0", "Relationship": "direct", "DependsOn": ["lantern-codec@1.4.0"]},
+        {"ID": "lantern-codec@1.4.0", "Name": "lantern-codec", "Version": "1.4.0", "Relationship": "indirect", "DependsOn": ["lantern-parser@1.2.3"]},
+        {"ID": "lantern-parser@1.2.3", "Name": "lantern-parser", "Version": "1.2.3", "Relationship": "indirect"}
+      ],
+      "Vulnerabilities": [
+        {"VulnerabilityID": "DEMO-2099-101", "Severity": "HIGH", "PkgID": "lantern-parser@1.2.3", "PkgName": "lantern-parser", "InstalledVersion": "1.2.3", "FixedVersion": "1.2.4"}
+      ]
+    },
+    {
+      "Class": "os-pkgs", "Type": "alpine", "Target": "example image (alpine 3.0-example)",
+      "Vulnerabilities": [
+        {"VulnerabilityID": "DEMO-2099-102", "Severity": "HIGH", "PkgName": "lantern-oslib", "InstalledVersion": "1.0-r0", "PkgPath": "lib/apk/db/installed"}
+      ]
+    }
+  ]
+}

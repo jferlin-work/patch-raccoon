@@ -1,7 +1,7 @@
 """Convert local scanner reports into one record per package, advisory, and asset."""
 
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from hashlib import sha256
 import json
@@ -9,7 +9,7 @@ import re
 from typing import NamedTuple
 
 from .pages import Capture
-
+from .trivy_context import Dependencies, os_support
 from .inputs import (
     AWS_TYPES, CVE, DIGEST, EC2, ECR, Asset, FindingTimes, InputError, complete_rows, enum, fresh,
     inspector_snapshot, inventory_asset, number, obj, optional_string, optional_time,
@@ -87,6 +87,7 @@ class Record:
     first_observed_at: datetime | None = None
     ec2_launch_ami: str | None = None
     unverified_resource: dict | None = None
+    package_context: dict | None = field(default=None, compare=False)
 
     @property
     def has_groupable_package(self):
@@ -371,12 +372,20 @@ def trivy_records(path, document):
     asset, exact = trivy_asset(document, metadata)
     config = obj(metadata.get("ImageConfig") or {}, "Trivy.ImageConfig")
     arch = optional_string(config.get("architecture"), "Trivy.architecture")
-    for result in rows(document.get("Results") if document.get("Results") is not None else [], "Trivy.Results"):
+    results = list(rows(document.get("Results") if document.get("Results") is not None else [], "Trivy.Results"))
+    native = artifact_type in TRIVY_NATIVE_ARTIFACTS
+    single_os = sum(result.get("Class") == "os-pkgs" for result in results) == 1
+    for result in results:
         manager = optional_string(result.get("Type"), "Trivy.Result.Type")
         target = optional_string(result.get("Target"), "Trivy.Result.Target")
         raw_vulns = result.get("Vulnerabilities")
         if raw_vulns is None:
             continue
+        packages = result.get("Packages")
+        graph = (Dependencies(packages) if native and target and result.get("Class") == "lang-pkgs"
+                 and isinstance(packages, list) else None)
+        os_release = (os_support(metadata, result.get("Type")) if native and single_os
+                      and result.get("Class") == "os-pkgs" else None)
         for raw in rows(raw_vulns, "Trivy.Vulnerabilities"):
             advisory = string(raw.get("VulnerabilityID"), "Trivy.VulnerabilityID").upper()
             severity = string(raw.get("Severity"), "Trivy.Severity").upper()
@@ -387,7 +396,7 @@ def trivy_records(path, document):
             location = optional_string(raw.get("PkgPath") or None, "Trivy.PkgPath") or target
             # Imported SBOM labels don't establish how the producer discovered a version.
             evidence_kind = "unknown"
-            if artifact_type in TRIVY_NATIVE_ARTIFACTS:
+            if native:
                 evidence_kind = package_evidence(manager, location, name, version,
                                                  os_packages=result.get("Class") == "os-pkgs")
             package = Package(
@@ -398,7 +407,13 @@ def trivy_records(path, document):
             if evidence_kind != "unknown":
                 identity.append(evidence_kind)
             ref = "trivy:" + stable_key(identity)
-            yield Record("trivy", ref, asset, exact, advisory, keyed_cves(advisory), severity, package)
+            context = None
+            if graph and (dependency := graph.evidence(raw, result.get("Target"))):
+                context = {"dependency": dependency}
+            elif os_release:
+                context = {"os_support": os_release}
+            yield Record("trivy", ref, asset, exact, advisory, keyed_cves(advisory), severity, package,
+                         package_context=context)
 
 
 def fix_scope(record, alias_scopes=()):
@@ -492,6 +507,10 @@ def read_records(paths, now, runtime_hours, timings=None, snapshot=None, retirem
                 if record != previous:
                     raise InputError(f"{path}: conflicting portable/Trivy observation for {record.ref}; use one snapshot")
                 diagnostics["duplicate_finding_rows"] += 1
+                if previous.package_context != record.package_context:
+                    # Same finding identity, differing optional provenance. Preserve the decision
+                    # and withhold attribution regardless of which report was read first.
+                    record = replace(record, package_context=None)
             records[record.ref] = record
     from_aws = inspector_records(aws_exports, diagnostics, now, timedelta(hours=runtime_hours), retirement)
     return [*from_aws, *(records[k] for k in sorted(records))], diagnostics, dict(sorted(sources.items()))

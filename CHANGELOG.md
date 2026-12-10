@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The private brief and detailed JSON show which packages pull in a vulnerable dependency when native Trivy reports the relationship. An explicit OS end-of-support flag prompts a vendor coverage check. [Package update guide](docs/package-updates.md)
+
 - The private brief explains catalog exploitation separately from a local attack and names the local reason for each shared change. The first-view trial now generates separate reader packets and a blank facilitator scorecard.
 
 - Generate private ECR base-lineage maps from reviewed final-stage records, SLSA v1 statements and local OCI platform metadata. Saved runs accept the map with `connect --base-lineage`.
