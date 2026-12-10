@@ -234,7 +234,7 @@ def flat_csv(groups, stream):
     """One filterable row per action and scoped workload/asset; refer to JSON for nested evidence."""
     writer = csv.writer(stream, quoting=csv.QUOTE_ALL, lineterminator="\n")
     writer.writerow(("action_id", "action_priority", "action", "package", "reported_version", "fixed_version",
-                     "owner", "change_target", "evidence_kind", "findings", "assets",
+                     "owner", "change_target", "evidence_kind", "scope_row", "findings", "assets",
                      "grouped_changes_in_export", "asset_kind", "repository", "short_digest",
                      "digest", "asset_id", "account", "region", "display_asset", "workload", "workload_status",
                      "workload_verification", "remediation_surfaces", "remediation_evidence",
@@ -242,7 +242,8 @@ def flat_csv(groups, stream):
                      "paths", "verification_steps"))
     grouped, locations = counted_groups(groups), asset_locations(groups)
     for group in groups:
-        for scope, members in workload_evidence(group):
+        for index, (scope, members) in enumerate(workload_evidence(group)):
+            primary = index == 0
             surfaces, basis = scope_surfaces(members)
             asset = scope["asset"]
             repository, digest = image_parts(asset["id"])
@@ -253,7 +254,8 @@ def flat_csv(groups, stream):
             values = (group["id"], group["priority"], group["action"], group["package"],
                       group["evidence"][0]["reported_version"], group["fixed_version"],
                       group["owner"], group["change_target"], group["evidence_kind"],
-                      group["findings"], group["assets"], grouped, asset["kind"], repository,
+                      "primary" if primary else "additional", group["findings"] if primary else "",
+                      group["assets"] if primary else "", grouped, asset["kind"], repository,
                       short_digest(digest), digest, asset["id"], asset["account"], asset["region"],
                       locations[asset_key(asset)], scope["workload"], scope["status"], scope["verification"],
                       surfaces, basis, ", ".join(action_reasons(group)), priority, ", ".join(action_reasons(local)),
