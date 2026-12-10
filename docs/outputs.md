@@ -109,6 +109,10 @@ Choose `--format markdown` for a readable section per proposed change, or `csv` 
 
 Each entry includes the action ID, priority, action, package, reported and candidate fix versions, owner, rollout target, evidence kind, reasons, package diagnostics, paths, and distinct scoped assets. Reasons come from members at the group's priority. CSV encodes paths and assets as JSON arrays inside quoted cells. Each asset carries its kind, ID, account and region. Unknown scalar values are empty CSV cells. Formula-like values receive a leading apostrophe for spreadsheet display. Use the private JSON report for exact original values. Markdown renders scanner and inventory values as literal text.
 
+The appended CSV column `workload_scope` pairs each scoped artifact with its workload evidence. Read it as a JSON array. A `confirmed` entry names the workload that fresh inventory reports as deployed. If the platform was used to infer a child digest, `verification` calls for checking the digest on that workload. An ordinary confirmed entry has a null `verification`.
+
+For `inventory_missing`, `inventory_stale`, `inventory_future`, `deployment_inactive` or `deployment_unknown`, the workload is null and `verification` explains what to establish before checking a workload control. Markdown shows the same information beside each artifact. Image usage alone cannot identify a service. A confirmed deployment does not establish that the affected package ran or that a protection worked.
+
 ## Aggregate-only JSON Lines
 
 ```sh

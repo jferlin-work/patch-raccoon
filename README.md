@@ -54,7 +54,7 @@ For a paginated Inspector capture, use `--findings-dir private/capture --expect-
 |---|---|
 | `--format text` | Local review of the top proposed actions and evidence gaps. |
 | `--format json` (default) | **Private** queue with finding references, workload evidence, reasons, and action IDs. |
-| `--format markdown` or `csv` | Private handoff with every change group, candidate fix, assets and reasons. Supply `--output` with your own data. |
+| `--format markdown` or `csv` | Private handoff with each change, its scoped assets, and the confirmed workload or deployment evidence still needed. Supply `--output` with your own data. |
 | `--format snapshot-json` | Compact private baseline for [comparing verified Inspector captures](docs/history.md) with `--previous`. |
 | `--format metrics-jsonl` | One aggregate-only record for logs or dashboards. No raw CVEs, assets, names, owners, paths, or action IDs. |
 

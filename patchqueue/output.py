@@ -56,10 +56,46 @@ def action_surfaces(group):
     return ", ".join(sorted(surfaces)), ", ".join(sorted(evidence))
 
 
+ASSET_FIELDS = ("kind", "id", "account", "region")
+SCOPE_GAPS = {
+    "inventory_missing": "No matching workload inventory.",
+    "inventory_stale": "The workload observation is stale.",
+    "inventory_future": "The workload observation is after the analysis time.",
+    "deployment_inactive": "Inventory reports the workload inactive.",
+    "deployment_unknown": "Inventory does not establish deployment.",
+}
+
+
 def scoped_assets(group):
-    keys = ("kind", "id", "account", "region")
-    refs = {tuple(row["asset"][key] for key in keys) for row in group["evidence"]}
-    return [dict(zip(keys, values)) for values in sorted(refs)]
+    refs = {tuple(row["asset"][key] for key in ASSET_FIELDS) for row in group["evidence"]}
+    return [dict(zip(ASSET_FIELDS, values)) for values in sorted(refs)]
+
+
+def workload_scope(group):
+    """Pair deployment evidence with the specific asset and keep image usage separate."""
+    scopes = {}
+    for row in group["evidence"]:
+        asset = {key: row["asset"][key] for key in ASSET_FIELDS}
+        name, check = None, None
+        if row["workload_live_confirmed"]:
+            name, status = row["workload"], "confirmed"
+            if row.get("image_identity_basis") == "platform_child":
+                check = "The child digest was inferred from the platform. Verify it on the running workload."
+        else:
+            if row["context_state"] != "fresh":
+                status = "inventory_" + row["context_state"]
+            elif "deployment_reported_inactive" in row["reasons"]:
+                status = "deployment_inactive"
+            else:
+                status = "deployment_unknown"
+            check = SCOPE_GAPS[status]
+            if row["asset_live_positive"] and row["remediation_surface"] == "ecr_image_build":
+                check += " Image usage alone cannot identify the running workload."
+            check += " Confirm whether and where this artifact is deployed"
+            check += " before checking a workload control." if group["action"] == "MITIGATE" else "."
+        key = (*asset.values(), name or "", status, check or "")
+        scopes[key] = {"asset": asset, "workload": name, "status": status, "verification": check}
+    return [scopes[key] for key in sorted(scopes)]
 
 
 def spreadsheet_cell(value):
@@ -75,7 +111,7 @@ def spreadsheet_cell(value):
 def handoff(report, format_, stream):
     columns = ("action_id", "priority", "action", "package", "reported_version", "fixed_version",
                "owner", "change_target", "evidence_kind", "reasons", "diagnostic_codes", "paths", "assets",
-               "remediation_surfaces", "remediation_evidence", "verification_steps")
+               "remediation_surfaces", "remediation_evidence", "verification_steps", "workload_scope")
     if format_ == "csv":
         writer = csv.writer(stream, quoting=csv.QUOTE_ALL, lineterminator="\n")
         writer.writerow(columns)
@@ -89,13 +125,13 @@ def handoff(report, format_, stream):
         diagnostics = action_diagnostics(group)
         surfaces, surface_basis = action_surfaces(group)
         paths = sorted({row["path"] for row in group["evidence"] if row["path"]})
-        assets = scoped_assets(group)
+        scope = workload_scope(group)
         reported = group["evidence"][0]["reported_version"]
         if format_ == "csv":
             values = (group["id"], group["priority"], group["action"], group["package"], reported,
                       group["fixed_version"], group["owner"], group["change_target"], group["evidence_kind"],
-                      ", ".join(reasons), ", ".join(diagnostics), json.dumps(paths), json.dumps(assets),
-                      surfaces, surface_basis, json.dumps(group["verification_steps"]))
+                      ", ".join(reasons), ", ".join(diagnostics), json.dumps(paths), json.dumps(scoped_assets(group)),
+                      surfaces, surface_basis, json.dumps(group["verification_steps"]), json.dumps(scope))
             writer.writerow(spreadsheet_cell(value) for value in values)
         else:
             # The heading contains only policy enums. Literal, single-line values cannot add markup.
@@ -108,12 +144,18 @@ def handoff(report, format_, stream):
                 print(f"    {label}: {terminal(value, limit=None)}", file=stream)
             if diagnostics:
                 print(f"    Diagnostics: {', '.join(diagnostics)}", file=stream)
+            for entry in scope:
+                print(f"    Asset: {json.dumps(entry['asset'])}", file=stream)
+                if entry["workload"] is None:
+                    print(f"    Workload unconfirmed: {entry['verification']}", file=stream)
+                else:
+                    print(f"    Confirmed workload: {terminal(entry['workload'], limit=None)}", file=stream)
+                    if entry["verification"]:
+                        print(f"    Verify: {entry['verification']}", file=stream)
             for step in group["verification_steps"]:
                 print(f"    Verify: {step}", file=stream)
             for path in paths:
                 print(f"    Path: {terminal(path, limit=None)}", file=stream)
-            for asset in assets:
-                print(f"    Asset: {json.dumps(asset)}", file=stream)
             print(file=stream)
 
 
