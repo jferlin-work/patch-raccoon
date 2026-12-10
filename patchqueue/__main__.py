@@ -10,6 +10,7 @@ from tempfile import NamedTemporaryFile
 
 from . import Capture, Policy, __version__, diagnose
 from .age import parse_sla
+from .gate import PRESET, run_gate
 from .inputs import InputError, number, time
 from .output import render
 
@@ -74,7 +75,14 @@ def main(argv=None):
     route.add_argument("--handoff-owner", help="export only actions for this exact owner (Markdown or CSV)")
     route.add_argument("--handoff-target", help="export only actions for this exact change target (Markdown or CSV)")
     parser.add_argument("--output", type=Path, help="write atomically to a local file; default: stdout")
+    parser.add_argument("--gate", choices=(PRESET,), help="opt-in offline CI decision; stdout is aggregate only")
+    parser.add_argument("--gate-max-kev-age-hours", type=positive_int,
+                        help="maximum KEV release age for gate decisions (default: 168)")
     args = parser.parse_args(argv)
+    if args.gate and (args.format or args.output or args.handoff_owner is not None or args.handoff_target is not None):
+        parser.error("--gate emits its own aggregate result; run a separate command for a report")
+    if args.gate_max_kev_age_hours is not None and not args.gate:
+        parser.error("--gate-max-kev-age-hours requires --gate")
     if args.format == "snapshot-json" and (not args.findings_dir or not args.output):
         parser.error(
             "private snapshot-json requires --findings-dir CAPTURE and --output FILE; "
@@ -140,6 +148,8 @@ def main(argv=None):
                 top=args.top,
             ),
         )
+        if args.gate:
+            return run_gate(report, args.gate_max_kev_age_hours or 168, sys.stdout)
         warnings = report["diagnostics"].get("finding_freshness_warnings", [])
         if warnings:
             print("patchqueue: finding freshness warning: " + ", ".join(warnings), file=sys.stderr)
@@ -150,6 +160,8 @@ def main(argv=None):
     except BrokenPipeError:
         return 1
     except (ValueError, OSError, EOFError, csv.Error) as exc:
+        if args.gate:
+            parser.exit(2, "patchqueue: gate input failed; rerun without --gate locally for details.\n")
         if format_ == "metrics-jsonl":
             parser.exit(2, "patchqueue: run failed; rerun locally with --format text for details.\n")
         parser.exit(2, f"patchqueue: {exc}\n")
