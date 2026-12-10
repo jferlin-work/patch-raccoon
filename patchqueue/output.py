@@ -5,6 +5,8 @@ import csv
 import json
 import unicodedata
 
+from .triage import P0, P1, P2, P3, REVIEW_SEVERITIES, p2_action_reasons
+
 
 def metrics(report):
     diagnostics = report["diagnostics"]
@@ -71,7 +73,7 @@ def scoped_assets(group):
     return [dict(zip(ASSET_FIELDS, values)) for values in sorted(refs)]
 
 
-def workload_scope(group):
+def workload_evidence(group):
     """Pair deployment evidence with the specific asset and keep image usage separate."""
     scopes = {}
     for row in group["evidence"]:
@@ -94,8 +96,13 @@ def workload_scope(group):
             check += " Confirm whether and where this artifact is deployed"
             check += " before checking a workload control." if group["action"] == "MITIGATE" else "."
         key = (*asset.values(), name or "", status, check or "")
-        scopes[key] = {"asset": asset, "workload": name, "status": status, "verification": check}
+        entry = {"asset": asset, "workload": name, "status": status, "verification": check}
+        scopes.setdefault(key, (entry, []))[1].append(row)
     return [scopes[key] for key in sorted(scopes)]
+
+
+def workload_scope(group):
+    return [scope for scope, _ in workload_evidence(group)]
 
 
 def component_key(row, layer):
@@ -114,9 +121,9 @@ def rebuild_index(report):
     return by_component
 
 
-def rebuild_scope(group, by_component):
+def rebuild_scope(members, by_component):
     entries = {}
-    for row in group["evidence"]:
+    for row in members:
         layer = row.get("source_layer_hash")
         if (not layer or row["scanner"] != "inspector" or row["manager"] != "OS"
                 or row["remediation_surface"] != "ecr_image_build"):
@@ -175,7 +182,7 @@ def handoff(report, format_, stream):
         surfaces, surface_basis = action_surfaces(group)
         paths = sorted({row["path"] for row in group["evidence"] if row["path"]})
         scope = workload_scope(group)
-        rebuilds = rebuild_scope(group, by_component)
+        rebuilds = rebuild_scope(group["evidence"], by_component)
         reported = group["evidence"][0]["reported_version"]
         if format_ == "csv":
             values = (group["id"], group["priority"], group["action"], group["package"], reported,
@@ -275,13 +282,131 @@ def summary(report, out):
         print(f"{group['priority']} {group['action']} {terminal(group['package'])}{fix}"
               f" | {group['evidence_kind']} | owner={terminal(group['owner'])} | {group['assets']} asset(s)"
               f" | {surfaces} ({surface_basis}) | {why}{diagnostic_text} | {group['id']}", file=out)
-        print_rebuilds(rebuild_scope(group, by_component), out)
+        print_rebuilds(rebuild_scope(group["evidence"], by_component), out)
         for step in group["verification_steps"]:
             print("  - " + step, file=out)
 
 
+TIMING = {P0: "Start now", P1: "Next in line", P2: "Check first", P3: "Plan routine work"}
+RULE_TEXT = {
+    "known_exploitation": "The known-exploited catalog lists a vulnerability reported for this copy.",
+    "critical_on_live_priority_workload": "The scanner rates this Critical on a confirmed production or high-impact workload.",
+    "high_epss_on_live_priority_workload": "The exploitation forecast is elevated for a confirmed production or high-impact workload.",
+    "no_urgent_signal_in_supplied_evidence": "The supplied evidence shows no urgent signal.",
+}
+GAP_TEXT = {
+    "environment_unknown": "Confirm whether this workload is in production to settle its urgency.",
+    "privilege_unknown": "Check what privileges the workload has.",
+    "exposure_unknown": "Check who can reach the workload.",
+    "criticality_unknown": "Check how important the workload is to the business.",
+    "owner_unknown": "Identify who owns this work.",
+    "context_missing": "There is no matching workload inventory.",
+    "context_stale": "The workload inventory is out of date.",
+    "context_future": "The inventory observation is later than this report.",
+    "deployment_unconfirmed": "The inventory leaves deployment unknown.",
+    "deployment_reported_inactive": "Inventory reports the workload inactive.",
+    "declaration_needs_verification": "This finding comes from a declaration.",
+    "manifest_provenance_unknown": "Check whether the scanner read an installed copy or a declaration.",
+    "asset_usage_seen_while_workload_reported_inactive": "Asset use was reported while inventory marked this workload inactive.",
+    "image_digest_mapping_unavailable": "Match the scanned image to its platform digest.",
+    "resource_identity_unverified": "Confirm which resource was scanned.",
+    "scanner_asset_not_bound_to_inventory": "Match the scan to a specific asset.",
+    "kev_catalog_missing": "The known-exploited advisory catalog was unavailable.",
+    "advisory_not_keyed_by_cve": "This advisory lacks a CVE identifier for checking threat feeds.",
+    "epss_unknown": "The exploitation forecast is unavailable.",
+}
+
+
+def brief_why(priority, members):
+    members = [row for row in members if row["priority"] == priority]
+    if not members:
+        return "Another observation in this shared change sets its urgency."
+    if priority == P0:
+        impacts = [label for field, value, label in (
+            ("exposure", "public", "public-facing"),
+            ("criticality", "crown_jewel", "business-critical"),
+            ("privileged", True, "running with elevated privileges"),
+        ) if any(row[field] == value for row in members)]
+        return "Attackers have exploited a vulnerability reported here. This deployed workload is " + " and ".join(impacts) + "."
+    if priority != P2:
+        return " ".join(dict.fromkeys(RULE_TEXT[row["reasons"][0]] for row in members))
+    reasons = p2_action_reasons(members)
+    lines = []
+    if "severity_needs_review" in reasons:
+        levels = sorted({row["severity"].title() for row in members if row["severity"] in REVIEW_SEVERITIES})
+        lines.append("The scanner severity warrants review (" + ", ".join(levels) + ").")
+    lines.extend(GAP_TEXT[code] for code in sorted(reasons - {"severity_needs_review"}))
+    return " ".join(lines)
+
+
+def brief_locations(group, by_component, stream):
+    for scope, members in workload_evidence(group):
+        asset = scope["asset"]
+        location = " / ".join(terminal(asset[k], limit=None) for k in ("account", "region", "id") if asset[k])
+        name = terminal(scope["workload"], limit=None) if scope["workload"] is not None else "Workload unconfirmed"
+        print(f"  Where: {name} ({location})", file=stream)
+        if scope["verification"]:
+            print(f"    {scope['verification']}", file=stream)
+        print(f"    Why: {brief_why(group['priority'], members)}", file=stream)
+        paths = sorted({row["path"] for row in members if row["path"]})
+        for path in paths:
+            print(f"    Reported path: {terminal(path, limit=None)}", file=stream)
+        if scope["status"] == "confirmed" and any(row["remediation_surface"] in {"container_image_build", "ecr_image_build"}
+                                                  for row in members):
+            print("    Inventory confirms image deployment. Package execution is unconfirmed.", file=stream)
+        counts = {(row["context_observed_at"], row["observed_running_tasks"]) for row in members
+                  if "observed_running_tasks" in row}
+        for observed_at, count in sorted(counts):
+            unit = "task" if count == 1 else "tasks"
+            suffix = "" if scope["status"] == "confirmed" else " This count cannot establish current deployment."
+            print(f"    Capture: {count} running {unit} observed at {observed_at}.{suffix}", file=stream)
+        for part in rebuild_scope(members, by_component):
+            path = terminal(part["path"], limit=None)
+            if build := part["rebuild"]:
+                print(f"    Base build for {path}: {terminal(build['base_target'], limit=None)} "
+                      f"(owner {terminal(build['base_owner'], limit=None)}). Verify this image after rebuilding.", file=stream)
+            else:
+                print(f"    Base build for {path}: unconfirmed. Check build lineage for this copy.", file=stream)
+
+
+def brief(report, stream):
+    groups = report["queue"][:report["policy"]["top"]]
+    if not groups:
+        print("No supported active package findings in these inputs.", file=stream)
+        return
+    print(f"Showing {len(groups)} of {len(report['queue'])} proposed changes.", file=stream)
+    by_component = rebuild_index(report)
+    if by_component:
+        count = len(report["base_layers"]["rebuild_recommendations"])
+        unit = "rebuild" if count == 1 else "rebuilds"
+        print(f"Verified base {unit} covering package changes in the full queue: {count}.", file=stream)
+    for group in groups:
+        package = terminal(group["package"], limit=None)
+        version = terminal(group["evidence"][0]["reported_version"], limit=None)
+        if group["action"] == "PATCH":
+            action = "Review the update to " + terminal(group["fixed_version"], limit=None)
+        elif group["action"] == "MITIGATE":
+            action = "Check whether temporary protection is available"
+        else:
+            action = "Verify whether a fixed version applies"
+        print(f"\n{TIMING[group['priority']]} | {package} (reported {version})", file=stream)
+        print(f"  Next step: {action}.", file=stream)
+        if group["change_target"]:
+            print(f"  Change target: {terminal(group['change_target'], limit=None)}", file=stream)
+        brief_locations(group, by_component, stream)
+        if group["evidence_kind"] == "declared_manifest":
+            print("  Evidence: A manifest declares this version. The installed version is unconfirmed.", file=stream)
+        elif group["evidence_kind"] in {"installed", "os_database"}:
+            print("  Evidence: The scanner identified this version as installed.", file=stream)
+        for step in group["verification_steps"]:
+            print(f"  Verify: {step}", file=stream)
+        print(f"  Action ID: {group['id']}", file=stream)
+
+
 def render(report, format_, stream):
-    if format_ == "text":
+    if format_ == "brief":
+        brief(report, stream)
+    elif format_ == "text":
         summary(report, stream)
     elif format_ == "snapshot-json":
         json.dump(report["finding_snapshot"], stream, separators=(",", ":"), allow_nan=False)

@@ -43,13 +43,13 @@ class NoFixVerificationTests(unittest.TestCase):
         for step in steps:
             self.assertIn(step, markdown)
 
-    def test_default_cli_text_binds_steps_to_each_displayed_action(self):
+    def test_developer_cli_text_binds_steps_to_each_displayed_action(self):
         groups = json.loads(self.demo("json"))["queue"]
         self.assertEqual([g["action"] for g in groups[:2]], ["PATCH", "MITIGATE"])
         for top in (1, 2):
             with self.subTest(top=top):
                 text = subprocess.check_output(
-                    [sys.executable, "-S", "-m", "patchqueue", "--demo", "--top", str(top)],
+                    [sys.executable, "-S", "-m", "patchqueue", "--demo", "--top", str(top), "--format", "text"],
                     cwd=Path(__file__).resolve().parents[1], text=True, timeout=10,
                 )
                 # The priority summary uses a colon. Each action row starts with a tier and a space.

@@ -301,24 +301,26 @@ def group_actions(items, baseline, ages, sla_enabled):
     ))
 
 
+def p2_action_reasons(members):
+    """Reasons for reviewing this P2 action, excluding lower-tier members and fix availability."""
+    reasons = set()
+    for row in members:
+        if row["priority"] != P2:
+            continue
+        reasons.update(row["reasons"][1:])
+        if row["owner"] is None:
+            reasons.add("owner_unknown")
+        if row["severity"] in REVIEW_SEVERITIES:
+            reasons.add("severity_needs_review")
+    return reasons.difference(("package_fix_reported_unavailable", "conflicting_fix_reports", "fix_scope_unverified"))
+
+
 def p2_review_reasons(queue):
     """Count each reason at most once per P2 action, before the display cutoff."""
     counts = Counter()
     for group in queue:
-        if group["priority"] != P2:
-            continue
-        reasons = set()
-        for row in group["evidence"]:
-            if row["priority"] != P2:
-                continue
-            # The first reason describes the tier. Fix availability affects the action only.
-            reasons.update(row["reasons"][1:])
-            if row["owner"] is None:
-                reasons.add("owner_unknown")
-            if row["severity"] in REVIEW_SEVERITIES:
-                reasons.add("severity_needs_review")
-        reasons.difference_update(("package_fix_reported_unavailable", "conflicting_fix_reports", "fix_scope_unverified"))
-        counts.update(reasons)
+        if group["priority"] == P2:
+            counts.update(p2_action_reasons(group["evidence"]))
     return dict(sorted(counts.items()))
 
 

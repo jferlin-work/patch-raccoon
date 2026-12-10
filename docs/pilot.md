@@ -39,6 +39,8 @@ Open the detailed queue locally. Choose a fixed review budget, for example 20 ch
 
 For the first pilot, prioritize the owner’s time. For each ordering, label the first 20 proposed actions “worth acting on now,” “unnecessary now,” or “insufficient evidence.” Record how many were actually reviewed. Duplicate recommendations or wrong-owner handoffs that reached the owner consume a review slot. Sample below the cutoff independently. An owner-confirmed urgent miss is a reason to revisit how you weigh the cost of delay. Keep raw labels and operational measurements local.
 
+For the paired brief-versus-developer-text exercise, use the [first-view reader protocol](reader-trial.md). It includes fictional cases, an answer key and criteria for recording unaided decisions.
+
 ### Measure time to identify and verify a change
 
 Use the same frozen inputs for both orderings. Before opening the queue, record what evidence would establish the right package copy, change location and deployment for the sampled advisory. For an image, keep the original child digest, package path and intended workloads locally. For a host, keep the instance identity and package database or process observation. Include at least one declaration and one case with missing deployment evidence.
