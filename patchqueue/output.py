@@ -73,6 +73,10 @@ def scoped_assets(group):
     return [dict(zip(ASSET_FIELDS, values)) for values in sorted(refs)]
 
 
+def asset_location(asset):
+    return " / ".join(terminal(asset[k], limit=None) for k in ("account", "region", "id") if asset[k])
+
+
 def workload_evidence(group):
     """Pair deployment evidence with the specific asset and keep image usage separate."""
     scopes = {}
@@ -99,6 +103,13 @@ def workload_evidence(group):
         entry = {"asset": asset, "workload": name, "status": status, "verification": check}
         scopes.setdefault(key, (entry, []))[1].append(row)
     return [scopes[key] for key in sorted(scopes)]
+
+
+def image_deployment_note(scope, members):
+    if scope["status"] == "confirmed" and any(row["remediation_surface"] in {"container_image_build", "ecr_image_build"}
+                                              for row in members):
+        return "Inventory confirms image deployment. Package execution is unconfirmed."
+    return None
 
 
 def workload_scope(group):
@@ -282,8 +293,20 @@ def summary(report, out):
         fix = f" -> {terminal(group['fixed_version'])}" if group["fixed_version"] else ""
         surfaces, surface_basis = action_surfaces(group)
         print(f"{group['priority']} {group['action']} {terminal(group['package'])}{fix}"
-              f" | {group['evidence_kind']} | owner={terminal(group['owner'])} | {group['assets']} asset(s)"
+              f" | evidence={group['evidence_kind']} | reported_version={terminal(group['evidence'][0]['reported_version'])}"
+              f" | owner={terminal(group['owner'])} | {group['assets']} asset(s)"
               f" | {surfaces} ({surface_basis}) | {why}{diagnostic_text} | {group['id']}", file=out)
+        locations = workload_evidence(group)
+        for scope, members in locations:
+            name = terminal(scope["workload"], limit=None) if scope["status"] == "confirmed" else "unconfirmed"
+            asset = scope["asset"]
+            locator = f" | {asset['kind']} {asset_location(asset)}" if len(locations) > 1 else ""
+            reason = brief_why(group["priority"], members)
+            print(f"  workload={name} | {scope['status']}{locator} | {reason}", file=out)
+            if scope["verification"]:
+                print("    " + scope["verification"], file=out)
+            if note := image_deployment_note(scope, members):
+                print("    " + note, file=out)
         print_rebuilds(rebuild_scope(group["evidence"], by_component), out)
         for step in group["verification_steps"]:
             print("  - " + step, file=out)
@@ -398,7 +421,7 @@ def package_guidance(row):
 def brief_locations(group, by_component, stream):
     for scope, members in workload_evidence(group):
         asset = scope["asset"]
-        location = " / ".join(terminal(asset[k], limit=None) for k in ("account", "region", "id") if asset[k])
+        location = asset_location(asset)
         name = terminal(scope["workload"], limit=None) if scope["workload"] is not None else "Workload unconfirmed"
         print(f"  Where: {name} ({location})", file=stream)
         if scope["verification"]:
@@ -409,9 +432,8 @@ def brief_locations(group, by_component, stream):
             print(f"    Reported path: {terminal(path, limit=None)}", file=stream)
         for hint in dict.fromkeys(message for row in members for message in package_guidance(row)):
             print(f"    Where to look: {hint}", file=stream)
-        if scope["status"] == "confirmed" and any(row["remediation_surface"] in {"container_image_build", "ecr_image_build"}
-                                                  for row in members):
-            print("    Inventory confirms image deployment. Package execution is unconfirmed.", file=stream)
+        if note := image_deployment_note(scope, members):
+            print("    " + note, file=stream)
         counts = {(row["context_observed_at"], row["observed_running_tasks"]) for row in members
                   if "observed_running_tasks" in row}
         for observed_at, count in sorted(counts):

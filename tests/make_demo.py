@@ -83,7 +83,7 @@ def scenario():
                 reachable="REACHABLE", reason="PROCESS_OBSERVED_IN_EC2_RUNTIME"),
         finding(22, HOST_2, severity="MEDIUM", advisory=cve(22), inspector_score=5.4),
         finding(23, WEB, kind=ECR, severity="MEDIUM", package="no-patch-lib", image_count=4,
-                fixed=None, inspector_score=5.1),
+                fixed=None, inspector_score=5.1, path="/usr/lib/no-patch-lib"),
         finding(24, IDLE, severity="HIGH", inspector_score=7.6),
         finding(25, HOST_1, status="ACTIVE", updated=STALE),
         finding(25, HOST_1, status="CLOSED"),

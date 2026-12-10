@@ -57,6 +57,8 @@ Keep a private row per reader and action with a pseudonymous reader code, commit
 
 Report readers and actions attempted, the number correct on all five dimensions without help, the dimensions missed, and median elapsed time separately for resolved and unresolved responses. Small trials can reveal specific failures. Report their denominators and withhold claims about operational benefit. Preserve the first-pass record when retesting revisions with new readers.
 
+A cold agent rehearsal can expose ambiguous fields or fixtures. Give each fresh agent only its assigned packet, score after answers are recorded, and label all results as mocks. Keep those results outside the human scorecard. Use new blinded packets for a revised CLI and retain the original revision with each first-pass record.
+
 **Human acceptance remains pending.** Use the same five dimensions and time budget for both views. Compare paired results for the same case. Count readers and pairs separately from actions. Before accepting the first view, obtain unaided first-exposure answers that identify the change, workload or explicit scope gap, reason, relative timing and verification for every required case. Treat a wrong target, invented deadline, or unsupported claim of execution, rollout or protection as a failed case. Record all misses and unresolved answers, revise the view as needed, and retest failed cases with new readers. Report time as observed, without a speed target. CLI replays only verify the facilitator key.
 
 ## Paired rollout and base-build cases

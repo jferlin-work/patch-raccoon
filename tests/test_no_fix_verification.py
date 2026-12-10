@@ -56,10 +56,12 @@ class NoFixVerificationTests(unittest.TestCase):
                 sections = re.split(r"(?m)^(?=P[0-3]_[A-Z]+ )", text)[1:]
                 self.assertEqual(len(sections), top)
                 for section, group in zip(sections, groups[:top], strict=True):
-                    heading, *checks = section.splitlines()
+                    heading, *body = section.splitlines()
                     self.assertTrue(heading.startswith(f"{group['priority']} {group['action']} {group['package']}"))
                     self.assertTrue(heading.endswith(group["id"]))
-                    self.assertEqual(checks, ["  - " + step for step in group["verification_steps"]])
+                    self.assertIn("workload=web-prod | confirmed", body[0])
+                    self.assertIn("Package execution is unconfirmed.", body[1])
+                    self.assertEqual(body[2:], ["  - " + step for step in group["verification_steps"]])
                     for word in ("replacement", "rollout"):
                         self.assertEqual(word in section.lower(), group["action"] == "PATCH")
 
