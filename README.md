@@ -14,6 +14,8 @@ python3 -m patchqueue --demo
 
 The demo reads bundled synthetic data. Run `python3 -m patchqueue --demo --top 2` to see two findings with the same urgency. Both need attention now. Read the checks directly below each action. For `demo-lib`, the scanner names version `1.2.4` (`PATCH`). For `no-patch-lib`, it reports that a fix is unavailable (`MITIGATE`). Check the installed copy and the vendor advisory before considering a temporary protection. [How to read each action](docs/outputs.md#action-and-verification)
 
+If two reports disagree about whether a fix exists for the same package copy, the queue keeps its urgency and asks you to verify the fix. The private JSON shows what each source finding reported. [Reading conflicting fix reports](docs/outputs.md#conflicting-fix-reports)
+
 ## Choose a remediation path
 
 | Start with | What you can decide |

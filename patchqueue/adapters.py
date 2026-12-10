@@ -1,7 +1,7 @@
 """Convert local scanner reports into one record per package, advisory, and asset."""
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from hashlib import sha256
 import json
@@ -39,7 +39,7 @@ OS_DATABASE_PATHS = {
 class Package(NamedTuple):
     name: str
     version: str
-    fixed: str | None
+    reported_fix: str | None
     manager: str | None = None
     arch: str | None = None
     path: str | None = None
@@ -48,6 +48,12 @@ class Package(NamedTuple):
     no_fix_hint: str | None = None
     evidence_kind: str = "unknown"
     source_layer_hash: str | None = None
+    fix_disputed: bool = False
+
+    @property
+    def fixed(self):
+        """A usable target for package and base-layer recommendations."""
+        return None if self.fix_disputed else self.reported_fix
 
 
 @dataclass(frozen=True)
@@ -165,8 +171,8 @@ def no_fix_hint(value, finding_fix_available=None):
     hint = value.strip().lower() if isinstance(value, str) else None
     if hint in EXPLICIT_NO_FIX:
         return hint
-    # A concrete package version conflicts with a finding-level NO.
-    if finding_fix_available == "NO" and (not hint or hint in NO_FIX):
+    # Multi-branch version suggestions do not give a single availability claim.
+    if finding_fix_available == "NO" and (not hint or "," not in hint):
         return "no fix"
     return None
 
@@ -262,20 +268,22 @@ def inspector_records(exports, diagnostics, now, max_age, retirement=None):
                 raise InputError(f"{ref}: no vulnerable package records")
             for raw in packages:
                 fixed = raw.get("fixedInVersion")
+                reported_fix = fix(fixed)
+                unavailable = no_fix_hint(fixed, item.get("fixAvailable"))
                 name = string(raw.get("name"), f"{ref}: package.name")
                 version = string(raw.get("version"), f"{ref}: package.version")
                 manager = optional_string(raw.get("packageManager") or None, "package.packageManager")
                 path = optional_path(raw.get("filePath"), "package.filePath")
                 layer = raw.get("sourceLayerHash")
                 package = Package(
-                    name, version,
-                    fix(fixed) if item.get("fixAvailable") != "NO" else None,
+                    name, version, reported_fix,
                     manager,
                     optional_string(raw.get("arch") or None, "package.arch"),
                     path,
-                    raw.get("epoch"), raw.get("release"), no_fix_hint=no_fix_hint(fixed, item.get("fixAvailable")),
+                    raw.get("epoch"), raw.get("release"), no_fix_hint=unavailable,
                     evidence_kind=package_evidence(manager, path, name, version, os_packages=manager == "OS"),
                     source_layer_hash=layer if isinstance(layer, str) and DIGEST.fullmatch(layer) else None,
+                    fix_disputed=bool(reported_fix and unavailable),
                 )
                 live, runtime = inspector_runtime(asset.kind, raw, item, image, now, max_age)
                 if not exact:
@@ -376,6 +384,34 @@ def trivy_records(path, document):
                 identity.append(evidence_kind)
             ref = "trivy:" + stable_key(identity)
             yield Record("trivy", ref, asset, exact, advisory, keyed_cves(advisory), severity, package)
+
+
+def fix_scope(record):
+    """Identify one scanner's observation of an advisory at a specific package path."""
+    pkg = record.package
+    if not record.identity_exact or not record.has_groupable_package or not file_locator_parts(pkg.path):
+        return None
+    if any(value.lower() in UNKNOWN_VALUE for value in
+           (record.advisory, pkg.name, pkg.manager, pkg.version, pkg.arch or "")):
+        return None
+    if (pkg.epoch is not None and type(pkg.epoch) is not int
+            or pkg.release is not None and not isinstance(pkg.release, str)):
+        return None
+    return (record.source, record.asset, record.advisory, pkg.manager, pkg.name, pkg.version,
+            pkg.arch, pkg.path, pkg.epoch, pkg.release, pkg.evidence_kind)
+
+
+def reconcile_fix_reports(records):
+    """Withhold disputed targets before workload expansion and base-layer analysis."""
+    unavailable = {fix_scope(r) for r in records if r.package.no_fix_hint}
+    unavailable.discard(None)
+    if not unavailable:
+        return
+    disputed = unavailable.intersection(fix_scope(r) for r in records if r.package.reported_fix)
+    if disputed:
+        for index, record in enumerate(records):
+            if fix_scope(record) in disputed:
+                records[index] = replace(record, package=record.package._replace(fix_disputed=True))
 
 
 def read_records(paths, now, runtime_hours, timings=None, snapshot=None, retirement=None):

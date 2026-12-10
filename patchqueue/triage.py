@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import json
 
-from .adapters import EVIDENCE_KINDS, SEVERITIES, UNAVAILABLE_FIX, read_records
+from .adapters import EVIDENCE_KINDS, SEVERITIES, UNAVAILABLE_FIX, fix_scope, read_records, reconcile_fix_reports
 from .age import age_summary, finding_age, validate_sla
 from .inputs import EC2, ECR, InputError, coverage_snapshot, epss_snapshot, fresh, kev_snapshot, number
 from .diagnostics import package_diagnostics, verification_steps
@@ -170,8 +170,13 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
     )
     if package.no_fix_hint:
         reasons.append("package_fix_reported_unavailable")
-    # Only the NotAvailable spellings route directly to MITIGATE at lower priorities.
-    if package.fixed:
+    # Resolve a fix dispute at the existing priority, even when that priority is urgent.
+    if package.fix_disputed:
+        reasons.append("conflicting_fix_reports")
+        if fix_scope(record) is None:
+            reasons.append("fix_scope_unverified")
+        action = "VERIFY_FIX"
+    elif package.fixed:
         action = "PATCH"
     elif package.no_fix_hint in UNAVAILABLE_FIX or tier in {P0, P1}:
         action = "MITIGATE"
@@ -195,6 +200,9 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
         "declared_version": package.version if declared else None,
         "installed_version": package.version if package.evidence_kind in {"installed", "os_database"} else None,
         "fixed_version": package.fixed,
+        **({"fix_observation": {"reported_fixed_version": package.reported_fix,
+                                "reported_unavailable": bool(package.no_fix_hint)}}
+           if package.fix_disputed else {}),
         "package_runtime_observed": bool(not declared and runtime_live and record.runtime
                                          and record.runtime["source"] == "inspector_ec2_process"),
         "manager": package.manager, "arch": package.arch, "epoch": package.epoch,
@@ -229,6 +237,10 @@ def group_key(item):
         scope.append(item["scanner"])  # The portable adapter defines this package namespace.
     if item["evidence_kind"] != "unknown":
         scope.extend(["evidence_kind", item["evidence_kind"]])
+    if "fix_observation" in item:
+        scope.extend(["conflicting_fix_reports", item["scanner"]])
+        if "fix_scope_unverified" in item["reasons"]:
+            scope.append(item["finding_ref"])
     return [*scope, *(item[key] for key in (
         "action", "manager", "arch", "package", "epoch", "reported_version", "release",
         "fixed_version",
@@ -243,7 +255,11 @@ def group_actions(items, baseline, ages, sla_enabled):
     ranks = {arn: rank for rank, arn in enumerate(baseline, 1)}
     queue = []
     for key, members in groups.items():
-        members.sort(key=lambda i: (i["priority"], i["finding_ref"], i["workload"] or ""))
+        # A PARTIAL finding can contain opposing claims under a single reference.
+        members.sort(key=lambda i: (
+            i["priority"], i["finding_ref"], i["workload"] or "",
+            json.dumps(i, sort_keys=True) if "fix_observation" in i else "",
+        ))
         best = members[0]
         arns = sorted({i["finding_ref"] for i in members})
         age = age_summary((ages[ref] for ref in arns), sla_enabled)
@@ -283,13 +299,13 @@ def p2_review_reasons(queue):
         for row in group["evidence"]:
             if row["priority"] != P2:
                 continue
-            # The first reason describes the tier. A fix sentinel affects action only.
+            # The first reason describes the tier. Fix availability affects the action only.
             reasons.update(row["reasons"][1:])
             if row["owner"] is None:
                 reasons.add("owner_unknown")
             if row["severity"] in REVIEW_SEVERITIES:
                 reasons.add("severity_needs_review")
-        reasons.discard("package_fix_reported_unavailable")
+        reasons.difference_update(("package_fix_reported_unavailable", "conflicting_fix_reports", "fix_scope_unverified"))
         counts.update(reasons)
     return dict(sorted(counts.items()))
 
@@ -304,6 +320,7 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
     records, diagnostics, scanner_files = read_records(
         findings, policy.as_of, policy.max_runtime_age_hours, timings, snapshot, scope,
     )
+    reconcile_fix_reports(records)
     if scope is not None:
         if workloads is None:
             raise InputError("retirement review requires a workload inventory")
