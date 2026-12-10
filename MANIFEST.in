@@ -1,0 +1,3 @@
+# Setuptools otherwise auto-discovers local test_*.py files for the source archive.
+prune tests
+prune test

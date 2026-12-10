@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "patch-raccoon"
+dynamic = ["version"]
+description = "Offline diagnostics and remediation queues for package vulnerability reports"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+dependencies = []
+
+[project.scripts]
+patch-raccoon = "patchqueue.__main__:main"
+
+[project.urls]
+Repository = "https://github.com/jferlin-work/patch-raccoon"
+
+[tool.setuptools]
+packages = ["patchqueue", "patchqueue.examples"]
+include-package-data = false
+
+[tool.setuptools.package-dir]
+"patchqueue.examples" = "examples"
+
+[tool.setuptools.package-data]
+"patchqueue.examples" = [
+    "as-of.txt", "coverage.json", "epss.csv", "inspector.json", "kev.json",
+    "portable.json", "trivy.json", "workloads.json",
+]
+
+[tool.setuptools.dynamic]
+version = { attr = "patchqueue.__version__" }

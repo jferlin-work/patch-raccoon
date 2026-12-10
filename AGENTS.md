@@ -15,4 +15,6 @@ Patch Raccoon reads local vulnerability snapshots and emits a review queue. Keep
 - Keep operational metrics and owner feedback inside the operator’s environment. Public issues, PRs, CI and documentation use synthetic inputs and synthetic measurements only.
 - Missing deployment or coverage does not prove safety. Do not auto-suppress, auto-close, remediate, send telemetry, open tickets, or push experimental output based on a queue run. Git/Jira or Datadog operations are separate from the offline pilot and need their own scoped task.
 
+For evidence-specific behavior, read [service flows](docs/service-flows.md). Test the same advisory on an ECR image and an EC2 instance and include a missing or stale observation. Exercise both the [Python API](docs/api.md) and the CLI when their shared behavior changes.
+
 When adding a connector design, keep its credentials and outbound permissions outside the ranking process. Preserve the metrics allowlist. State whether the evidence is synthetic, an upstream format sample, or a reviewed field pilot.

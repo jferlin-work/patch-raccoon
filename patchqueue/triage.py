@@ -2,16 +2,26 @@
 
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import json
 
 from .adapters import EVIDENCE_KINDS, SEVERITIES, read_records
-from .inputs import coverage_snapshot, epss_snapshot, fresh, kev_snapshot
+from .age import age_summary, finding_age, validate_sla
+from .inputs import EC2, ECR, InputError, coverage_snapshot, epss_snapshot, fresh, kev_snapshot, number
+from .diagnostics import package_diagnostics, verification_steps
 from .inventory import Inventory
+from .history import attach_priorities, compare
+from .pages import Capture
+from .layers import layer_report
+from .retirement import RetirementScope
 
 P0, P1, P2, P3 = "P0_NOW", "P1_NEXT", "P2_VERIFY", "P3_PLAN"
 REVIEW_SEVERITIES = {"CRITICAL", "HIGH", "UNTRIAGED"}
+RESOURCE_SURFACES = {
+    ECR: "ecr_image_build", EC2: "ec2_instance_package", "CONTAINER_IMAGE": "container_image_build",
+    "HOST": "host_package", "APPLICATION": "application_dependency", "FILESYSTEM": "filesystem_artifact",
+}
 
 
 @dataclass(frozen=True)
@@ -22,9 +32,31 @@ class Policy:
     max_epss_age_days: int = 7
     high_epss: float = 0.10
     top: int = 20
+    sla_days: dict[str, int] | None = None
+
+    def __post_init__(self):
+        if not isinstance(self.as_of, datetime) or self.as_of.utcoffset() is None:
+            raise InputError("as_of requires a timezone-aware datetime")
+        limits = (self.max_context_age_hours, self.max_runtime_age_hours, self.max_epss_age_days, self.top)
+        if any(type(value) is not int or value < 1 for value in limits):
+            raise InputError("policy freshness windows and top require positive integers")
+        try:
+            utc = self.as_of.astimezone(UTC)
+            # Historical cutoffs must fit the timestamp range used by the readers.
+            utc - timedelta(hours=max(self.max_context_age_hours, self.max_runtime_age_hours))
+            timedelta(days=self.max_epss_age_days)
+        except OverflowError as exc:
+            raise InputError("policy timestamp or freshness window is outside the supported range") from exc
+        object.__setattr__(self, "as_of", utc)
+        if type(self.high_epss) not in (int, float):
+            raise InputError("high_epss requires a number between 0 and 1")
+        number(self.high_epss, 0, 1, "high_epss")
+        validate_sla(self.sla_days)
+        if self.sla_days is not None:
+            object.__setattr__(self, "sla_days", dict(self.sla_days))
 
 
-def priority(*, kev, live, high_impact, prod, epss, high_epss, severity, gaps):
+def priority(*, kev, live, high_impact, prod, epss_high, severity, gaps):
     """Threat and exposure decide priority; patch availability decides action."""
     if kev and live and high_impact:
         return P0, "known_exploitation_on_live_high_impact_workload"
@@ -32,7 +64,7 @@ def priority(*, kev, live, high_impact, prod, epss, high_epss, severity, gaps):
         return P1, "known_exploitation"
     if live and (high_impact or prod) and severity == "CRITICAL":
         return P1, "critical_on_live_priority_workload"
-    if live and (high_impact or prod) and epss is not None and epss >= high_epss:
+    if live and (high_impact or prod) and epss_high:
         return P1, "high_epss_on_live_priority_workload"
     if gaps or severity in REVIEW_SEVERITIES:
         return P2, "material_context_gap_or_severity_needs_review"
@@ -47,6 +79,28 @@ def context_evidence(workload, policy):
     if not fresh(workload.observed_at, policy.as_of, timedelta(hours=policy.max_context_age_hours)):
         return "stale", None
     return "fresh", workload
+
+
+def surface_evidence(record, context):
+    kind = record.asset.kind
+    surface = RESOURCE_SURFACES[kind]
+    if record.source == "inspector":
+        basis = "inspector_resource" if record.identity_exact else "inspector_resource_identity_unverified"
+        if kind == ECR:
+            basis = "inspector_repository_digest" if record.identity_exact else "inspector_image_without_digest_binding"
+        elif not record.identity_exact:
+            surface = "verify_artifact_source"
+    elif record.identity_exact:
+        basis = "trivy_repository_digest" if record.source == "trivy" else "portable_asset"
+    else:
+        surface, basis = "verify_artifact_source", "unbound_scanner_report"
+    evidence = {"basis": basis}
+    if record.ec2_launch_ami is not None and record.identity_exact:
+        evidence["ec2_launch_ami"] = record.ec2_launch_ami
+    if (kind == ECR and record.identity_exact and context and context.deployed is True
+            and context.deployment_source == "ecs_describe_tasks" and context.identity_basis in {"exact", "observed_child"}):
+        evidence["rollout_observation"] = "ecs_running_image_digest"
+    return {"remediation_surface": surface, "remediation_evidence": evidence}
 
 
 def evidence(record, workload, kev, kev_loaded, epss, policy):
@@ -86,11 +140,24 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
     declared = package.evidence_kind == "declared_manifest"
     if declared:
         reasons.append("declaration_needs_verification")
+    if record.manifest_provenance_unknown:
+        reasons.append("manifest_provenance_unknown")
+    live_for_priority = workload_live and not (declared or record.manifest_provenance_unknown)
+    epss_high = score is not None and score >= policy.high_epss
+    if live_for_priority and not high_impact:
+        # Learning either field can resolve urgency only when a positive threat signal exists.
+        needs_priority_context = not kev_cves and not prod and (severity == "CRITICAL" or epss_high)
+        if needs_priority_context and context.environment == "unknown":
+            reasons.append("environment_unknown")
+        if (kev_cves or needs_priority_context) and context.privileged is None:
+            reasons.append("privilege_unknown")
     if conflict:
         reasons.append("asset_usage_seen_while_workload_reported_inactive")
     if not record.identity_exact:
-        reasons.append("image_digest_mapping_unavailable" if record.source == "inspector"
-                       else "scanner_asset_not_bound_to_inventory")
+        if record.source == "inspector":
+            reasons.append("image_digest_mapping_unavailable" if asset.kind == ECR else "resource_identity_unverified")
+        else:
+            reasons.append("scanner_asset_not_bound_to_inventory")
     if not kev_loaded:
         reasons.append("kev_catalog_missing")
     if not record.cves:
@@ -98,8 +165,8 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
     if score is None:
         reasons.append("epss_unknown")
     tier, rule = priority(
-        kev=bool(kev_cves), live=workload_live and not declared, high_impact=high_impact, prod=prod, epss=score,
-        high_epss=policy.high_epss, severity=severity, gaps=bool(reasons),
+        kev=bool(kev_cves), live=live_for_priority, high_impact=high_impact, prod=prod,
+        epss_high=epss_high, severity=severity, gaps=bool(reasons),
     )
     if package.fix_unavailable:
         reasons.append("package_fix_reported_unavailable")
@@ -119,6 +186,8 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
         "finding_ref": record.ref, "scanner": record.source,
         "finding_arn": record.ref if record.source == "inspector" else None,
         "advisory": record.advisory, "cves": record.cves, "asset": asdict(asset),
+        **({"unverified_resource": record.unverified_resource} if record.unverified_resource is not None else {}),
+        **surface_evidence(record, context),
         "workload": workload.name if workload else None,
         "owner": context.owner if context else None, "change_target": cohort,
         "package": package.name, "evidence_kind": package.evidence_kind, "reported_version": package.version,
@@ -129,6 +198,7 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
                                          and record.runtime["source"] == "inspector_ec2_process"),
         "manager": package.manager, "arch": package.arch, "epoch": package.epoch,
         "release": package.release, "path": package.path,
+        **({"source_layer_hash": package.source_layer_hash} if package.source_layer_hash else {}),
         "priority": tier, "action": action, "reasons": [rule, *reasons],
         "severity": severity,
         "inspector_score": record.inspector_score, "exploit_available_reported": record.exploit_available,
@@ -152,7 +222,7 @@ def group_key(item):
         scope = [
             "local", *item["asset"].values(), item["workload"], item["path"],
             item["advisory"] if item["action"] != "PATCH" else None,
-            item["finding_ref"] if item["manager"] is None else None,
+            item["finding_ref"] if item["manager"] is None or "unverified_resource" in item else None,
         ]
     if item["manager"] == "generic" and item["scanner"] not in {"inspector", "trivy"}:
         scope.append(item["scanner"])  # The portable adapter defines this package namespace.
@@ -164,7 +234,7 @@ def group_key(item):
     ))]
 
 
-def group_actions(items, baseline):
+def group_actions(items, baseline, ages, sla_enabled):
     groups = defaultdict(list)
     for item in items:
         key = json.dumps(group_key(item), separators=(",", ":"), ensure_ascii=False)
@@ -175,16 +245,20 @@ def group_actions(items, baseline):
         members.sort(key=lambda i: (i["priority"], i["finding_ref"], i["workload"] or ""))
         best = members[0]
         arns = sorted({i["finding_ref"] for i in members})
+        age = age_summary((ages[ref] for ref in arns), sla_enabled)
         queue.append({
             "id": sha256(key.encode()).hexdigest()[:20],
             **{key: best[key] for key in (
                 "priority", "action", "owner", "change_target", "package", "fixed_version", "evidence_kind",
             )},
             "findings": len(arns),
+            "oldest_age_days": age["oldest_age_days"],
+            "overdue_findings": age["sla"]["overdue_findings"] if sla_enabled else None,
             "assets": len({tuple(i["asset"].values()) for i in members}),
             "advisories": sorted({i["advisory"] for i in members}),
             "max_epss": max((i["epss"] for i in members if i["epss"] is not None), default=None),
             "best_severity_baseline_rank": min(ranks[arn] for arn in arns),
+            "verification_steps": verification_steps(members),
             "evidence": members,
         })
     return sorted(queue, key=lambda i: (
@@ -219,21 +293,37 @@ def p2_review_reasons(queue):
     return dict(sorted(counts.items()))
 
 
-def run(*, findings, workloads, kev_path, epss_path, coverage, policy, max_finding_age_hours=None, digest_map=None):
+def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
+        max_finding_age_hours=None, digest_map=None, base_lineage=None, previous=None, retirement_scope=None):
+    snapshot = {} if isinstance(findings, Capture) else None
+    if previous is not None and snapshot is None:
+        raise InputError("comparison requires a verified Inspector capture via --findings-dir")
     timings = [] if max_finding_age_hours is not None else None
+    scope = RetirementScope.load(retirement_scope) if retirement_scope is not None else None
     records, diagnostics, scanner_files = read_records(
-        findings, policy.as_of, policy.max_runtime_age_hours, timings,
+        findings, policy.as_of, policy.max_runtime_age_hours, timings, snapshot, scope,
     )
-    inventory = Inventory.load(workloads, digest_map, policy.as_of)
+    if scope is not None:
+        if workloads is None:
+            raise InputError("retirement review requires a workload inventory")
+        if (scope.digest_map_sha256 is None) != (digest_map is None):
+            raise InputError("retirement review requires the digest map and its reviewed hash together")
+    inventory = Inventory.load(workloads, digest_map, policy.as_of,
+                               expected_sha256=scope.workloads_sha256 if scope else None,
+                               expected_map_sha256=scope.digest_map_sha256 if scope else None)
     context = inventory.by_asset
     kev, kev_meta = kev_snapshot(kev_path)
     epss, epss_meta = epss_snapshot(epss_path, policy.as_of, policy.max_epss_age_days)
     items = []
     base_keys = {}
+    ages = {}
     matched_assets, finding_assets, inexact = set(), set(), set()
     evidence_counts = dict.fromkeys(EVIDENCE_KINDS, 0)
-    for record in records:
+    codes_by_record, diagnostic_summary = package_diagnostics(records)
+    for record, codes in zip(records, codes_by_record, strict=True):
         evidence_counts[record.package.evidence_kind] += 1
+        if record.ref not in ages:
+            ages[record.ref] = finding_age(record, policy.as_of, policy.sla_days)
         asset = record.asset
         if workloads is not None:
             finding_assets.add(asset)
@@ -243,6 +333,11 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy, max_findi
             matched_assets.add(asset)
         for workload in (context.get(asset) if record.identity_exact else None) or [None]:
             item = evidence(record, workload, kev, kev_path is not None, epss, policy)
+            item.update(ages[record.ref])
+            if codes:
+                item["diagnostic_codes"] = codes
+            if workload:
+                item["deployment_source"] = workload.deployment_source
             if workload and workload.identity_basis != "exact":
                 item["image_identity_basis"] = workload.identity_basis
                 item["requested_image_reference"] = workload.image_reference
@@ -251,7 +346,7 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy, max_findi
         base_keys[record.ref] = (-SEVERITIES[record.severity], -(score if score is not None else -1), record.ref)
 
     baseline = sorted(base_keys, key=base_keys.__getitem__)
-    queue = group_actions(items, baseline)
+    queue = group_actions(items, baseline, ages, policy.sla_days is not None)
     urgent = {i["finding_ref"] for i in items if i["priority"] in {P0, P1}}
     diagnostics["distinct_findings_ranked"] = len(base_keys)
     diagnostics["evidence_rows"] = len(items)
@@ -266,6 +361,8 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy, max_findi
     report = {
         "schema_version": 3,
         "package_evidence_counts": evidence_counts,
+        "package_diagnostics": diagnostic_summary,
+        "finding_age": age_summary(ages.values(), policy.sla_days is not None),
         "policy": {**asdict(policy), "as_of": policy.as_of.isoformat()},
         "sources": {
             "finding_files": scanner_files,
@@ -297,4 +394,14 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy, max_findi
         report["diagnostics"]["finding_freshness_warnings"] = warnings
     if digest_map is not None:
         report["inventory_matching"] = inventory.report(matched_assets, finding_assets, inexact)
+    if scope is not None:
+        report["retirement_review"] = scope.report(inventory, records, policy)
+    layers = layer_report(records, base_lineage)
+    if base_lineage is not None or layers["os_package_observations"]:
+        report["base_layers"] = layers
+    if snapshot is not None:
+        attach_priorities(snapshot, items, policy)
+        report["finding_snapshot"] = snapshot
+        if previous is not None:
+            report["delta"] = compare(snapshot, previous)
     return report

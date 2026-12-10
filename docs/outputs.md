@@ -16,7 +16,35 @@ The default `--format json` is for a **private** consumer. It includes policy, s
 
 The portable `finding_ref` is a namespaced stable hash. Inspector still uses its original ARN. Different scanners can report the same underlying problem under different references.
 
+## Remediation surface
+
+Each change group includes `verification_steps` for the evidence it contains. Markdown and CSV carry those steps alongside the proposed change. Text prints a deduplicated checklist for its displayed actions.
+
+Each private evidence row identifies the artifact or host to investigate in `remediation_surface`. The row’s `remediation_evidence.basis` records how the scanner identified it. Use the action and package evidence to decide whether to patch, mitigate, or verify a candidate fix. A surface alone never changes priority.
+
+| Surface | Operator check |
+|---|---|
+| `ecr_image_build` | Trace the package to the build input for the affected image. Verify the replacement image digest after rebuilding. When the basis is `inspector_image_without_digest_binding`, resolve the repository and digest before attributing any rollout. |
+| `ec2_instance_package` | Check the package on the instance. Where available, the private `ec2_launch_ami` field identifies its launch image. Compare the image package inventory or build recipe with the instance before choosing an AMI change or an in-place patch. |
+| `container_image_build` | Check the package in the identified container image and inspect its build inputs. |
+| `host_package`, `application_dependency`, `filesystem_artifact` | Check the reported host, application dependency, or scanned filesystem respectively. A filesystem scan needs a separate link to the deployed artifact. |
+| `verify_artifact_source` | The scanner report lacks a bound asset identity. Identify the specific artifact before routing a change. |
+
+Contradictory Inspector account, region or parsed native resource identifiers withhold inventory and runtime confirmation. An EC2 row with a conflicting scope uses `verify_artifact_source`. Detailed output retains the scanner's raw reachability and usage fields for investigation.
+
+A fresh, positive ECS task inventory match on the observed image digest adds `remediation_evidence.rollout_observation = "ecs_running_image_digest"`. That observation identifies a workload where the rebuilt digest needs verification. Package execution requires separate evidence. A generic workload inventory, Inspector’s image-in-use count, or a platform-inferred child digest alone cannot establish an ECS observation. Private text, Markdown and CSV show the distinct surfaces and evidence codes for a change group. Read each JSON evidence row to see which asset supplied each fact. [Inspector EC2 details](https://docs.aws.amazon.com/inspector/v2/APIReference/API_AwsEc2InstanceDetails.html) · [ECS container digest](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_Container.html)
+
+## Review gaps and exclusions
+
+For active findings, `excluded_finding_type` is the sum of the code, network reachability and other finding-type counts. For active package findings, `excluded_resource_type` is the sum of Lambda and other unsupported resource occurrences. A Lambda code finding is counted once under code. The parent totals and their breakdowns overlap. Unknown source labels never become diagnostic keys. [Inspector finding types](https://docs.aws.amazon.com/inspector/v2/APIReference/API_Finding.html)
+
 The private `p2_review_reasons` object counts distinct P2 actions for each reason across the full queue. Counts can overlap. A fully documented high-severity action can have only `severity_needs_review`. Missing context can count both a context gap and an unknown owner. Within P2, a reported available exploit breaks a tie after EPSS and before the severity baseline. The text summary also gives separate counts for excluded findings and unsupported resource occurrences, including on empty queues.
+
+## Finding age and SLA
+
+Each evidence row includes `first_observed_at` in UTC and `age_days` in completed 24-hour periods at the run's `--as-of` time. A missing or future first observation gives a null age. For example, run `python3 -m patchqueue --findings private/findings.json --sla critical=15,high=30 --format text` to count findings past your own limits. A finding becomes overdue strictly after its deadline, including a fraction of a day. At exactly 15 elapsed days a 15-day SLA is still within target.
+
+Private JSON reports `finding_age` across distinct ranked finding references. With `--sla`, its `sla` object counts applicable findings, applicable findings with unknown age, and confirmed overdue findings. Each action reports `oldest_age_days` across known member ages and `overdue_findings` across distinct members. One finding can contribute to more than one action. Use the report-level total to avoid double counting. A row's `sla_overdue` is null for an unconfigured severity or unknown age. SLA data is diagnostic and leaves priority and action IDs unchanged.
 
 ## Package evidence
 
@@ -35,6 +63,29 @@ Portable exporters can explicitly supply a kind. Native scanner adapters use a c
 A manifest can warrant a source patch. Its version may differ from the installed build. When a declaration is the only package evidence, check the deployed artifact before routing a runtime patch to an owner. A KEV match still reaches P1. Workload deployment alone cannot promote a declaration to P0 or a Critical declaration to P1. `package_runtime_observed` requires a fresh Inspector EC2 package process observation and excludes declarations. A false value means execution is unconfirmed. ECR image usage and image path heuristics cannot set this flag.
 
 **Migrating private consumers from v2.** Read `reported_version` wherever you need the original scanner value. Read `installed_version` only when your consumer requires evidence of installation. Distinct kinds now form separate change groups, and recognized kinds can change action IDs and Trivy finding references. Replay the same snapshot in both versions and reconcile any open Git or Jira work before adopting a new ID. A missing old ID cannot establish that a change shipped. The aggregate JSONL contract retains its v1 fields.
+
+## Package-location diagnostics
+
+Private `package_diagnostics` counts package observations before workload joins. Each code includes a next check. Rows with a matching observation carry `diagnostic_codes`.
+
+| Code | Next check |
+|---|---|
+| `declared_installed_versions_differ` | The same scanner reported different declaration and installation versions for a package on the same scoped asset. Compare paths and environments. Several installations can be legitimate. |
+| `dependency_bundled_in_npm` | The matching installed package metadata is nested inside npm's own dependencies. Inspect which npm or parent image release ships the corrected copy. |
+| `image_kernel_package_scope` | An OS package in a scanned image has a recognized kernel or kernel-header package name. Inspect its contents and advisory, and verify any host-kernel impact independently. |
+
+These diagnostics preserve the original finding, priority and candidate version.
+
+## Private Markdown and CSV handoffs
+
+```sh
+python3 -m patchqueue --findings private/findings.json --workloads private/workloads.json \
+  --format csv --output private/out/changes.csv
+```
+
+Choose `--format markdown` for a readable section per proposed change, or `csv` for one row per change in queue order. Both export the full queue, including actions below `--top`. A report with zero proposed changes gives a header-only CSV or an explicit empty Markdown queue. The CLI requires a local output file for these formats when using your own findings. Create the destination directory first. Handoffs include private package paths, asset identifiers, and routing information.
+
+Each entry includes the action ID, priority, action, package, reported and candidate fix versions, owner, rollout target, evidence kind, reasons, package diagnostics, paths, and distinct scoped assets. Reasons come from members at the group's priority. CSV encodes paths and assets as JSON arrays inside quoted cells. Each asset carries its kind, ID, account and region. Unknown scalar values are empty CSV cells. Formula-like values receive a leading apostrophe for spreadsheet display. Use the private JSON report for exact original values. Markdown renders scanner and inventory values as literal text.
 
 ## Aggregate-only JSON Lines
 

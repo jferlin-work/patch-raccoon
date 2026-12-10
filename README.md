@@ -1,6 +1,6 @@
 # Patch Raccoon
 
-Turn vulnerability findings into a patch queue your team can use. Patch Raccoon ranks and groups proposed fixes using evidence about exploitation, deployment, and ownership. The scanner reports what it found. The queue tells you what to check or change next, and why.
+Patch Raccoon turns vulnerability exports into proposed changes. For each finding, it shows which package copy the scanner identified, what evidence connects it to a workload, and where to verify or apply the fix.
 
 **Runs locally on Python 3.11+. No dependencies, keys, cloud account, model, or network calls.** Reads Amazon Inspector v2 exports, Trivy v2 JSON, and a documented scanner-neutral format.
 
@@ -13,6 +13,17 @@ python3 -m patchqueue --demo
 ```
 
 The demo only reads bundled synthetic data. It ranks a lower-severity known-exploited issue on a public workload above stale Critical image findings. It also keeps an urgent issue with no reported fix in the mitigation queue. [See what was tested](docs/verification.md).
+
+## Choose a remediation path
+
+| Start with | What you can decide |
+|---|---|
+| Inspector finding on an ECR digest | Identify the package copy in the scanned image. Check the build or base layer that supplied it. A [verified base lineage](docs/layers.md) can tie many findings to one rebuild. |
+| Running ECS task | Convert [local DescribeTasks responses](docs/ecs.md) to workload inventory. Join the observed container digest to the ECR finding. Recheck running digests after the rollout. |
+| Inspector finding on an EC2 instance | Inspect the host package or the AMI build that supplies it. A recent positive process observation is specific to the package and scan. |
+| EKS workload, Lambda finding or EC2 network finding | Use the [service-by-service evidence guide](docs/service-flows.md) for workload identity, supported inputs and the separate remediation paths for excluded finding types. |
+
+The [Python API](docs/api.md) returns the same detailed report as the CLI. Both run offline.
 
 ## Use your own export
 
@@ -41,7 +52,11 @@ For a paginated Inspector capture, use `--findings-dir private/capture --expect-
 |---|---|
 | `--format text` | Local review of the top proposed actions and evidence gaps. |
 | `--format json` (default) | **Private** queue with finding references, workload evidence, reasons, and action IDs. |
+| `--format markdown` or `csv` | Private handoff with every change group, candidate fix, assets and reasons. Supply `--output` with your own data. |
+| `--format snapshot-json` | Compact private baseline for [comparing verified Inspector captures](docs/history.md) with `--previous`. |
 | `--format metrics-jsonl` | One aggregate-only record for logs or dashboards. No raw CVEs, assets, names, owners, paths, or action IDs. |
+
+Use `--sla critical=15,high=30` to count distinct findings past their first-observation deadlines. Findings with unknown ages are counted separately. With inventory, the text summary counts unmatched assets. The [retirement review](docs/retirement.md) requires explicit evidence of consumer and retention coverage before it suggests reviewing a specific image.
 
 ## How it decides
 

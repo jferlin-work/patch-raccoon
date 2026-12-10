@@ -41,7 +41,11 @@ For ECR multi-architecture images, use the optional [offline digest map](digest-
 
 For Inspector OS packages, grouping across assets requires matching package architecture. A recognized language package manager can group observations without architecture when the package path identifies the same manifest or binary. A path change, different owner or different rollout target requires separate actions. Explicit no-fix spellings such as `NotAvailable`, `NOT_AVAILABLE` and `not available` produce MITIGATE with a null fix. A missing candidate version on its own can produce VERIFY_FIX. A PARTIAL finding may yield different actions for its individual packages.
 
+Package URLs and paths with parent-directory traversal stay visible as reported. They cannot identify a file for grouping a language or generic package change across assets. The original spelling of a usable file path remains part of the action identity.
+
 ## Threat and scan evidence
+
+The age clock starts at Inspector's [`firstObservedAt`](https://docs.aws.amazon.com/inspector/v2/APIReference/API_Finding.html). A scanner-neutral exporter can provide a finding-level `first_observed_at` timestamp with an offset or epoch seconds. Use the time that scanner first observed the finding on the asset. A Trivy report creation time, advisory publication date or latest scan time describes a different event. Inputs without first-observation evidence have unknown age.
 
 - KEV is joined exactly on the finding's primary CVE ID. Vendor and KB identifiers are flagged rather than expanded into guessed CVEs. `dateReleased` is a catalog property, not proof of a recent download; obtain a current file. An inconsistent declared count is rejected.
 - Use the official daily EPSS CSV, plain or gzip. The model metadata line must carry a score date to prove freshness. Undated, stale, and future feeds are reported and do not override Inspector's fallback. `--as-of` sets the freshness clock. A historical evaluation also needs historical input snapshots; the flag does not rewind the inputs.

@@ -2,7 +2,7 @@
 
 from collections import Counter
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 import json
 import re
@@ -46,6 +46,7 @@ class Package(NamedTuple):
     release: str | None = None
     fix_unavailable: bool = False
     evidence_kind: str = "unknown"
+    source_layer_hash: str | None = None
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,10 @@ class Record:
     inspector_score: float | None = None
     inspector_epss: float | None = None
     exploit_available: str | None = None
+    manifest_provenance_unknown: bool = False
+    first_observed_at: datetime | None = None
+    ec2_launch_ami: str | None = None
+    unverified_resource: dict | None = None
 
     @property
     def has_groupable_package(self):
@@ -73,11 +78,9 @@ class Record:
             if package.manager not in INSPECTOR_LANGUAGE_MANAGERS:
                 return False
         elif self.source == "trivy" or package.manager != "generic":
-            return bool(package.manager and package.arch)
+            return bool(package.manager and package.arch and (not package.path or file_locator_parts(package.path)))
         # Language artifacts and explicitly generic portable packages require a file locator.
-        path = (package.path or "").strip().replace("\\", "/")
-        return (path.rsplit("/", 1)[-1] not in {"", ".", ".."}
-                and path.lower() not in UNKNOWN_VALUE and "\x00" not in path)
+        return bool(file_locator_parts(package.path))
 
 
 def optional_path(value, label):
@@ -87,17 +90,29 @@ def optional_path(value, label):
     return value or None
 
 
+def file_locator_parts(path):
+    """Recognize a file within the scanned artifact, preserving raw path bytes in group IDs."""
+    if not path or "\x00" in path or path.strip().lower() in UNKNOWN_VALUE:
+        return ()
+    location = path.replace("\\", "/").removeprefix("./")
+    # URIs (including pkg: identifiers) cannot identify an artifact-local file.
+    if "://" in location or (re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", location)
+                             and not re.match(r"^[a-zA-Z]:/", location)):
+        return ()
+    parts = location.split("/")
+    if not parts[-1].strip() or parts[-1].strip().lower() in UNKNOWN_VALUE or ".." in parts or "." in parts:
+        return ()
+    return parts
+
+
 def package_evidence(manager, path, package, version, *, os_packages=False):
     """Identify the scanner's evidence from its ecosystem and reported locator."""
-    if not path or "\x00" in path or "://" in path or path.lower() in UNKNOWN_VALUE:
+    parts = file_locator_parts(path)
+    if not parts:
         return "unknown"
-    location = path.replace("\\", "/").removeprefix("./")
-    parts = location.split("/")
     name = parts[-1]
-    if not name or ".." in parts or "." in parts or name.lower() in UNKNOWN_VALUE:
-        return "unknown"
     if os_packages:
-        return "os_database" if location.lstrip("/") in OS_DATABASE_PATHS else "unknown"
+        return "os_database" if "/".join(parts).lstrip("/") in OS_DATABASE_PATHS else "unknown"
     manager = (manager or "").upper()
     if manager in PYTHON_MANAGERS:
         if len(parts) >= 3 and parts[-3] in {"site-packages", "dist-packages"}:
@@ -110,8 +125,9 @@ def package_evidence(manager, path, package, version, *, os_packages=False):
                     if re.sub(r"[-_.]+", "-", dist).lower() == re.sub(r"[-_.]+", "-", package).lower():
                         return "installed"
                 return "unknown"
-        if (name in {"requirements.txt", "requirements.in", "Pipfile", "Pipfile.lock",
+        if (name in {"requirements.txt", "requirements.in", "constraints.txt", "Pipfile", "Pipfile.lock",
                      "pyproject.toml", "poetry.lock", "uv.lock"}
+                or (name.startswith("constraints-") and name.endswith(".txt"))
                 or (name.startswith("requirements-") and name.endswith((".txt", ".in")))):
             return "declared_manifest"
     elif manager in {"GOMOD", "GOBINARY"}:
@@ -187,15 +203,24 @@ def inspector_runtime(kind, package, finding, image, now, max_age):
     }
 
 
-def inspector_records(exports, diagnostics, now, max_age):
+def inspector_records(exports, diagnostics, now, max_age, retirement=None):
     for item in inspector_snapshot(exports, diagnostics):
         ref = item["findingArn"]
         status = enum(item.get("status"), {"ACTIVE", "CLOSED", "SUPPRESSED"}, f"{ref}: status")
+        if retirement is not None:
+            retirement.observe(item, now, max_age)
         if status != "ACTIVE":
             diagnostics[f"excluded_{status.lower()}"] += 1
             continue
-        if item.get("type") != "PACKAGE_VULNERABILITY":
+        finding_type = item.get("type")
+        if finding_type != "PACKAGE_VULNERABILITY":
             diagnostics["excluded_finding_type"] += 1
+            if finding_type == "CODE_VULNERABILITY":
+                diagnostics["excluded_code_vulnerability"] += 1
+            elif finding_type == "NETWORK_REACHABILITY":
+                diagnostics["excluded_network_reachability"] += 1
+            else:
+                diagnostics["excluded_other_finding_type"] += 1
             continue
         resources = list(rows(item.get("resources"), f"{ref}: resources"))
         if not resources:
@@ -203,13 +228,28 @@ def inspector_records(exports, diagnostics, now, max_age):
         for resource in resources:
             if not isinstance(resource.get("type"), str) or resource["type"] not in AWS_TYPES:
                 diagnostics["excluded_resource_type"] += 1
+                key = ("excluded_lambda_package_resource" if resource.get("type") == "AWS_LAMBDA_FUNCTION"
+                       else "excluded_other_package_resource")
+                diagnostics[key] += 1
                 continue
             asset, image, exact = resource_asset(item, resource)
+            unverified = None
+            if not exact:
+                unverified = {"id": resource["id"]}
+                if isinstance(image.get("registry"), str):
+                    unverified["registry"] = image["registry"]
+            launch_ami = None
+            if asset.kind == EC2:
+                details = (resource.get("details") or {}).get("awsEc2Instance")
+                image_id = details.get("imageId") if isinstance(details, dict) else None
+                if isinstance(image_id, str) and re.fullmatch(r"ami-(?:[0-9a-f]{8}|[0-9a-f]{17})", image_id):
+                    launch_ami = image_id
             severity = enum(item.get("severity"), SEVERITIES, f"{ref}: severity")
             score = number(item.get("inspectorScore"), 0, 10, "finding.inspectorScore")
             epss = number(obj(item.get("epss") or {}, "finding.epss").get("score"), 0, 1, "finding.epss")
             vuln = obj(item.get("packageVulnerabilityDetails"), f"{ref}: vulnerability details")
             advisory = string(vuln.get("vulnerabilityId"), f"{ref}: vulnerabilityId").upper()
+            first_observed = optional_time(item.get("firstObservedAt"), "finding.firstObservedAt")
             packages = list(rows(vuln.get("vulnerablePackages"), f"{ref}: vulnerablePackages"))
             if not packages:
                 raise InputError(f"{ref}: no vulnerable package records")
@@ -219,6 +259,7 @@ def inspector_records(exports, diagnostics, now, max_age):
                 version = string(raw.get("version"), f"{ref}: package.version")
                 manager = optional_string(raw.get("packageManager") or None, "package.packageManager")
                 path = optional_path(raw.get("filePath"), "package.filePath")
+                layer = raw.get("sourceLayerHash")
                 package = Package(
                     name, version,
                     fix(fixed) if item.get("fixAvailable") != "NO" else None,
@@ -227,10 +268,16 @@ def inspector_records(exports, diagnostics, now, max_age):
                     path,
                     raw.get("epoch"), raw.get("release"), fix_unavailable=reports_unavailable(fixed),
                     evidence_kind=package_evidence(manager, path, name, version, os_packages=manager == "OS"),
+                    source_layer_hash=layer if isinstance(layer, str) and DIGEST.fullmatch(layer) else None,
                 )
                 live, runtime = inspector_runtime(asset.kind, raw, item, image, now, max_age)
+                if not exact:
+                    live = False
+                    runtime["fresh_positive"] = False
                 yield Record("inspector", ref, asset, exact, advisory, keyed_cves(advisory),
-                             severity, package, runtime, live, score, epss, item.get("exploitAvailable"))
+                             severity, package, runtime, live, score, epss, item.get("exploitAvailable"),
+                             first_observed_at=first_observed, ec2_launch_ami=launch_ami,
+                             unverified_resource=unverified)
 
 
 def portable_version(package):
@@ -265,7 +312,13 @@ def portable_records(path, document):
         )
         ref = source + ":" + stable_key([finding_id, asset.account, asset.region, asset.kind, asset.id])
         severity = enum(row.get("severity"), SEVERITIES, "finding.severity")
-        yield Record(source, ref, asset, True, advisory, keyed_cves(advisory, aliases), severity, package)
+        # A portable path may locate the change without establishing how the version was found.
+        manager = "PIP" if (package.manager or "").lower() == "pypi" else package.manager
+        manifest_hint = (package.evidence_kind == "unknown" and
+                         package_evidence(manager, package.path, package.name, package.version) == "declared_manifest")
+        yield Record(source, ref, asset, True, advisory, keyed_cves(advisory, aliases), severity, package,
+                     manifest_provenance_unknown=manifest_hint,
+                     first_observed_at=optional_time(row.get("first_observed_at"), "finding.first_observed_at"))
 
 
 def trivy_asset(document, metadata):
@@ -318,7 +371,7 @@ def trivy_records(path, document):
             yield Record("trivy", ref, asset, exact, advisory, keyed_cves(advisory), severity, package)
 
 
-def read_records(paths, now, runtime_hours, timings=None):
+def read_records(paths, now, runtime_hours, timings=None, snapshot=None, retirement=None):
     if isinstance(paths, Capture):
         diagnostics = Counter()
         records = []
@@ -327,12 +380,12 @@ def read_records(paths, now, runtime_hours, timings=None):
         if timings is not None:
             timing = FindingTimes("inspector")
             timings.append(timing)
-        for path, findings in paths.pages(timing):
+        for path, findings in paths.pages(timing, snapshot):
             if timing is not None:
                 timing.observe(findings)
             page_count += 1
             records.extend(inspector_records(
-                [(path, {"findings": findings})], diagnostics, now, timedelta(hours=runtime_hours),
+                [(path, {"findings": findings})], diagnostics, now, timedelta(hours=runtime_hours), retirement,
             ))
         diagnostics["capture_pages_verified"] = page_count
         diagnostics["capture_distinct_findings"] = diagnostics["input_findings"]
@@ -372,5 +425,5 @@ def read_records(paths, now, runtime_hours, timings=None):
                     raise InputError(f"{path}: conflicting portable/Trivy observation for {record.ref}; use one snapshot")
                 diagnostics["duplicate_finding_rows"] += 1
             records[record.ref] = record
-    from_aws = inspector_records(aws_exports, diagnostics, now, timedelta(hours=runtime_hours))
+    from_aws = inspector_records(aws_exports, diagnostics, now, timedelta(hours=runtime_hours), retirement)
     return [*from_aws, *(records[k] for k in sorted(records))], diagnostics, dict(sorted(sources.items()))

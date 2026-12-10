@@ -10,6 +10,7 @@ from itertools import chain
 from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 
 EC2 = "AWS_EC2_INSTANCE"
@@ -21,6 +22,7 @@ MAX_JSON_BYTES = 64 * 1024 * 1024
 MAX_EPSS_CHARS = 96 * 1024 * 1024
 CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}", re.ASCII)
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}", re.ASCII)
+AWS_ARN = re.compile(r"arn:(aws(?:-[a-z0-9-]+)?):([a-z0-9-]+):([a-z0-9-]+):([0-9]{12}):(.+)")
 
 
 class InputError(ValueError):
@@ -48,6 +50,7 @@ class Workload:
     privileged: bool | None
     identity_basis: str = "exact"
     image_reference: str | None = None
+    deployment_source: str = "workload_inventory"
 
 
 def obj(value, label):
@@ -187,13 +190,15 @@ def reject_nonfinite(_value):
     raise InputError("non-finite JSON number")
 
 
-def read_json(path):
+def read_json(path, *, expected_sha256=None):
     try:
         regular_file(path, MAX_JSON_BYTES)
         with path.open("rb") as stream:
             raw = stream.read(MAX_JSON_BYTES + 1)
         if len(raw) > MAX_JSON_BYTES:
             raise InputError("JSON input exceeded the per-file limit during the read")
+        if expected_sha256 is not None and sha256(raw).hexdigest() != expected_sha256:
+            raise InputError("input SHA-256 differs from the reviewed snapshot")
         payload = json.loads(
             raw.decode("utf-8-sig"), object_pairs_hook=unique_keys, parse_constant=reject_nonfinite,
         )
@@ -253,10 +258,28 @@ def resource_asset(finding, resource):
     details = obj(resource.get("details") or {}, f"{arn}.details")
     image = obj(details.get("awsEcrContainerImage") or {}, f"{arn}.awsEcrContainerImage")
     resource_id = string(resource.get("id"), f"{arn}.resource.id")
-    exact = True
+    # Older exports can use short opaque IDs. Compare explicit scope only when present.
+    finding_arn = AWS_ARN.fullmatch(arn)
+    resource_arn = AWS_ARN.fullmatch(resource_id)
+    exact = not finding_arn or finding_arn.group(2, 3, 4) == ("inspector2", region, account)
+    if resource_arn:
+        service = "ecr" if kind == ECR else "ec2"
+        exact = exact and resource_arn.group(2, 3, 4) == (service, region, account)
+        exact = exact and (not finding_arn or finding_arn[1] == resource_arn[1])
     if kind == ECR:
         if image.get("repositoryName") and image.get("imageHash"):
-            resource_id = digest_id(image["repositoryName"], image["imageHash"], arn)
+            repo, hashed = image["repositoryName"], image["imageHash"]
+            if DIGEST.fullmatch(resource_id):
+                exact = exact and resource_id == hashed
+            elif resource_arn and resource_arn[2] == "ecr" and resource_arn[5].startswith("repository/"):
+                locator = resource_arn[5].removeprefix("repository/")
+                match = re.fullmatch(rf"(.+?)[/@:]({DIGEST.pattern})", locator)
+                if match:
+                    exact = exact and match.groups() == (repo, hashed)
+                elif re.fullmatch(r"[a-z0-9][a-z0-9._/-]*", locator):
+                    exact = exact and locator == repo
+            resource_id = digest_id(repo, hashed, arn)
+            exact = exact and image.get("registry", account) == account
         else:
             exact = False  # Keep the finding, but do not infer identity from a tag.
     return Asset(account, region, kind, resource_id), image, exact
@@ -278,11 +301,19 @@ def inventory_asset(row, label):
     return Asset(account, region, kind, resource_id)
 
 
-def workload_entries(path):
+def workload_entries(path, *, expected_sha256=None):
     if path is None:
         return
-    for row in export_rows(path, "workloads"):
+    for row in complete_rows(read_json(path, expected_sha256=expected_sha256), "workloads", path):
         name = string(row.get("workload"), "workload.workload")
+        source = enum(row.get("deployment_source", "workload_inventory"),
+                      {"workload_inventory", "ecs_describe_tasks"}, "deployment_source")
+        if source == "ecs_describe_tasks" and (
+            row.get("resource_type") != ECR or row.get("deployed") is not True
+            or not row.get("resource_id") or "repository" in row or "tag" in row
+            or (("platform" in row or "image_resolved_at" in row) and not row.get("running_digest"))
+        ):
+            raise InputError("ecs_describe_tasks requires a running workload and its observed ECR image digest")
         yield row, Workload(
             name,
             optional_string(row.get("owner"), "workload.owner"),
@@ -293,6 +324,7 @@ def workload_entries(path):
             enum(row.get("environment", "unknown"), {"prod", "nonprod", "unknown"}, "environment"),
             enum(row.get("criticality", "unknown"), {"crown_jewel", "standard", "unknown"}, "criticality"),
             optional_bool(row.get("privileged"), "workload.privileged"),
+            deployment_source=source,
         )
 
 

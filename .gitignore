@@ -6,3 +6,6 @@ __pycache__/
 data/
 private/
 out/
+build/
+dist/
+*.egg-info/

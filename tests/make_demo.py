@@ -73,6 +73,9 @@ def scenario():
     # Nineteen loud CRITICALs on old images, three lower-severity decisions near the top.
     findings = [finding(i, ARCHIVE, kind=ECR, severity="CRITICAL", package=f"old-lib-{i}",
                         image_count=0, inspector_score=9.9) for i in range(1, 20)]
+    # Include an expired 15-day SLA, one recent finding, and missing first observations.
+    findings[0]["firstObservedAt"] = (AS_OF - timedelta(days=16)).isoformat()
+    findings[1]["firstObservedAt"] = T
     findings += [
         finding(20, WEB, kind=ECR, severity="HIGH", image_count=4, inspector_score=8.7,
                 reachable="NOT_REACHABLE", reason="PACKAGE_NOT_IN_DOCKERFILE_WORKLOAD_PATH"),

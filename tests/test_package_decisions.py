@@ -36,6 +36,7 @@ class PackageDecisionsTest(unittest.TestCase):
 
     def test_shared_artifact_fix_can_span_images_without_package_arch(self):
         for manager, path in (("PYTHONPKG", "/app/lib.dist-info/METADATA"),
+                              ("PIP", r"C:\app\requirements.txt"), ("PIP", "./app/requirements.txt"),
                               ("GOMOD", "/app/go.mod"), ("GOBINARY", "/bin/sample")):
             with self.subTest(manager=manager):
                 rows = [finding(i, image, kind=ECR, manager=manager, arch=None, path=path)
@@ -67,6 +68,9 @@ class PackageDecisionsTest(unittest.TestCase):
             ("OS", None, "/var/lib/dpkg/status"), ("OS", "UNKNOWN", "/var/lib/dpkg/status"),
             ("PIP", None, None),
             ("GOMOD", "X86_64", None), ("PIP", None, "/"), ("PIP", None, "unknown"),
+            ("PIP", None, "https://registry.invalid/app/requirements.txt"),
+            ("GOBINARY", "X86_64", "/build/../bin/tool"),
+            ("GOMOD", None, r"app\..\go.mod"),
             (None, None, "/app/component"), ("GENERIC", "X86_64", "/app/component"),
         ):
             with self.subTest(manager=manager, arch=arch, path=path):
@@ -82,6 +86,8 @@ class PackageDecisionsTest(unittest.TestCase):
         workloads = [{**asset, "workload": "demo", "observed_at": T,
                       "owner": "sample", "change_target": "sample/build"} for asset in assets]
         for manager, path, expected in (("generic", "/app/library", 1), ("generic", None, 2),
+                                        ("generic", "pkg:generic/library@1", 2),
+                                        ("generic", "/src/../bin/library", 2),
                                         ("another-manager", "/app/library", 2)):
             with self.subTest(manager=manager, path=path):
                 rows = [

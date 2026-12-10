@@ -39,6 +39,12 @@ Open the detailed queue locally. Choose a fixed review budget, for example 20 ch
 
 For the first pilot, prioritize the owner’s time. For each ordering, label the first 20 proposed actions “worth acting on now,” “unnecessary now,” or “insufficient evidence.” Record how many were actually reviewed. Duplicate recommendations or wrong-owner handoffs that reached the owner consume a review slot. Sample below the cutoff independently. An owner-confirmed urgent miss is a reason to revisit how you weigh the cost of delay. Keep raw labels and operational measurements local.
 
+### Measure time to identify and verify a change
+
+Use the same frozen inputs for both orderings. Before opening the queue, record what evidence would establish the right package copy, change location and deployment for the sampled advisory. For an image, keep the original child digest, package path and intended workloads locally. For a host, keep the instance identity and package database or process observation. Include at least one declaration and one case with missing deployment evidence.
+
+For each sample, measure elapsed review time until the reviewer identifies a change with supporting evidence or records the specific missing input. Count correct change locations, wrong change locations, unresolved cases and duplicate proposed changes. Report the denominator and the median time separately for resolved and unresolved cases. Use different reviewers or alternate the order on comparable samples to reduce the advantage from having seen a case already. Rebuilds and ticket closures alone do not verify delivery. For an image rollout, inspect the replacement package at its original path and confirm the intended workloads report the replacement digest. Keep all pilot timings and identities private.
+
 ## 3. Share only the feedback you intend
 
 Keep the detailed queue private. Use operational metrics only within the approved local environment. For public feedback, use a constructed example and describe the general behavior. Do not attach a report, screenshots, logs, or sample production identifiers.

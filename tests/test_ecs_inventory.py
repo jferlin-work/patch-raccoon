@@ -1,0 +1,200 @@
+"""Offline ECS inventory contract tests. All identifiers are synthetic."""
+
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import UTC, datetime
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from contrib.ecs_inventory import main
+from make_demo import ACCOUNT, REGION, WEB, finding
+from patchqueue.__main__ import main as queue_main
+from patchqueue.inputs import Asset, ECR, InputError
+from patchqueue.inventory import Inventory
+
+
+STAMP = "2026-01-02T03:04:05Z"
+REG = "111111111111.dkr.ecr.us-west-2.amazonaws.com"
+TASK_SCOPE = "arn:aws:ecs:us-east-1:222222222222"
+DIGEST = "sha256:" + "a" * 64
+OTHER = "sha256:" + "b" * 64
+
+
+def container(**changes):
+    return {"name": "api", "lastStatus": "RUNNING", "image": f"{REG}/example/api:tag",
+            "imageDigest": DIGEST, **changes}
+
+
+def task(n=1, **changes):
+    return {"taskArn": f"{TASK_SCOPE}:task/cluster/{n:032x}", "clusterArn": f"{TASK_SCOPE}:cluster/cluster",
+            "lastStatus": "RUNNING", "group": "service:example", "containers": [container()], **changes}
+
+
+class EcsInventoryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.out = self.root / "workloads.json"
+
+    def run_converter(self, responses, listing=None, timestamp=STAMP, output=None, digest_map=None):
+        args = ["--observed-at", timestamp, "--output", str(output or self.out)]
+        for index, response in enumerate(responses):
+            path = self.root / f"tasks-{index}.json"
+            path.write_text(json.dumps(response))
+            args.append(str(path))
+        if listing is not None:
+            path = self.root / "listed.json"
+            path.write_text(json.dumps(listing))
+            args.extend(["--listed-tasks", str(path)])
+        if digest_map is not None:
+            path = self.root / "map.json"
+            path.write_text(json.dumps(digest_map))
+            args.extend(["--digest-map", str(path)])
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            status = main(args)
+        self.message = stderr.getvalue()
+        self.assertNotIn(TASK_SCOPE, stdout.getvalue() + self.message)
+        self.counts = json.loads(stdout.getvalue()) if status == 0 else {}
+        return status
+
+    def test_live_tasks_join_registry_owner_and_region_during_rolling_deployment(self):
+        first = task(containers=[container(image=f"{REG}/example/api@{DIGEST}")])
+        replica = task(2)
+        second = task(3, containers=[container(imageDigest=OTHER)])
+        listing = {"taskArns": [t["taskArn"] for t in (first, replica, second)]}
+        self.assertEqual(self.run_converter([{"tasks": [first, replica], "failures": []},
+                                             {"tasks": [second, first], "failures": []}], listing), 0, self.message)
+        self.assertEqual(self.counts, {"additional_replicas": 1, "duplicate_tasks": 1,
+                                       "tasks_observed": 3, "workload_rows": 2})
+        rows = json.loads(self.out.read_text())["workloads"]
+        self.assertEqual(rows[0], {"account": "111111111111", "region": "us-west-2", "resource_type": ECR,
+                                   "resource_id": f"example/api@{DIGEST}", "deployed": True,
+                                   "deployment_source": "ecs_describe_tasks", "observed_at": "2026-01-02T03:04:05+00:00",
+                                   "workload": f"{TASK_SCOPE}:cluster/cluster/service/example#api"})
+        inv = Inventory.load(self.out, None, datetime(2026, 1, 2, 4, tzinfo=UTC))
+        for digest in (DIGEST, OTHER):
+            self.assertEqual(len(inv.by_asset[Asset("111111111111", "us-west-2", ECR, f"example/api@{digest}")]), 1)
+        self.assertEqual(self.out.stat().st_mode & 0o777, 0o600)
+
+    def test_missing_digest_tag_public_image_and_stopped_status_never_map(self):
+        cases = [container(imageDigest=None), container(imageDigest="sha256:wrong"),
+                 container(image=f"public.ecr.aws/example/api@{DIGEST}"),
+                 container(image=f"{REG}.example.invalid/repo:tag"),
+                 container(image=f"{REG}/../../example:tag"), container(lastStatus="STOPPED")]
+        tasks = [task(i, containers=[c]) for i, c in enumerate(cases)]
+        tasks.append(task(7, lastStatus="STOPPED", desiredStatus="RUNNING"))
+        self.assertEqual(self.run_converter([{"tasks": tasks, "failures": []}]), 0, self.message)
+        self.assertEqual(json.loads(self.out.read_text()), {"workloads": []})
+        self.assertEqual(self.counts, {"missing_or_invalid_image_digest": 2,
+                                      "unrecognized_registry_or_image": 2, "invalid_ecr_reference": 1,
+                                      "container_not_running": 1, "task_not_running": 1,
+                                      "tasks_observed": 7, "workload_rows": 0})
+
+    def test_queue_only_confirms_deployment_in_the_observation_window(self):
+        image = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/web:release"
+        response = {"tasks": [task(containers=[container(image=image)])], "failures": []}
+        self.assertEqual(self.run_converter([response]), 0)
+        findings = self.root / "findings.json"
+        findings.write_text(json.dumps({"findings": [finding(1, WEB, kind=ECR, image_count=0)]}))
+        output = self.root / "queue.json"
+        for as_of, fresh in ((STAMP, True), ("2026-01-01T00:00:00Z", False), ("2026-01-09T00:00:00Z", False)):
+            with self.subTest(as_of=as_of):
+                self.assertEqual(queue_main(["--findings", str(findings), "--workloads", str(self.out),
+                                             "--as-of", as_of, "--output", str(output)]), 0)
+                evidence = json.loads(output.read_text())["queue"][0]["evidence"][0]
+                self.assertEqual(evidence["workload_live_confirmed"], fresh)
+                self.assertFalse(evidence["package_runtime_observed"])
+                self.assertEqual(evidence["remediation_evidence"].get("rollout_observation"),
+                                 "ecs_running_image_digest" if fresh else None)
+
+    def test_ecs_provenance_cannot_promote_an_inferred_platform(self):
+        observed = datetime(2026, 1, 2, 4, tzinfo=UTC)
+        mapping = self.root / "map.json"
+        platform = {"architecture": "amd64", "os": "linux"}
+        entry = {"account": "111111111111", "region": "us-west-2", "repository": "example/api",
+                 "observed_at": STAMP, "index_digest": OTHER, "manifests": [{"digest": DIGEST,
+                 "mediaType": "application/vnd.oci.image.manifest.v1+json", "platform": platform}]}
+        mapping.write_text(json.dumps({"format": "patch-raccoon/digest-map/v1", "images": [entry]}))
+        row = {"account": "111111111111", "region": "us-west-2", "resource_type": ECR,
+               "resource_id": f"example/api@{OTHER}", "platform": platform, "workload": "example",
+               "observed_at": STAMP, "deployed": True, "deployment_source": "ecs_describe_tasks"}
+        child = Asset(row["account"], row["region"], ECR, f"example/api@{DIGEST}")
+        self.out.write_text(json.dumps({"workloads": [row]}))
+        with self.assertRaisesRegex(InputError, "observed ECR image digest"):
+            Inventory.load(self.out, mapping, observed)
+        # A separately reported digest must identify a child in the specified index.
+        row["running_digest"] = DIGEST
+        self.out.write_text(json.dumps({"workloads": [row]}))
+        matched, = Inventory.load(self.out, mapping, observed).by_asset[child]
+        self.assertEqual(matched.identity_basis, "observed_child")
+        row["running_digest"] = "sha256:" + "d" * 64
+        self.out.write_text(json.dumps({"workloads": [row]}))
+        self.assertFalse(Inventory.load(self.out, mapping, observed).by_asset)
+        # Other sources can still provide an independently observed platform.
+        del row["running_digest"], row["deployment_source"]
+        self.out.write_text(json.dumps({"workloads": [row]}))
+        inferred, = Inventory.load(self.out, mapping, observed).by_asset[child]
+        self.assertEqual(inferred.identity_basis, "platform_child")
+
+    def test_different_requested_digest_requires_known_index_membership(self):
+        response = {"tasks": [task(containers=[container(image=f"{REG}/example/api@{OTHER}")])], "failures": []}
+        self.assertEqual(self.run_converter([response]), 0)
+        self.assertEqual(self.counts["digest_pin_membership_unverified"], 1)
+        child = {"digest": DIGEST, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                 "platform": {"architecture": "amd64", "os": "linux"}}
+        entry = {"account": "111111111111", "region": "us-west-2", "repository": "example/api",
+                 "index_digest": OTHER, "observed_at": STAMP, "manifests": [child]}
+        mapping = {"format": "patch-raccoon/digest-map/v1", "images": [entry]}
+        self.assertEqual(self.run_converter([response], digest_map=mapping), 0, self.message)
+        self.assertEqual(self.counts["workload_rows"], 1)
+        self.assertEqual(json.loads(self.out.read_text())["workloads"][0]["resource_id"], f"example/api@{DIGEST}")
+        # An index observed directly does not identify which child ran.
+        response["tasks"] = [task(containers=[container(imageDigest=OTHER)])]
+        self.assertEqual(self.run_converter([response], digest_map=mapping), 0, self.message)
+        self.assertEqual(self.counts["reported_digest_is_index"], 1)
+        # A registry in another account cannot corroborate a requested pin.
+        response["tasks"] = [task(containers=[container(image=f"{REG}/example/api@{OTHER}")])]
+        entry["account"] = "333333333333"
+        self.assertEqual(self.run_converter([response], digest_map=mapping), 0, self.message)
+        self.assertEqual(self.counts["digest_pin_membership_unverified"], 1)
+
+    def test_describe_failures_invalid_time_and_missing_or_extra_batches_preserve_prior_inventory(self):
+        self.out.write_text("old private inventory")
+        t = task()
+        good = {"tasks": [t], "failures": []}
+        for responses, listing, stamp in [
+            ([{**good, "failures": [{"arn": t["taskArn"]}]}], None, STAMP),
+            ([{"tasks": [t]}], None, STAMP),
+            ([{**good, "nextToken": "private"}], None, STAMP),
+            ([{**good, "ResponseMetadata": {"HTTPStatusCode": 403}}], None, STAMP),
+            ([good], {"taskArns": [t["taskArn"], task(2)["taskArn"]]}, STAMP),
+            ([good], {"taskArns": []}, STAMP),
+            ([good], {"taskArns": [t["taskArn"]], "NextToken": "private"}, STAMP),
+            ([good, {"tasks": [task(containers=[container(imageDigest=OTHER)])], "failures": []}], None, STAMP),
+            ([good], None, "2026-01-02"),
+            ([{"tasks": [task(containers=[])], "failures": []}], None, STAMP),
+            ([{"tasks": [task(clusterArn=f"{TASK_SCOPE}:cluster/wrong")], "failures": []}], None, STAMP),
+        ]:
+            with self.subTest(response_count=len(responses), listing=listing, stamp=stamp):
+                self.assertEqual(self.run_converter(responses, listing, stamp), 2)
+                self.assertEqual(self.out.read_text(), "old private inventory")
+
+    def test_empty_listing_and_distinct_standalone_workloads(self):
+        self.assertEqual(self.run_converter([], {"taskArns": []}), 0, self.message)
+        self.assertEqual(self.counts, {"tasks_observed": 0, "workload_rows": 0})
+        self.assertEqual(self.run_converter([]), 2)
+        image = "111111111111.dkr-ecr.us-west-2.on.aws/example/api"
+        tasks = [task(i, group="family:example", containers=[container(image=image)]) for i in (1, 2)]
+        self.assertEqual(self.run_converter([{"tasks": tasks, "failures": []}]), 0, self.message)
+        rows = json.loads(self.out.read_text())["workloads"]
+        self.assertEqual([r["workload"] for r in rows], [t["taskArn"] + "#api" for t in tasks])
+
+    def test_output_cannot_replace_a_source(self):
+        page = self.root / "tasks-0.json"
+        response = {"tasks": [], "failures": []}
+        self.assertEqual(self.run_converter([response], output=page), 2)
+        self.assertEqual(json.loads(page.read_text()), response)
