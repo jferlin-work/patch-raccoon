@@ -27,7 +27,7 @@ class BriefTests(unittest.TestCase):
             blocks = cli("--demo", "--top", count).stdout.strip().split("\n\n")[1:]
             self.assertEqual(len(blocks), count)
             for block, group in zip(blocks, groups[:count], strict=True):
-                self.assertIn(f"Start now | {group['package']} ", block)
+                self.assertIn(f"Act now (P0) | {group['package']} ", block)
                 self.assertIn(group["id"], block)
                 self.assertIn("web-prod", block)
                 self.assertIn("public-facing", block)
@@ -75,16 +75,16 @@ class BriefTests(unittest.TestCase):
                 self.assertIn(reason, section)
                 self.assertIn(group["id"], card)
                 if group["package"] == "sample-pin":
-                    self.assertIn("Check first", card)
+                    self.assertIn("Review (P2)", card)
                     self.assertIn("severity warrants review (High)", card)
                     self.assertIn("identified this version as installed", card)
                     self.assertNotIn("Confirm whether this workload is in production", card)
                 elif group["package"] == "sample-host":
-                    self.assertIn("Check first", card)
+                    self.assertIn("Review (P2)", card)
                     self.assertIn("Confirm whether this workload is in production", card)
                     self.assertNotIn("severity warrants review", card)
                 else:
-                    self.assertIn("Next in line", card)
+                    self.assertIn("Next (P1)", card)
                     self.assertIn("installed version is unconfirmed", card)
             workloads[0]["observed_at"] = STALE
             inventory.write_text(json.dumps({"workloads": workloads}))
@@ -122,7 +122,7 @@ class BriefTests(unittest.TestCase):
                     observed_path = group["evidence"][0]["path"]
                     self.assertEqual([path for path in paths if path in card], [observed_path])
                 else:
-                    self.assertIn("Check first", card)
+                    self.assertIn("Review (P2)", card)
                     reasons = {block.split(" (", 1)[0]: block for block in card.split("  Where: ")[1:]}
                     self.assertIn("severity warrants review (High)", reasons["sample-one"])
                     self.assertNotIn("whether this workload is in production", reasons["sample-one"])
@@ -216,7 +216,7 @@ class BriefTests(unittest.TestCase):
                             self.assertIn(row["asset"]["id"][:-52], card)
                             self.assertIn(f"Capture: {expected[digest]} running task", card)
                             self.assertEqual("demo/seedling-base" in card, bound)
-                            self.assertEqual("Check build lineage" in card, not bound)
+                            self.assertEqual("see shared base lineage check" in card, not bound)
             cli("--findings", inputs / "findings.json", "--workloads", inventory, "--as-of",
                 AS_OF.replace(year=AS_OF.year + 1).isoformat(), "--format", "brief", "--output", root / "stale")
             stale = (root / "stale").read_text()

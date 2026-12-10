@@ -44,7 +44,7 @@ Open the printed `brief.txt` to see the proposed work. The same private run dire
 
 **Set your team's SLA.** During setup, enter the severities you track and your own day limits, or leave them blank. The clock starts when the scanner first observed the finding. Unknown ages stay visible. Limits affect overdue reporting and leave priority and action IDs intact. Automations can use `--sla SEVERITY=DAYS,...` or a reusable `--policy FILE`. [Connection setup and policy examples](docs/connections.md)
 
-For ECS, the private brief shows which task-definition revisions were seen running the affected image, even when several revisions share a digest. [Read an ECS rollout](docs/ecs.md#which-task-definition-should-i-check) · [Which additional evidence helps](docs/container-evidence.md)
+For ECS, the private brief summarizes matching workloads. Use private JSON to see every task-definition revision observed on the affected image. [Read an ECS rollout](docs/ecs.md#which-task-definition-should-i-check) · [Which additional evidence helps](docs/container-evidence.md)
 
 If your build system records the final-stage base and verifies build attestations, Patch Raccoon can identify which base recipe owns an inherited package layer. Supply the resulting private map with `connect --base-lineage FILE`. [Build evidence and setup](docs/build-provenance.md)
 
@@ -53,7 +53,7 @@ If your build system records the final-stage base and verifies build attestation
 ## Understand a result
 
 - **Act now or next** reflects evidence such as known exploitation and a confirmed high-impact workload. Catalog evidence describes exploitation in the wild. A local attack requires separate incident evidence. A scanner's severity alone can warrant review.
-- **Check first** explains what evidence is missing or why a severe finding needs investigation. A dependency named in a manifest and one observed installed can require different next steps.
+- **Review** explains what evidence is missing or why a severe finding needs investigation. A dependency named in a manifest and one observed installed can require different next steps.
 - A running image establishes deployment evidence. It does not prove a particular package executed. A proposed patch, mitigation or base rebuild still needs verification.
 
 To see why a specific workload is in the queue, try `python3 -m patchqueue --demo --top 2 --format text`. Each action names its confirmed workload or identifies the deployment evidence still needed. Use the [output guide](docs/outputs.md) to read the developer evidence and the [service guide](docs/service-flows.md) for ECR, ECS, EC2 and unsupported findings. For custom pipelines, the [Python API](docs/api.md) and `python3 -m patchqueue --help` expose the native inputs, formats and aggregate-only metrics. The [private pilot protocol](docs/pilot.md) measures whether the tool improves real decisions. Production benefit remains unverified.

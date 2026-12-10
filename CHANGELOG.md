@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Brief cards sample confirmed workloads and scope details, pool repeated base-lineage checks, and show urgency as Act now (P0), Next (P1), Review (P2), or Plan (P3). Full scope evidence remains in private outputs.
+- Flat CSV counts findings and assets on one primary row per action so spreadsheet sums do not multiply whenever workloads share a change.
+
 - Within a priority tier, actions on confirmed live workloads now come first, followed by findings and assets covered. Priority tiers and action IDs are unchanged.
 - The private brief shows scope counts and pools repeated checks. Human-readable output shortens image digests and leaves out empty routing labels. Markdown and CSV can be scoped to one owner or change target.
 - CSV is now spreadsheet-friendly and scoped per asset/workload; use `--format csv-detail` for the previous one-row-per-action nested schema. [Output and migration guide](docs/outputs.md)

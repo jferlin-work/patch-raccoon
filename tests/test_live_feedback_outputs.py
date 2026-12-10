@@ -43,7 +43,7 @@ class ReaderOutputTests(unittest.TestCase):
                 self.assertEqual({r["short_digest"] for r in rows}, {WEB.split("@")[1][:19], ARCHIVE.split("@")[1][:19]})
                 self.assertEqual({r["workload"] for r in rows}, {"demo-0", "demo-1"})
                 self.assertEqual({(r["findings"], r["assets"], r["grouped_changes_in_export"]) for r in rows},
-                                 {("2", "2", "1")})
+                                 {("2", "2", "1"), ("", "", "1")})
                 self.assertEqual({r["account"] for r in rows}, {ACCOUNT})
                 self.assertNotIn("workload_scope", rows[0])
                 self.assertFalse(rows[0]["verification_steps"].startswith("["))
