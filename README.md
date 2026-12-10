@@ -42,6 +42,8 @@ Open the printed `brief.txt` to see the proposed work. The same private run dire
 
 For ECS, the private brief shows which task-definition revisions were seen running the affected image, even when several revisions share a digest. [Read an ECS rollout](docs/ecs.md#which-task-definition-should-i-check) · [Which additional evidence helps](docs/container-evidence.md)
 
+If your build system records the final-stage base and verifies build attestations, Patch Raccoon can identify which base recipe owns an inherited package layer. Supply the resulting private map with `connect --base-lineage FILE`. [Build evidence and setup](docs/build-provenance.md)
+
 ## Understand a result
 
 - **Act now or next** reflects evidence such as known exploitation and a confirmed high-impact workload. A scanner's severity alone can warrant review.
