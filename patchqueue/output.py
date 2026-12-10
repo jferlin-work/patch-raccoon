@@ -48,6 +48,23 @@ def print_suppression_review(report, stream):
           f"{counts['not_matched']} sidecar entries did not match a supplied suppressed finding.", file=stream)
 
 
+COVERAGE_REASONS = {
+    "UNSUPPORTED_MEDIA_TYPE": "Unsupported media type",
+    "SCAN_ELIGIBILITY_EXPIRED": "Scan eligibility expired",
+    "UNSUPPORTED_RUNTIME": "Unsupported runtime",
+    "STALE_INVENTORY": "Stale inventory",
+    "EXCLUDED_BY_TAG": "Excluded by tag",
+    "UNSUPPORTED_OS": "Unsupported OS",
+    "IMAGE_ARCHIVED": "Image archived",
+    "PENDING_INITIAL_SCAN": "Pending initial scan",
+    "SCAN_IN_PROGRESS": "Scan in progress",
+    "SCAN_FREQUENCY_SCAN_ON_PUSH": "Scan on push only",
+    "SCAN_FREQUENCY_MANUAL": "Manual scan frequency",
+    "EC2_INSTANCE_STOPPED": "Instance stopped",
+    "ACCESS_DENIED": "Access denied",
+}
+
+
 def print_coverage_gaps(report, stream):
     coverage = report["sources"]["coverage"]
     if coverage["state"] != "scan_rows_only":
@@ -56,9 +73,36 @@ def print_coverage_gaps(report, stream):
     gaps = sum(count for name, count in counts.items() if name != "fresh_active")
     identified = coverage["identified_scan_scopes"]
     if identified:
+        inactive = 0
+        gap_reasons = Counter()
+        for scope in coverage["scan_scope_evidence"]:
+            observations = scope["observations"]
+            # Status and review category are independent. Conflicting observations can overlap.
+            inactive += any(row["status_code"] == "INACTIVE" for row in observations)
+            if scope["state"] == "fresh_active":
+                continue
+            reasons = {row["status_reason"] for row in observations}
+            gap_reasons.update(COVERAGE_REASONS[reason] for reason in reasons if reason in COVERAGE_REASONS)
+            if reasons - COVERAGE_REASONS.keys() - {"SUCCESSFUL"}:
+                gap_reasons["Unclassified reason"] += 1
         print(f"Scanner coverage: {gaps} of {identified} identified scan scopes need review "
-              f"({counts['not_scanned_reported']} explicitly reported not scanned; {counts['inactive']} inactive).",
-              file=stream)
+              f"({counts['not_scanned_reported']} explicitly reported not scanned; "
+              f"{inactive} report INACTIVE in at least one observation).", file=stream)
+        if gap_reasons:
+            breakdown = "; ".join(f"{reason} {count}" for reason, count in sorted(
+                gap_reasons.items(), key=lambda item: (-item[1], item[0])))
+            print("Reported gap reasons by exact scope (can overlap): " + breakdown + ".", file=stream)
+            if gap_reasons["Unclassified reason"]:
+                print("Unclassified means Inspector supplied no reason or one not summarized here; "
+                      "check the private coverage observations.", file=stream)
+        timestamp_gaps = [(label, counts[key]) for key, label in (
+            ("stale_active", "stale successful scan"), ("future_active", "future scan time"),
+            ("unknown_active", "missing scan time"), ("unknown_status", "unknown status"),
+            ("conflicting_observations", "conflicting observations"),
+        ) if counts[key]]
+        if timestamp_gaps:
+            print("Other scope review signals: " +
+                  "; ".join(f"{label} {count}" for label, count in timestamp_gaps) + ".", file=stream)
     else:
         print("Scanner coverage: no exact scan scopes identified in the supplied rows.", file=stream)
     unbound = coverage["unidentified_scan_rows"]

@@ -7,7 +7,7 @@ scan type, not a CVE. A response that still contains a pagination token is
 not accepted. Even a response with no token can cover a filtered subset,
 so Patch Raccoon does not infer the size or coverage percentage of your fleet.
 
-The brief and developer text show scopes that need review, separate from rows whose resource scope could not be identified. Neither is added to the vulnerability queue. Detailed private JSON stores the evidence under `sources.coverage`:
+The brief and developer text show scopes that need review, separate from rows whose resource scope could not be identified. The reported INACTIVE count includes any exact scope with that raw status, even if its reason is also an explicit exclusion. The reason breakdown counts each exact scope once per reason and can overlap; it is not a partition of the review total. An unclassified reason was absent or is not in the human-readable breakdown; private JSON retains the original reason along with scan-time and conflicting-state evidence. Neither scopes nor rows are added to the vulnerability queue. Detailed private JSON stores the evidence under `sources.coverage`:
 
 - `scan_scope_counts` counts each identifiable AWS resource and scan type once.
   Scope includes account, partition, Region, resource type and resource ID.
