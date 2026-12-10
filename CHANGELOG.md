@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Private CSV and Markdown handoffs identify which workload is confirmed for each artifact and what to verify when deployment evidence is missing or out of date.
+
 - Inspector now recognizes Python pins and matching installed metadata reported under `PYTHON`, and module manifests reported under `GO`. Compatible labels can identify one change or one disputed fix. Ambiguous executables and separate install roots stay distinct.
 
 - The collection guide explains how to retry a count mismatch with a fresh, independently verified scope while preserving the last successful capture.
