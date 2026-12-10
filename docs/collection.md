@@ -2,6 +2,31 @@
 
 The optional collector calls AWS CLI v2 using its normal credential chain. The ranking CLI only reads local files. Run collection on an authorized workstation or private runner, from the repository root, with a short-lived IAM Identity Center session or workload role. The collector needs `inspector2:ListFindings`. A separate identity obtaining an Inspector aggregation also needs `inspector2:ListFindingAggregations`. Give the ranking process only filesystem access to the captured inputs. Keep CLI history and shell tracing disabled during collection. [AWS CLI authentication](https://docs.aws.amazon.com/cli/latest/userguide/cli-chap-authentication.html) · [Inspector permissions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_inspector2.html)
 
+## Start from a checkout
+
+`python3 start.py` runs the fictional demo. For a complete local export, run `python3 start.py local FILE`. Both paths work without an AWS CLI or credentials. For a new Inspector capture, begin with this offline plan.
+
+```sh
+python3 start.py aws
+```
+
+1. Choose an existing AWS CLI v2 IAM Identity Center **role profile** with read-only Inspector access. Use a private workstation that you control. The collecting role needs `inspector2:ListFindings`. Your administrator controls what else that role permits. Refresh an expired session yourself with `aws sso login --profile "$PROFILE"`. [AWS CLI SSO profiles](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html)
+2. In the chosen region, independently count distinct **ACTIVE, PACKAGE_VULNERABILITY** findings for exactly one target account, across all severities and resource types visible to the collecting identity. A delegated reader can select a single member account. Use a separately verified count for that exact scope. For a finding-type aggregation, select the target account and package vulnerability type, check active-status semantics, and use the all-severity total across the matching results. If you cannot establish the same scope, stay in plan mode. Zero is valid when independently verified. [Counting and reconciliation](#1-choose-the-scope-and-an-independent-count)
+3. Set the four shell variables below to your own verified selections on that workstation. Only `--run` starts collection. Add `--workloads path/to/workloads.json` if you already have a local inventory.
+
+```sh
+python3 start.py aws --run --profile "$PROFILE" --region "$REGION" \
+  --account "$ACCOUNT" --expect-total "$EXPECTED_TOTAL"
+```
+
+The live path checks the named profile's local SSO role setting through the AWS CLI and supplies the profile and region on every page request. The CLI manages its existing session. The starter never logs in, enables Inspector, saves keys, or changes a role. The collector verifies each page and its finding ARNs. A count mismatch, interrupted listing or ranking error leaves no completed run. Keep previous runs and reconcile the scope before retrying.
+
+Open the printed `private/run-…/brief.txt` on your workstation. A successful AWS run also retains its verified `capture/` next to the brief for offline replay. Keep the working directory and its storage private. On POSIX the new run directory is mode 0700 and its files are 0600. On Windows use a user-private directory with restrictive ACLs. Interrupted processes can leave temporary `.start-*` staging directories. Remove them only after collection has stopped.
+
+For an unsupported local file, check the [input formats](inputs.md) and supply a complete export. For detailed validation errors, keep native CLI stderr private as well. For example, in a private shell with `umask 077` and an existing `private/` directory, run `python3 -m patchqueue --findings "$FILE" --format brief --output private/debug-brief.txt 2>private/rank-error.txt`. Add the same inventory if supplied. A missing inventory leaves deployment unconfirmed unless the source has its own deployment evidence. Inventory or image use alone cannot prove that a particular package executed.
+
+The commands below use the advanced collector for operators supplying their own filter file and credential chain.
+
 ## 1. Choose the scope and an independent count
 
 Save the exact Inspector `filterCriteria` object in `private/filters.json`. The collector requires this file and a region. An empty object explicitly requests the provider's default scope for the caller. With a delegated administrator, that scope may include multiple accounts. Use an explicit `awsAccountId` filter when the pilot is limited to one account. This example selects active package findings.

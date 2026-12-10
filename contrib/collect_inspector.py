@@ -15,17 +15,29 @@ from patchqueue.inputs import InputError, read_json
 from patchqueue.pages import FORMAT, Capture
 
 
+MAX_PAGES = 10000
+TIMEOUT_SECONDS = 3600
+
+
 class CollectionError(Exception):
     """A safe message for the operator without service or finding data."""
 
 
-def fetch_page(region, request_path, page_path, timeout):
+def single_account_filters(account):
+    return {key: [{"comparison": "EQUALS", "value": value}]
+            for key, value in (("awsAccountId", account), ("findingStatus", "ACTIVE"),
+                               ("findingType", "PACKAGE_VULNERABILITY"))}
+
+
+def fetch_page(region, request_path, page_path, timeout, profile=None):
     # Tokens and filters remain in a private file. Never relay AWS output to logs.
     command = [
         "aws", "inspector2", "list-findings", "--region", region,
         "--cli-input-json", f"file://{request_path}", "--no-paginate",
         "--output", "json", "--no-cli-pager", "--no-cli-auto-prompt",
     ]
+    if profile is not None:
+        command.extend(["--profile", profile])
     with page_path.open("xb") as output:
         try:
             subprocess.run(command, stdout=output, stderr=subprocess.DEVNULL,
@@ -35,10 +47,13 @@ def fetch_page(region, request_path, page_path, timeout):
         except FileNotFoundError:
             raise CollectionError("AWS CLI v2 is required on PATH.") from None
         except subprocess.CalledProcessError:
+            if profile is not None:
+                raise CollectionError("AWS request failed. Refresh the chosen session with aws sso login --profile NAME, "
+                                      "then check the region and inspector2:ListFindings permission.") from None
             raise CollectionError("AWS request failed. Check the session, region, filters and read permission.") from None
 
 
-def collect(destination, region, filters, expected, max_pages, timeout_seconds):
+def collect(destination, region, filters, expected, max_pages=MAX_PAGES, timeout_seconds=TIMEOUT_SECONDS, *, profile=None):
     if max_pages < 1 or timeout_seconds < 1:
         raise CollectionError("The page limit and request time budget must be positive.")
     started = time.monotonic()
@@ -68,7 +83,7 @@ def collect(destination, region, filters, expected, max_pages, timeout_seconds):
             page_name = f"page-{len(manifest['pages']) + 1:06d}.json"
             path = capture / page_name
             request_path.write_text(json.dumps(request), encoding="utf-8")
-            fetch_page(region, request_path, path, remaining)
+            fetch_page(region, request_path, path, remaining, profile)
             page = read_json(path)
             batch = page.get("findings")
             if not isinstance(batch, list) or len(batch) > request["maxResults"]:
@@ -102,14 +117,40 @@ def collect(destination, region, filters, expected, max_pages, timeout_seconds):
         capture.rename(destination)
 
 
+def require_sso_profile(profile):
+    # Both current and legacy IAM Identity Center role profiles specify sso_role_name.
+    # Ask the CLI for that setting only. Leave profile files and credentials with the CLI.
+    try:
+        result = subprocess.run(
+            ["aws", "configure", "get", "sso_role_name", "--profile", profile],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=10, check=False,
+        )
+    except OSError:
+        raise CollectionError("Install AWS CLI v2 and make the aws executable available on PATH.") from None
+    except subprocess.TimeoutExpired:
+        raise CollectionError("AWS CLI profile lookup timed out. Check the named SSO profile.") from None
+    if result.returncode:
+        raise CollectionError("Choose an existing AWS CLI v2 SSO role profile with read-only Inspector access.")
+
+
+def collect_selected(destination, profile, region, account, expected):
+    require_sso_profile(profile)
+    try:
+        collect(destination, region, single_account_filters(account), expected, profile=profile)
+    except InputError:
+        raise CollectionError("Capture verification failed. Check the selected scope and get a fresh "
+                              "independent count before retrying. See docs/collection.md.") from None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--destination", required=True, type=Path, help="a new local directory under an existing parent")
     parser.add_argument("--region", required=True, help="Inspector region to query")
     parser.add_argument("--filters", required=True, type=Path, help="private JSON object in ListFindings filterCriteria shape")
     parser.add_argument("--expect-total", required=True, type=int, help="independent unique-finding count for the same scope")
-    parser.add_argument("--max-pages", type=int, default=10000, help="maximum service pages (default: 10000)")
-    parser.add_argument("--timeout-seconds", type=int, default=3600, help="total time budget for AWS requests (default: 3600 seconds)")
+    parser.add_argument("--max-pages", type=int, default=MAX_PAGES, help="maximum service pages (default: %(default)s)")
+    parser.add_argument("--timeout-seconds", type=int, default=TIMEOUT_SECONDS, help="total time budget for AWS requests (default: %(default)s seconds)")
     args = parser.parse_args(argv)
     previous_mask = os.umask(0o077)
     try:
