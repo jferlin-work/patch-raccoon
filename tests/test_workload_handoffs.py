@@ -41,7 +41,7 @@ def handoffs(workloads, digest_map=None):
                            check=True, capture_output=True, text=True, timeout=10)
             return output.read_text(encoding="utf-8")
 
-        return (json.loads(render("json"))["queue"], list(csv.DictReader(StringIO(render("csv")))),
+        return (json.loads(render("json"))["queue"], list(csv.DictReader(StringIO(render("csv-detail")))),
                 render("markdown").split("\n## ")[1:])
 
 
@@ -71,7 +71,7 @@ class WorkloadHandoffTests(unittest.TestCase):
     def assert_scoped_asset(self, section):
         asset, = [line.removeprefix("    Asset: ") for line in section.splitlines()
                   if line.startswith("    Asset: ")]
-        self.assertEqual(json.loads(asset), ASSET)
+        self.assertEqual(asset, f"{REGION} / {WEB[:-52]}")
 
     def test_image_usage_cannot_confirm_a_service(self):
         name = "fictional-unconfirmed"

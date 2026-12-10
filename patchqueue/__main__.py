@@ -24,7 +24,7 @@ def positive_int(raw):
     raise argparse.ArgumentTypeError("expected a positive integer")
 
 
-def atomic_output(path, report, format_):
+def atomic_output(path, report, format_, route_filter=None):
     if not path.parent.is_dir():
         raise InputError(f"output directory does not exist: {path.parent}")
     temporary = None
@@ -32,7 +32,7 @@ def atomic_output(path, report, format_):
         with NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent,
                                 prefix=f".{path.name}.", delete=False) as stream:
             temporary = Path(stream.name)
-            render(report, format_, stream)
+            render(report, format_, stream, route_filter=route_filter)
         os.replace(temporary, path)
     finally:
         if temporary is not None:
@@ -68,13 +68,21 @@ def main(argv=None):
     parser.add_argument("--max-epss-age-days", type=positive_int, default=7)
     parser.add_argument("--high-epss", default="0.10", help="EPSS escalation threshold, 0–1")
     parser.add_argument("--top", type=positive_int, default=20, help="severity-baseline comparison size")
-    parser.add_argument("--format", choices=("json", "brief", "text", "metrics-jsonl", "markdown", "csv", "snapshot-json"),
-                        help="private brief, JSON, text, Markdown or CSV; aggregate-only metrics-jsonl")
+    parser.add_argument("--format", choices=("json", "brief", "text", "metrics-jsonl", "markdown", "csv", "csv-detail", "snapshot-json"),
+                        help="private brief, JSON, text, Markdown or flat CSV; csv-detail retains the earlier nested CSV")
+    route = parser.add_mutually_exclusive_group()
+    route.add_argument("--handoff-owner", help="export only actions for this exact owner (Markdown or CSV)")
+    route.add_argument("--handoff-target", help="export only actions for this exact change target (Markdown or CSV)")
     parser.add_argument("--output", type=Path, help="write atomically to a local file; default: stdout")
     args = parser.parse_args(argv)
     if args.format == "snapshot-json" and (not args.findings_dir or not args.output):
         parser.error("private snapshot-json requires --findings-dir and --output")
-    if args.format in {"brief", "markdown", "csv"} and not args.demo and not args.output:
+    route_filter = next(((field, value) for field, value in
+                         (("owner", args.handoff_owner), ("change_target", args.handoff_target))
+                         if value is not None), None)
+    if route_filter and (args.format not in {"markdown", "csv", "csv-detail"} or not route_filter[1].strip()):
+        parser.error("handoff filters require a nonempty value and --format markdown, csv or csv-detail")
+    if args.format in {"brief", "markdown", "csv", "csv-detail"} and not args.demo and not args.output:
         parser.error(f"private {args.format} output requires --output PATH")
     if args.digest_map and not args.workloads:
         parser.error("--digest-map requires --workloads")
@@ -131,9 +139,9 @@ def main(argv=None):
         if warnings:
             print("patchqueue: finding freshness warning: " + ", ".join(warnings), file=sys.stderr)
         if args.output:
-            atomic_output(args.output, report, format_)
+            atomic_output(args.output, report, format_, route_filter)
         else:
-            render(report, format_, sys.stdout)
+            render(report, format_, sys.stdout, route_filter=route_filter)
     except BrokenPipeError:
         return 1
     except (ValueError, OSError, EOFError, csv.Error) as exc:

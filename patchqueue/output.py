@@ -3,8 +3,10 @@
 from collections import Counter
 import csv
 import json
+import re
 import unicodedata
 
+from .diagnostics import SURFACE_CHECKS
 from .triage import P0, P1, P2, P3, REVIEW_SEVERITIES, p2_action_reasons
 
 
@@ -46,8 +48,12 @@ def action_diagnostics(group):
 
 
 def action_surfaces(group):
+    return scope_surfaces(group["evidence"])
+
+
+def scope_surfaces(rows):
     surfaces, evidence = set(), set()
-    for row in group["evidence"]:
+    for row in rows:
         surfaces.add(row["remediation_surface"])
         context = row["remediation_evidence"]
         evidence.add(context["basis"])
@@ -73,8 +79,31 @@ def scoped_assets(group):
     return [dict(zip(ASSET_FIELDS, values)) for values in sorted(refs)]
 
 
+IMAGE_DIGEST = re.compile(r"(?:([^@]+)@)?(sha256:[0-9a-f]{64})\Z", re.IGNORECASE)
+
+
+def image_parts(asset_id):
+    match = IMAGE_DIGEST.fullmatch(asset_id)
+    return match.groups("") if match else ("", "")
+
+
+def short_digest(digest):
+    return digest[:19] if IMAGE_DIGEST.fullmatch(digest) and digest.lower().startswith("sha256:") else digest
+
+
 def asset_location(asset):
-    return " / ".join(terminal(asset[k], limit=None) for k in ("account", "region", "id") if asset[k])
+    repository, digest = image_parts(asset["id"])
+    label = "@".join(filter(None, (repository, short_digest(digest)))) if digest else asset["id"]
+    return " / ".join(terminal(part, limit=None) for part in (asset["region"], label) if part)
+
+
+def coverage_label(group):
+    findings, assets = group["findings"], group["assets"]
+    return f"{findings} finding{'s' if findings != 1 else ''} across {assets} asset{'s' if assets != 1 else ''}"
+
+
+def counted_groups(groups):
+    return sum(group["findings"] > 1 or group["assets"] > 1 for group in groups)
 
 
 def workload_evidence(group):
@@ -155,11 +184,13 @@ def print_rebuilds(entries, stream):
         build = entry["rebuild"]
         if build:
             detail = (f"REBUILD_BASE {terminal(build['base_target'], limit=None)} "
-                      f"(owner {terminal(build['base_owner'], limit=None)}, base {build['base_manifest_digest']})")
+                      f"(owner {terminal(build['base_owner'], limit=None)}, "
+                      f"base {short_digest(build['base_manifest_digest'])})")
         else:
             detail = "No verified base rebuild for this component. Check its build lineage and package evidence."
-        print(f"    {detail} | image {json.dumps(entry['asset'])} | layer {entry['source_layer_hash']}"
-              f" | path {terminal(entry['path'], limit=None)}", file=stream)
+        path = f" | path {terminal(entry['path'], limit=None)}" if entry["path"] else ""
+        print(f"    {detail} | image {asset_location(entry['asset'])}"
+              f" | layer {short_digest(entry['source_layer_hash'])}{path}", file=stream)
 
 
 def spreadsheet_cell(value):
@@ -172,22 +203,61 @@ def spreadsheet_cell(value):
     return value
 
 
-def handoff(report, format_, stream):
+def flat_csv(groups, stream):
+    """One filterable row per action and scoped workload/asset; refer to JSON for nested evidence."""
+    writer = csv.writer(stream, quoting=csv.QUOTE_ALL, lineterminator="\n")
+    writer.writerow(("action_id", "priority", "action", "package", "reported_version", "fixed_version",
+                     "owner", "change_target", "evidence_kind", "findings", "assets",
+                     "grouped_changes_in_export", "asset_kind", "repository", "short_digest",
+                     "digest", "asset_id", "account", "region", "workload", "workload_status",
+                     "workload_verification", "remediation_surfaces", "remediation_evidence",
+                     "reasons", "diagnostic_codes", "paths", "verification_steps"))
+    grouped = counted_groups(groups)
+    for group in groups:
+        for scope, members in workload_evidence(group):
+            surfaces, basis = scope_surfaces(members)
+            asset = scope["asset"]
+            repository, digest = image_parts(asset["id"])
+            if asset["kind"] not in {"AWS_ECR_CONTAINER_IMAGE", "CONTAINER_IMAGE"}:
+                repository, digest = "", ""
+            values = (group["id"], group["priority"], group["action"], group["package"],
+                      group["evidence"][0]["reported_version"], group["fixed_version"],
+                      group["owner"], group["change_target"], group["evidence_kind"],
+                      group["findings"], group["assets"], grouped, asset["kind"], repository,
+                      short_digest(digest), digest, asset["id"], asset["account"], asset["region"],
+                      scope["workload"], scope["status"], scope["verification"], surfaces, basis,
+                      ", ".join(action_reasons(group)), ", ".join(action_diagnostics(group)),
+                      " | ".join(sorted({row["path"] for row in members if row["path"]})),
+                      " | ".join(group["verification_steps"]))
+            writer.writerow(spreadsheet_cell(value) for value in values)
+
+
+def handoff(report, format_, stream, route_filter=None):
+    groups = report["queue"]
+    if route_filter is not None:
+        field, value = route_filter
+        groups = [group for group in groups if group[field] == value]
+    if format_ == "csv":
+        flat_csv(groups, stream)
+        return
     by_component = rebuild_index(report)
     columns = ("action_id", "priority", "action", "package", "reported_version", "fixed_version",
                "owner", "change_target", "evidence_kind", "reasons", "diagnostic_codes", "paths", "assets",
                "remediation_surfaces", "remediation_evidence", "verification_steps", "workload_scope", "base_rebuilds")
-    if format_ == "csv":
+    if format_ == "csv-detail":
         writer = csv.writer(stream, quoting=csv.QUOTE_ALL, lineterminator="\n")
         writer.writerow(columns)
     else:
         print("# Patch queue\n", file=stream)
+        if groups:
+            print(f"    {counted_groups(groups)} grouped changes of {len(groups)} proposed.", file=stream, end="\n\n")
         if by_component:
             print(REBUILD_GUIDANCE, file=stream, end="\n\n")
-        if not report["queue"]:
-            print("No supported active package findings in these inputs.", file=stream)
+        if not groups:
+            print("No proposed changes match this handoff filter." if route_filter else
+                  "No supported active package findings in these inputs.", file=stream)
 
-    for group in report["queue"]:
+    for group in groups:
         reasons = action_reasons(group)
         diagnostics = action_diagnostics(group)
         surfaces, surface_basis = action_surfaces(group)
@@ -195,7 +265,7 @@ def handoff(report, format_, stream):
         scope = workload_scope(group)
         rebuilds = rebuild_scope(group["evidence"], by_component)
         reported = group["evidence"][0]["reported_version"]
-        if format_ == "csv":
+        if format_ == "csv-detail":
             values = (group["id"], group["priority"], group["action"], group["package"], reported,
                       group["fixed_version"], group["owner"], group["change_target"], group["evidence_kind"],
                       ", ".join(reasons), ", ".join(diagnostics), json.dumps(paths), json.dumps(scoped_assets(group)),
@@ -205,18 +275,20 @@ def handoff(report, format_, stream):
         else:
             # The heading contains only policy enums. Literal, single-line values cannot add markup.
             print(f"## {group['priority']} {group['action']}\n", file=stream)
+            print(f"    {coverage_label(group)}", file=stream)
             for label, value in (("Package", group["package"]), ("Reported version", reported),
                                  ("Candidate fix", group["fixed_version"]), ("Owner", group["owner"]),
                                  ("Change target", group["change_target"]), ("Evidence", group["evidence_kind"]),
                                  ("Remediation surface", surfaces), ("Surface evidence", surface_basis),
                                  ("Reasons", ", ".join(reasons)), ("Action ID", group["id"])):
-                print(f"    {label}: {terminal(value, limit=None)}", file=stream)
+                if value:
+                    print(f"    {label}: {terminal(value, limit=None)}", file=stream)
             if group.get("overdue_findings"):
                 print(f"    Findings past your SLA in this change: {group['overdue_findings']}", file=stream)
             if diagnostics:
                 print(f"    Diagnostics: {', '.join(diagnostics)}", file=stream)
             for entry in scope:
-                print(f"    Asset: {json.dumps(entry['asset'])}", file=stream)
+                print(f"    Asset: {asset_location(entry['asset'])}", file=stream)
                 if entry["workload"] is None:
                     print(f"    Workload unconfirmed: {entry['verification']}", file=stream)
                 else:
@@ -292,9 +364,10 @@ def summary(report, out):
         diagnostic_text = " | diagnostics=" + ", ".join(codes) if codes else ""
         fix = f" -> {terminal(group['fixed_version'])}" if group["fixed_version"] else ""
         surfaces, surface_basis = action_surfaces(group)
+        owner = f" | owner={terminal(group['owner'])}" if group["owner"] else ""
         print(f"{group['priority']} {group['action']} {terminal(group['package'])}{fix}"
               f" | evidence={group['evidence_kind']} | reported_version={terminal(group['evidence'][0]['reported_version'])}"
-              f" | owner={terminal(group['owner'])} | {group['assets']} asset(s)"
+              f"{owner} | {coverage_label(group)}"
               f" | {surfaces} ({surface_basis}) | {why}{diagnostic_text} | {group['id']}", file=out)
         locations = workload_evidence(group)
         for scope, members in locations:
@@ -418,15 +491,38 @@ def package_guidance(row):
         yield "Locate the build or upstream distribution that supplied this binary."
 
 
-def brief_locations(group, by_component, stream):
-    for scope, members in workload_evidence(group):
+MISSING_INVENTORY = SCOPE_GAPS["inventory_missing"] + " Confirm whether and where this artifact is deployed"
+BRIEF_SHARED_CHECKS = {
+    MISSING_INVENTORY + ".": "inventory",
+    MISSING_INVENTORY + " before checking a workload control.": "mitigation inventory",
+    SURFACE_CHECKS["ecr_image_build"]: "image rebuild",
+    SURFACE_CHECKS["container_image_build"]: "container rebuild",
+}
+
+
+def shared_brief_checks(cards):
+    counts = Counter()
+    for group, scopes in cards:
+        checks = set(group["verification_steps"])
+        checks.update(scope["verification"] for scope, _ in scopes)
+        counts.update(check for check in checks if check in BRIEF_SHARED_CHECKS)
+    return {check: counts[check] for check in BRIEF_SHARED_CHECKS if counts[check] > 1}
+
+
+def brief_locations(group, scopes, by_component, shared, stream):
+    for scope, members in scopes:
         asset = scope["asset"]
         location = asset_location(asset)
         name = terminal(scope["workload"], limit=None) if scope["workload"] is not None else "Workload unconfirmed"
         print(f"  Where: {name} ({location})", file=stream)
-        if scope["verification"]:
-            print(f"    {scope['verification']}", file=stream)
-        print(f"    Why: {brief_why(group['priority'], members)}", file=stream)
+        verification = scope["verification"]
+        if verification and verification not in shared:
+            print(f"    {verification}", file=stream)
+        reason = brief_why(group["priority"], members)
+        if verification and scope["status"] == "inventory_missing":
+            reason = reason.replace(GAP_TEXT["context_missing"], "").strip()
+        if reason:
+            print(f"    Why: {reason}", file=stream)
         paths = sorted({row["path"] for row in members if row["path"]})
         for path in paths:
             print(f"    Reported path: {terminal(path, limit=None)}", file=stream)
@@ -449,12 +545,12 @@ def brief_locations(group, by_component, stream):
                 parts.append(f"revision unreported ({missing})")
             print("    Tasks by definition at capture: " + ", ".join(parts) + ".", file=stream)
         for part in rebuild_scope(members, by_component):
-            path = terminal(part["path"], limit=None)
+            path = f" for {terminal(part['path'], limit=None)}" if part["path"] else ""
             if build := part["rebuild"]:
-                print(f"    Base build for {path}: {terminal(build['base_target'], limit=None)} "
+                print(f"    Base build{path}: {terminal(build['base_target'], limit=None)} "
                       f"(owner {terminal(build['base_owner'], limit=None)}). Verify this image after rebuilding.", file=stream)
-            else:
-                print(f"    Base build for {path}: unconfirmed. Check build lineage for this copy.", file=stream)
+            elif path:
+                print(f"    Base build{path}: unconfirmed. Check build lineage for this copy.", file=stream)
 
 
 def brief(report, stream):
@@ -468,7 +564,14 @@ def brief(report, stream):
         count = len(report["base_layers"]["rebuild_recommendations"])
         unit = "rebuild" if count == 1 else "rebuilds"
         print(f"Verified base {unit} covering package changes in the full queue: {count}.", file=stream)
-    for group in groups:
+    print(f"Grouped changes in the full queue: {counted_groups(report['queue'])}.", file=stream)
+    cards = [(group, workload_evidence(group)) for group in groups]
+    shared = shared_brief_checks(cards)
+    if shared:
+        print("Shared checks for the changes below:", file=stream)
+        for check, count in shared.items():
+            print(f"  {BRIEF_SHARED_CHECKS[check]} ({count} changes): {check}", file=stream)
+    for group, scopes in cards:
         package = terminal(group["package"], limit=None)
         version = terminal(group["evidence"][0]["reported_version"], limit=None)
         if group["action"] == "PATCH":
@@ -478,22 +581,29 @@ def brief(report, stream):
         else:
             action = "Verify whether a fixed version applies"
         print(f"\n{TIMING[group['priority']]} | {package} (reported {version})", file=stream)
+        print(f"  {coverage_label(group)}", file=stream)
         print(f"  Next step: {action}.", file=stream)
         if group.get("overdue_findings"):
             print(f"  Findings past your SLA in this change: {group['overdue_findings']}", file=stream)
         if group["change_target"]:
             print(f"  Change target: {terminal(group['change_target'], limit=None)}", file=stream)
-        brief_locations(group, by_component, stream)
+        brief_locations(group, scopes, by_component, shared, stream)
+        common = set(group["verification_steps"])
+        common.update(scope["verification"] for scope, _ in scopes)
+        labels = [BRIEF_SHARED_CHECKS[step] for step in shared if step in common]
+        if labels:
+            print("  Shared checks: " + ", ".join(labels) + ".", file=stream)
         if group["evidence_kind"] == "declared_manifest":
             print("  Evidence: A manifest declares this version. The installed version is unconfirmed.", file=stream)
         elif group["evidence_kind"] in {"installed", "os_database"}:
             print("  Evidence: The scanner identified this version as installed.", file=stream)
         for step in group["verification_steps"]:
-            print(f"  Verify: {step}", file=stream)
+            if step not in shared:
+                print(f"  Verify: {step}", file=stream)
         print(f"  Action ID: {group['id']}", file=stream)
 
 
-def render(report, format_, stream):
+def render(report, format_, stream, *, route_filter=None):
     if format_ == "brief":
         brief(report, stream)
     elif format_ == "text":
@@ -501,8 +611,8 @@ def render(report, format_, stream):
     elif format_ == "snapshot-json":
         json.dump(report["finding_snapshot"], stream, separators=(",", ":"), allow_nan=False)
         stream.write("\n")
-    elif format_ in {"markdown", "csv"}:
-        handoff(report, format_, stream)
+    elif format_ in {"markdown", "csv", "csv-detail"}:
+        handoff(report, format_, stream, route_filter)
     else:
         payload = report if format_ == "json" else metrics(report)
         json.dump(payload, stream, indent=2 if format_ == "json" else None, allow_nan=False)
