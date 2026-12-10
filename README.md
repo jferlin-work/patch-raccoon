@@ -4,13 +4,17 @@ Turn vulnerability findings into a private work queue. Each proposed change tell
 
 ## Try it
 
-Use Python 3.11 or newer. Unzip the source and open its directory, or clone it with Git. From that directory:
+With Python 3.11 or newer, run the fictional demo from a fresh clone:
 
 ```sh
+git clone https://github.com/jferlin-work/patch-raccoon.git
+cd patch-raccoon
 python3 start.py
 ```
 
-The demo uses fictional findings and needs no installation or account. Compare its two actions. One has a candidate patch. The other needs a mitigation check because the scanner reports no fix.
+Already have the source? Run just the last command. The demo needs no installation or account. It previews two of 28 proposed changes. On the same public-facing workload, one library has a candidate patch. The other has no reported fix, so the next step is to check the installed copy and the vendor’s temporary protection guidance.
+
+**Why use it?** In this fictional scan, the no-fix finding ranks 24th by severity and scanner score. Deployment and known exploitation put it second in the work queue. With your own export, start with `python3 start.py local PATH_TO_FINDINGS.json` and open the private brief at the printed path. [Walk through the decisions and try your own scan](docs/README.md) · [Reproduce the comparison and read its limits](docs/verification.md)
 
 ## Set up once, run again
 
