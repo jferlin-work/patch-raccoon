@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import json
 
+from .package_graph import attach_graphs
 from .adapters import (
     EVIDENCE_KINDS, INSPECTOR_MANAGER_ALIASES, SEVERITIES, UNAVAILABLE_FIX, fix_scope,
     inspector_language_label, read_records, reconcile_fix_reports,
@@ -326,7 +327,7 @@ def p2_review_reasons(queue):
 
 
 def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
-        max_finding_age_hours=None, digest_map=None, base_lineage=None, previous=None, retirement_scope=None):
+        max_finding_age_hours=None, digest_map=None, base_lineage=None, previous=None, retirement_scope=None, package_graph=None):
     snapshot = {} if isinstance(findings, Capture) else None
     if previous is not None and snapshot is None:
         raise InputError("comparison requires a verified Inspector capture via --findings-dir")
@@ -336,6 +337,8 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
         findings, policy.as_of, policy.max_runtime_age_hours, timings, snapshot, scope,
     )
     reconcile_fix_reports(records)
+    if package_graph is not None:
+        attach_graphs(records, package_graph)
     if scope is not None:
         if workloads is None:
             raise InputError("retirement review requires a workload inventory")

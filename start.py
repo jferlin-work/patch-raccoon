@@ -58,6 +58,7 @@ def main(argv=None):
     aws.add_argument("--run", action="store_true", help="explicitly collect and verify before ranking")
     for mode in (local, aws):
         mode.add_argument("--workloads", type=Path, help="optional local deployment inventory JSON")
+        mode.add_argument("--package-graph", type=Path, help="optional private image dependency graph receipts")
     args = parser.parse_args(argv)
     if args.source is None:
         return rank(["--demo", "--top", "2"])
@@ -77,6 +78,8 @@ def main(argv=None):
             aws.error("--run requires --expect-total from an independent count for the same scope (zero is valid)")
     if args.source == "local" and not args.findings.is_file():
         local.error("supply a local findings JSON file. For a verified capture directory, use patchqueue --findings-dir.")
+    if args.package_graph is not None and not args.package_graph.is_file():
+        parser.error("Package graph receipt file missing. Supply a local receipt file or omit --package-graph.")
     if args.workloads is not None and not args.workloads.is_file():
         parser.error("workload inventory file missing. Supply a local JSON file or omit --workloads.")
 
@@ -88,6 +91,8 @@ def main(argv=None):
                 source = ["--findings-dir", str(run / "capture"), "--expect-total", str(args.expect_total)]
             else:
                 source = ["--findings", str(args.findings)]
+            if args.package_graph:
+                source.extend(["--package-graph", str(args.package_graph)])
             rc = write_brief(source, run / "brief.txt", args.workloads)
             if rc:
                 raise InputError("Could not finish the report.")

@@ -44,9 +44,14 @@ class Dependencies:
     def evidence(self, vuln, target):
         key = vuln.get("PkgID")
         node = self.nodes.get(key) if usable(key) else None
-        if (not usable(target) or not node or not usable(node.get("Name")) or not usable(node.get("Version"))
-                or node["Name"] != vuln.get("PkgName") or node["Version"] != vuln.get("InstalledVersion")
-                or (vuln.get("PkgPath") and node.get("FilePath") and vuln["PkgPath"] != node["FilePath"])):
+        if not node or (vuln.get("PkgPath") and node.get("FilePath") and vuln["PkgPath"] != node["FilePath"]):
+            return None
+        return self.explain(key, vuln.get("PkgName"), vuln.get("InstalledVersion"), target)
+
+    def explain(self, key, name, version, target):
+        node = self.nodes.get(key)
+        if (not usable(target) or not node or not usable(name) or not usable(version)
+                or node.get("Name") != name or node.get("Version") != version):
             return None
         if key not in self.cache:
             result = {"target": target, "package": label(node)}

@@ -9,7 +9,7 @@ import re
 from typing import NamedTuple
 
 from .pages import Capture
-from .trivy_context import Dependencies, os_support
+from .trivy_context import Dependencies, os_support, usable
 from .inputs import (
     AWS_TYPES, CVE, DIGEST, EC2, ECR, Asset, FindingTimes, InputError, complete_rows, enum, fresh,
     inspector_snapshot, inventory_asset, number, obj, optional_string, optional_time,
@@ -88,6 +88,8 @@ class Record:
     ec2_launch_ami: str | None = None
     unverified_resource: dict | None = None
     package_context: dict | None = field(default=None, compare=False)
+    # None withholds the build-graph join. An empty tuple means no architecture was supplied.
+    build_architectures: tuple[str, ...] | None = field(default=None, compare=False)
 
     @property
     def has_groupable_package(self):
@@ -251,6 +253,20 @@ def inspector_runtime(kind, package, finding, image, now, max_age):
     }
 
 
+def build_copy_architectures(asset, image, resource, finding, raw):
+    # Ranking accepts some historical, normalized identifiers. A cross-source join also
+    # needs unmodified image and package labels and agreement with every reported architecture.
+    if asset.kind != ECR:
+        return None
+    identifiers = (finding.get("awsAccountId"), resource.get("region", asset.region), resource.get("id"),
+                   image.get("repositoryName"), image.get("imageHash"), raw.get("name"), raw.get("version"),
+                   raw.get("packageManager"), raw.get("filePath"))
+    architectures = tuple(v for v in (image.get("architecture"), raw.get("arch")) if v is not None)
+    if all(usable(v) for v in (*identifiers, *architectures)):
+        return architectures
+    return None
+
+
 def inspector_records(exports, diagnostics, now, max_age, retirement=None):
     for item in inspector_snapshot(exports, diagnostics):
         ref = item["findingArn"]
@@ -329,6 +345,7 @@ def inspector_records(exports, diagnostics, now, max_age, retirement=None):
                              severity, package, runtime, live, score, epss, item.get("exploitAvailable"),
                              first_observed_at=first_observed, ec2_launch_ami=launch_ami,
                              unverified_resource=unverified,
+                             build_architectures=build_copy_architectures(asset, image, resource, item, raw),
                              package_context=fix_options(fixed, item.get("fixAvailable")) or None)
 
 

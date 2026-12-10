@@ -193,7 +193,7 @@ def reject_nonfinite(_value):
     raise InputError("non-finite JSON number")
 
 
-def read_json(path, *, expected_sha256=None):
+def read_json_value(path, *, expected_sha256=None):
     try:
         regular_file(path, MAX_JSON_BYTES)
         with path.open("rb") as stream:
@@ -202,12 +202,15 @@ def read_json(path, *, expected_sha256=None):
             raise InputError("JSON input exceeded the per-file limit during the read")
         if expected_sha256 is not None and sha256(raw).hexdigest() != expected_sha256:
             raise InputError("input SHA-256 differs from the reviewed snapshot")
-        payload = json.loads(
+        return json.loads(
             raw.decode("utf-8-sig"), object_pairs_hook=unique_keys, parse_constant=reject_nonfinite,
         )
-        return obj(payload, str(path))
     except (OSError, ValueError, RecursionError) as exc:
         raise InputError(f"{path}: {exc}") from exc
+
+
+def read_json(path, *, expected_sha256=None):
+    return obj(read_json_value(path, expected_sha256=expected_sha256), str(path))
 
 
 def export_rows(path, key):

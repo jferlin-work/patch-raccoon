@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inspector can use a private build dependency graph to identify which project brings in an installed package copy. A read-only npm query can supply the graph. [Setup and worked example](docs/installed-dependencies.md)
+
 - For Inspector, Trivy and portable inputs, the private brief retains multiple reported fix versions so a developer can check which applies to their release. An explicit Inspector denial also withholds a conflicting target on the same identified copy.
 
 - The private brief and detailed JSON show which packages pull in a vulnerable dependency when native Trivy reports the relationship. An explicit OS end-of-support flag prompts a vendor coverage check. [Package update guide](docs/package-updates.md)

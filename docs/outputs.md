@@ -24,6 +24,8 @@ Private evidence can include `package_context.dependency` (Trivy target, package
 
 The portable `finding_ref` is a namespaced stable hash. Inspector still uses its original ARN. Different scanners can report the same underlying problem under different references.
 
+For a supplied Inspector build graph, `package_context.build_graph_match` is `exact_installed_copy` or `unconfirmed` on eligible observations. A match adds its private graph digest and the dependency explanation for that copy. [Evidence contract](installed-dependencies.md)
+
 For any supported scanner, `package_context.reported_fix_versions` preserves distinct version-like entries from a comma-separated fix field. The private brief identifies the advisory and package path when available. The list is sorted for stable replay. Its order has no preference or version meaning. For a list, the selected `fixed_version` stays null. When Inspector also says `fixAvailable=NO`, the same private observation records `scanner_also_reports_no_fix` and the brief shows both claims. An explicit denial still disputes a separate concrete target for the same identified package copy and advisory. Malformed lists, explicit wildcards or comparators, and lists longer than 16 entries supply no choices. The parser does not evaluate ecosystem-specific version syntax or ranges. Replays that disagree on optional context retain only fields in agreement.
 
 ## Action and verification

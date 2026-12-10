@@ -51,6 +51,7 @@ def main(argv=None):
     parser.add_argument("--expect-total", type=int, help="expected distinct Inspector findings before filtering")
     parser.add_argument("--workloads", type=Path, help="local workload and ownership evidence JSON")
     parser.add_argument("--retirement-scope", type=Path, help="private reviewed ECR digest allowlist bound to the workload inventory")
+    parser.add_argument("--package-graph", type=Path, help="local reviewed image and installed dependency graph receipts")
     parser.add_argument("--base-lineage", type=Path, help="local immutable ECR image-layer to base build bindings")
     parser.add_argument("--digest-map", type=Path, help="local ECR index/tag to child manifest map")
     parser.add_argument("--kev", type=Path, help="local CISA KEV JSON catalog")
@@ -82,7 +83,7 @@ def main(argv=None):
     if args.expect_total is not None and (args.expect_total < 0 or args.demo):
         parser.error("--expect-total requires Inspector input and a nonnegative count")
     if args.demo:
-        if args.workloads or args.kev or args.epss or args.coverage or args.as_of or args.base_lineage:
+        if args.workloads or args.kev or args.epss or args.coverage or args.as_of or args.base_lineage or args.package_graph:
             parser.error("--demo uses fixed synthetic inputs; do not mix it with external files or --as-of")
         package_dir = Path(__file__).resolve().parent
         demo = package_dir / "examples"
@@ -98,7 +99,10 @@ def main(argv=None):
         if args.demo:
             args.as_of = (demo / "as-of.txt").read_text(encoding="ascii").strip()
         inputs = [*(args.findings or []), *args.coverage, args.workloads, args.kev, args.epss,
-                  args.digest_map, args.base_lineage, args.previous, args.retirement_scope]
+                  args.digest_map, args.base_lineage, args.package_graph, args.previous, args.retirement_scope]
+        if args.package_graph and args.output and args.output.resolve().is_relative_to(
+                (args.package_graph.parent / "sha256").resolve()):
+            raise InputError("output would overwrite the graph evidence directory")
         if args.findings_dir and args.output:
             output = args.output.resolve()
             if output.parent == args.findings_dir.resolve() and (
@@ -110,7 +114,7 @@ def main(argv=None):
         report = diagnose(
             findings=Capture(args.findings_dir) if args.findings_dir else args.findings,
             workloads=args.workloads, kev=args.kev, epss=args.epss, expect_total=args.expect_total,
-            retirement_scope=args.retirement_scope,
+            retirement_scope=args.retirement_scope, package_graph=args.package_graph,
             previous=args.previous, base_lineage=args.base_lineage, digest_map=args.digest_map,
             coverage=args.coverage, max_finding_age_hours=args.max_finding_age_hours,
             policy=Policy(
