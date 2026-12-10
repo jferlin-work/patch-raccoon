@@ -1,5 +1,21 @@
 # Follow an Inspector finding to the change that fixes it
 
+## In plain English
+
+| Where the warning came from | What it means | What to do |
+|---|---|---|
+| **Saved copy of an app (ECR)** | AWS found software with a known problem in a saved copy of your app, or saw it on the app’s list of ingredients. | Check which version the app actually contains. Update the part that brought it in, build a new copy, and scan that copy. |
+| **Running copies of an app (ECS)** | You can see which copy each part of your service is running. Some can still use the old copy after you publish a fix. | Check which ones still use the old copy. Move those to the fixed copy, then check again. |
+| **A server (EC2)** | AWS found the software on a server. Sometimes AWS also saw it running when the server was checked. | Check the installed version. If it needs a fix, update the server or replace it with an updated one. Check the version on the server now doing the work. |
+
+**Example.** Imagine three copies of your app are running. You fixed the software and scanned the new build. One copy is running the fix and two are still on the old version. The build is ready. The remaining job is to update those two copies and check them again.
+
+**How soon?** Read the priority on each proposed change. *Now* means start work now. *Next* means put it near the front of the queue. *Check first* means a detail needs checking before you commit to a fix. *Plan* means schedule it in regular patch work. For example, a weakness attackers already use can reach *Now* when the affected app is confirmed running and is public, has powerful permissions, or is critical to the business. [Priority rules](../README.md#how-it-decides)
+
+**Other AWS warnings.** For apps running on EKS, supply a list of the copies actually running. Lambda warnings about code or included software, and EC2 warnings about who can reach a server, need separate review. The technical table below shows how to investigate each.
+
+## Developer reference
+
 Patch Raccoon queues active Inspector package findings for ECR images and EC2 instances. ECS and EKS can supply deployment evidence for those images. The Lambda and EC2 network rows below describe manual workflows for findings the queue excludes. Detailed findings, inventory and verification evidence belong in private local files.
 
 | Source | Fields and join | Change to consider | Evidence that the change reached its target |
