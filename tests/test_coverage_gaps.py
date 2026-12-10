@@ -10,7 +10,7 @@ import unittest
 from make_demo import ACCOUNT, AS_OF, EC2, ECR, HOST_1, HOST_2, REGION, STALE, T
 from patchqueue import Policy, diagnose
 from patchqueue.inputs import InputError, coverage_snapshot
-from patchqueue.output import metrics, render
+from patchqueue.output import metrics, print_coverage_gaps, render
 
 
 def entry(resource=HOST_1, *, kind=EC2, scan="PACKAGE", code="ACTIVE", reason="SUCCESSFUL", stamp=T, **extra):
@@ -82,6 +82,32 @@ class CoverageGapsTests(unittest.TestCase):
         self.assertEqual(snapshot["unidentified_scan_rows"], 3)
         self.assertEqual({e["identity_state"] for e in snapshot["unidentified_scan_evidence"]},
                          {"conflicting_identity", "unverified_resource_id"})
+
+    def test_summary_counts_raw_inactive_and_each_reason_once_per_exact_scope(self):
+        def row(i, code, reason, **extra):
+            return entry(f"i-{i:017x}", providerRegion=REGION, code=code, reason=reason, **extra)
+
+        media = row(1, "INACTIVE", "UNSUPPORTED_MEDIA_TYPE")
+        covered = self.analyze({"coveredResources": [
+            media, media, row(1, "ACTIVE", "STALE_INVENTORY"),
+            row(2, "INACTIVE", "SCAN_ELIGIBILITY_EXPIRED"),
+            row(3, "INACTIVE", "UNSUPPORTED_RUNTIME"),
+            row(4, "ACTIVE", "STALE_INVENTORY"),
+            row(5, "ACTIVE", "SYNTHETIC_UNRECOGNIZED_PRIVATE_REASON"),
+        ]})
+        self.assertEqual(covered["by_status"], {"ACTIVE": 3, "INACTIVE": 4})
+        # The raw status survives even when the exact scope has another review category.
+        self.assertEqual(covered["scan_scope_counts"]["inactive"], 0)
+        output = StringIO()
+        print_coverage_gaps({"sources": {"coverage": covered}}, output)
+        body = output.getvalue()
+        self.assertIn("5 of 5 identified scan scopes need review", body)
+        self.assertIn("3 report INACTIVE", body)
+        for label in ("Unsupported media type 1", "Scan eligibility expired 1", "Unsupported runtime 1",
+                      "Stale inventory 2", "Unclassified reason 1", "conflicting observations 1"):
+            self.assertIn(label, body)
+        self.assertIn("can overlap", body)
+        self.assertNotIn("SYNTHETIC_UNRECOGNIZED_PRIVATE_REASON", body)
 
     def test_coverage_does_not_change_vulnerability_queue_or_operational_metrics(self):
         with TemporaryDirectory() as directory:

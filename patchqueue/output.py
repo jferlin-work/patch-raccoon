@@ -1,6 +1,6 @@
 """Private evidence output and an allowlisted operational metrics projection."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 import csv
 import json
 import re
@@ -48,6 +48,23 @@ def print_suppression_review(report, stream):
           f"{counts['not_matched']} sidecar entries did not match a supplied suppressed finding.", file=stream)
 
 
+COVERAGE_REASONS = {
+    "UNSUPPORTED_MEDIA_TYPE": "Unsupported media type",
+    "SCAN_ELIGIBILITY_EXPIRED": "Scan eligibility expired",
+    "UNSUPPORTED_RUNTIME": "Unsupported runtime",
+    "STALE_INVENTORY": "Stale inventory",
+    "EXCLUDED_BY_TAG": "Excluded by tag",
+    "UNSUPPORTED_OS": "Unsupported OS",
+    "IMAGE_ARCHIVED": "Image archived",
+    "PENDING_INITIAL_SCAN": "Pending initial scan",
+    "SCAN_IN_PROGRESS": "Scan in progress",
+    "SCAN_FREQUENCY_SCAN_ON_PUSH": "Scan on push only",
+    "SCAN_FREQUENCY_MANUAL": "Manual scan frequency",
+    "EC2_INSTANCE_STOPPED": "Instance stopped",
+    "ACCESS_DENIED": "Access denied",
+}
+
+
 def print_coverage_gaps(report, stream):
     coverage = report["sources"]["coverage"]
     if coverage["state"] != "scan_rows_only":
@@ -56,9 +73,36 @@ def print_coverage_gaps(report, stream):
     gaps = sum(count for name, count in counts.items() if name != "fresh_active")
     identified = coverage["identified_scan_scopes"]
     if identified:
+        inactive = 0
+        gap_reasons = Counter()
+        for scope in coverage["scan_scope_evidence"]:
+            observations = scope["observations"]
+            # Status and review category are independent. Conflicting observations can overlap.
+            inactive += any(row["status_code"] == "INACTIVE" for row in observations)
+            if scope["state"] == "fresh_active":
+                continue
+            reasons = {row["status_reason"] for row in observations}
+            gap_reasons.update(COVERAGE_REASONS[reason] for reason in reasons if reason in COVERAGE_REASONS)
+            if reasons - COVERAGE_REASONS.keys() - {"SUCCESSFUL"}:
+                gap_reasons["Unclassified reason"] += 1
         print(f"Scanner coverage: {gaps} of {identified} identified scan scopes need review "
-              f"({counts['not_scanned_reported']} explicitly reported not scanned; {counts['inactive']} inactive).",
-              file=stream)
+              f"({counts['not_scanned_reported']} explicitly reported not scanned; "
+              f"{inactive} report INACTIVE in at least one observation).", file=stream)
+        if gap_reasons:
+            breakdown = "; ".join(f"{reason} {count}" for reason, count in sorted(
+                gap_reasons.items(), key=lambda item: (-item[1], item[0])))
+            print("Reported gap reasons by exact scope (can overlap): " + breakdown + ".", file=stream)
+            if gap_reasons["Unclassified reason"]:
+                print("Unclassified means Inspector supplied no reason or one not summarized here; "
+                      "check the private coverage observations.", file=stream)
+        timestamp_gaps = [(label, counts[key]) for key, label in (
+            ("stale_active", "stale successful scan"), ("future_active", "future scan time"),
+            ("unknown_active", "missing scan time"), ("unknown_status", "unknown status"),
+            ("conflicting_observations", "conflicting observations"),
+        ) if counts[key]]
+        if timestamp_gaps:
+            print("Other scope review signals: " +
+                  "; ".join(f"{label} {count}" for label, count in timestamp_gaps) + ".", file=stream)
     else:
         print("Scanner coverage: no exact scan scopes identified in the supplied rows.", file=stream)
     unbound = coverage["unidentified_scan_rows"]
@@ -148,6 +192,12 @@ def asset_locations(groups):
             used[label] += 1
             assets[key] = f"{label} [asset {used[label]} of {totals[label]}]"
     return assets
+
+
+FINDING_OVERLAP_NOTE = (
+    "One finding can cover several packages and appear in multiple changes. "
+    "Do not add per-change finding counts to get the distinct total."
+)
 
 
 def coverage_label(group):
@@ -320,6 +370,8 @@ def handoff(report, format_, stream, route_filter=None):
             grouped = counted_groups(groups)
             noun = "change" if grouped == 1 else "changes"
             print(f"    {grouped} grouped {noun} of {len(groups)} proposed.", file=stream, end="\n\n")
+            if len(groups) > 1:
+                print(FINDING_OVERLAP_NOTE, file=stream, end="\n\n")
         if by_component:
             print(REBUILD_GUIDANCE, file=stream, end="\n\n")
         if not groups:
@@ -694,7 +746,17 @@ def brief_locations(group, scopes, shared, labels, stream):
         print("  Workload deployment is unconfirmed.", file=stream)
 
     samples = sorted(locations.items(), key=lambda item: item[0][0])[:BRIEF_LIMIT]
-    for (_, asset, status, verification, reason, paths, hints), entries in samples:
+    why_groups, hint_groups = defaultdict(list), defaultdict(list)
+    for index, ((_, _, _, _, reason, _, hints), _) in enumerate(samples, 1):
+        if reason:
+            why_groups[reason].append(index)
+        for hint in hints[:BRIEF_LIMIT]:
+            hint_groups[hint].append(index)
+    repeated = [(label, wording, indices)
+                for label, groups in (("Why", why_groups), ("Where to look", hint_groups))
+                for wording, indices in groups.items() if len(indices) > 1]
+    referenced = {index for _, _, indices in repeated for index in indices}
+    for index, ((_, asset, status, verification, reason, paths, hints), entries) in enumerate(samples, 1):
         names = sample_labels(terminal(name) for name, _ in entries if name is not None)
         if len(entries) > 1 and len(locations) == 1 and (len(live) > 1 or inferred):
             names = "affected asset"
@@ -705,19 +767,25 @@ def brief_locations(group, scopes, shared, labels, stream):
             marker = " [platform-inferred digest]"
         elif verification:
             marker = " [" + status.replace("_", " ") + "]"
-        print(f"  Where: {names or 'Workload unconfirmed'} ({labels[asset]}){marker}", file=stream)
-        if reason:
+        scope_label = f" [scope {index}]" if index in referenced else ""
+        print(f"  Where: {names or 'Workload unconfirmed'} ({labels[asset]}){marker}{scope_label}", file=stream)
+        if reason and len(why_groups[reason]) == 1:
             print(f"    Why: {reason}", file=stream)
         if paths:
             print("    Reported path: " + sample_labels(terminal(path, limit=None) for path in paths), file=stream)
         for hint in hints[:BRIEF_LIMIT]:
-            print(f"    Where to look: {hint}", file=stream)
+            if len(hint_groups[hint]) == 1:
+                print(f"    Where to look: {hint}", file=stream)
         if len(hints) > BRIEF_LIMIT:
             print(f"    {len(hints) - BRIEF_LIMIT} more package checks in private JSON.", file=stream)
         if len(entries) == 1:
             brief_capture(entries[0][1], status == "confirmed", stream)
         elif any("observed_running_tasks" in row for _, members in entries for row in members):
             print("    Per-workload captures and task revisions are in private JSON.", file=stream)
+
+    for label, wording, indices in repeated:
+        scopes_label = ", ".join(map(str, indices))
+        print(f"  {label}: {wording} [scopes {scopes_label}]", file=stream)
 
     if len(locations) > BRIEF_LIMIT:
         print(f"  {len(locations) - BRIEF_LIMIT} more scope groups in private JSON; match the action ID.", file=stream)
@@ -763,8 +831,10 @@ def brief(report, stream):
         print(f"Showing {len(groups)} of {actions} proposed changes.", file=stream)
     findings = report["diagnostics"]["distinct_findings_ranked"]
     ratio = f"{findings / actions:.2f}" if actions else "not applicable (no proposed changes)"
-    print(f"Full queue: {findings} ranked findings / {actions} proposed changes. "
+    print(f"Full queue: {findings} distinct ranked finding{'s' if findings != 1 else ''} / {actions} proposed changes. "
           f"Findings per proposed change: {ratio}.", file=stream)
+    if actions > 1:
+        print(FINDING_OVERLAP_NOTE, file=stream)
     suppressed = report["diagnostics"].get("excluded_suppressed", 0)
     print(f"Suppressed finding records excluded from these inputs: {suppressed}.", file=stream)
     if suppressed:

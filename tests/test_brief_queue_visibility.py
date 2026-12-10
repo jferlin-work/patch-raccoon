@@ -1,5 +1,7 @@
 """Queue visibility reports input exclusions without claiming suppression metadata."""
 
+import csv
+from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -32,7 +34,7 @@ class BriefQueueVisibilityTests(unittest.TestCase):
 
             body = export([*rows, suppressed, closed], "brief")
             self.assertIn("Showing 1 of 2 proposed changes.", body)
-            self.assertIn("3 ranked findings / 2 proposed changes. Findings per proposed change: 1.50.", body)
+            self.assertIn("3 distinct ranked findings / 2 proposed changes. Findings per proposed change: 1.50.", body)
             self.assertIn("Suppressed finding records excluded from these inputs: 1.", body)
             self.assertIn("These inputs do not establish suppression reasons or review dates.", body)
             self.assertNotIn("Fictional unverified field", body)
@@ -46,3 +48,25 @@ class BriefQueueVisibilityTests(unittest.TestCase):
             body = export(rows, "brief")
             self.assertIn("Suppressed finding records excluded from these inputs: 0.", body)
             self.assertNotIn("These inputs do not establish suppression reasons or review dates", body)
+
+
+    def test_one_finding_with_two_packages_counts_once_in_queue_denominator(self):
+        row = finding(1, WEB, kind=ECR, package="pkg-one")
+        packages = row["packageVulnerabilityDetails"]["vulnerablePackages"]
+        packages.append(dict(packages[0], name="pkg-two", filePath="/tmp/pkg-two"))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            scan, output = root / "scan", root / "out"
+            scan.write_text(json.dumps({"findings": [row]}))
+
+            def export(format_):
+                cli("--findings", scan, "--as-of", AS_OF.isoformat(),
+                    "--format", format_, "--output", output)
+                return output.read_text()
+
+            brief = export("brief")
+            self.assertIn("1 distinct ranked finding / 2 proposed changes. Findings per proposed change: 0.50.", brief)
+            self.assertEqual(brief.count("Do not add per-change finding counts"), 1)
+            self.assertEqual(export("markdown").count("Do not add per-change finding counts"), 1)
+            self.assertEqual(sum(int(r["findings"] or 0)
+                                 for r in csv.DictReader(StringIO(export("csv")))), 2)
