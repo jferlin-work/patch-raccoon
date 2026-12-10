@@ -924,7 +924,7 @@
             "version": "1.2.3",
             "packageManager": "OS",
             "arch": "X86_64",
-            "filePath": "/usr/lib/demo-lib",
+            "filePath": "/usr/lib/no-patch-lib",
             "runtimeReachability": "UNKNOWN"
           }
         ]

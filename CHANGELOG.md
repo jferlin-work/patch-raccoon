@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The developer text names the confirmed workload and gives its specific review reason. The fictional no-fix example now points to its own package path.
+
 - Inspector can use a private build dependency graph to identify which project brings in an installed package copy. A read-only npm query can supply the graph. [Setup and worked example](docs/installed-dependencies.md)
 
 - For Inspector, Trivy and portable inputs, the private brief retains multiple reported fix versions so a developer can check which applies to their release. An explicit Inspector denial also withholds a conflicting target on the same identified copy.

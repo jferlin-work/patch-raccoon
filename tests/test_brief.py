@@ -38,6 +38,8 @@ class BriefTests(unittest.TestCase):
                                  group["verification_steps"])
                 self.assertEqual("replacement" in block, group["action"] == "PATCH")
         self.assertIn("version fix is unavailable", blocks[1])
+        self.assertIn("Reported path: /usr/lib/no-patch-lib", blocks[1])
+        self.assertNotIn("/usr/lib/demo-lib", blocks[1])
 
     def test_severity_review_and_missing_environment_have_different_explanations(self):
         rows = [finding(1, WEB, kind=ECR, package="sample-pin", severity="HIGH", image_count=1, manager="PYTHON",
@@ -64,7 +66,13 @@ class BriefTests(unittest.TestCase):
                 self.assertEqual(out.stat().st_mode & 0o777, 0o600)
             groups = json.loads(cli(*inputs).stdout)["queue"]
             cards = out.read_text().strip().split("\n\n")[1:]
+            details = cli(*inputs, "--format", "text").stdout
             for card, group in zip(cards, groups, strict=True):
+                section = details.split(group["id"] + "\n", 1)[1].split("\nP", 1)[0]
+                name = group["evidence"][0]["workload"]
+                self.assertIn(f"workload={name} | confirmed", section)
+                reason = next(line.split("Why: ", 1)[1] for line in card.splitlines() if "Why: " in line)
+                self.assertIn(reason, section)
                 self.assertIn(group["id"], card)
                 if group["package"] == "sample-pin":
                     self.assertIn("Check first", card)
@@ -84,6 +92,9 @@ class BriefTests(unittest.TestCase):
             self.assertIn("Workload unconfirmed", out.read_text())
             self.assertIn("workload observation is stale", out.read_text())
             self.assertNotIn("demo-one", out.read_text())
+            details = cli(*inputs, "--format", "text").stdout
+            self.assertIn("workload=unconfirmed | inventory_stale", details)
+            self.assertNotIn("demo-one", details)
 
     def test_shared_urgency_reasons_and_separate_manifest_locations(self):
         # One proposed update is shared. Only the second service lacks production status.
@@ -117,6 +128,26 @@ class BriefTests(unittest.TestCase):
                     self.assertNotIn("whether this workload is in production", reasons["sample-one"])
                     self.assertIn("whether this workload is in production", reasons["sample-two"])
                     self.assertNotIn("severity warrants review (High)", reasons["sample-two"])
+
+    def test_developer_text_ties_shared_workload_names_to_each_image(self):
+        scan = [finding(1, WEB, kind=ECR, severity="HIGH"),
+                finding(2, ARCHIVE, kind=ECR, severity="MEDIUM", advisory=cve(21))]
+        inventory = [target(image, "shared-name", kind=ECR, env=env, change_target="sample/build")
+                     for image, env in ((WEB, "nonprod"), (ARCHIVE, "unknown"))]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scan").write_text(json.dumps({"findings": scan}))
+            (root / "inventory").write_text(json.dumps({"workloads": inventory}))
+            args = ["--findings", root / "scan", "--workloads", root / "inventory", "--kev",
+                    "examples/kev.json", "--epss", "examples/epss.csv", "--as-of", AS_OF.isoformat()]
+            group, = json.loads(cli(*args).stdout)["queue"]
+            self.assertEqual(group["assets"], 2)
+            lines = [line for line in cli(*args, "--format", "text").stdout.splitlines()
+                     if "workload=shared-name | confirmed" in line]
+            self.assertEqual(len(lines), 2)
+            for image, reason in ((WEB, "severity warrants review (High)"), (ARCHIVE, "whether this workload is in production")):
+                line, = [line for line in lines if image in line]
+                self.assertIn(reason, line)
 
     def test_lower_priority_location_in_shared_patch_keeps_its_local_reason(self):
         scan = [finding(1, WEB, kind=ECR, advisory=cve(20)), finding(2, ARCHIVE, kind=ECR, advisory=cve(1))]
