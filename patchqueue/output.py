@@ -362,12 +362,44 @@ def handoff(report, format_, stream, route_filter=None):
             print(file=stream)
 
 
+def report_action_history(report, stream):
+    history = report.get("delta", {}).get("actions")
+    if history is None:
+        return {}
+    observed = history["observed_net_active_finding_drop"]
+    expected = history["expected_finding_drop"]
+    expectation = "not supplied" if expected is None else str(expected)
+    if observed is None:
+        print("Net active-finding drop unavailable: the capture filters do not establish ACTIVE coverage.", file=stream)
+    else:
+        print(f"Net active-finding drop in comparable captures: {observed}; expected: {expectation}. "
+              "This does not verify a rollout.", file=stream)
+    if history["state"] != "compared":
+        print("Exact action comparison unavailable: " + history["state"].replace("_", " ") + ".", file=stream)
+        return {}
+    changes = history["changes"]
+    counts = Counter(change["state"] for change in changes.values())
+    if counts:
+        print("Actions since prior capture: " + ", ".join(f"{state.replace('_', ' ')}={count}"
+                                                         for state, count in sorted(counts.items())) + ".", file=stream)
+    return changes
+
+
+def report_layer_advisories(report, stream):
+    count = len(report.get("base_layers", {}).get("unbound_shared_layers", ()))
+    if count:
+        print(f"Unverified shared source layers: {count}. See private JSON; not proven common bases or rebuilds.",
+              file=stream)
+
+
 def summary(report, out):
     if "delta" in report:
         changes = report["delta"]["counts"]
         print("Finding changes: " + ", ".join(f"{key}={count}" for key, count in changes.items()), file=out)
         if report["delta"]["priority_comparison"] == "policy_changed":
             print("Priority comparison skipped because the ranking policy changed.", file=out)
+    activity = report_action_history(report, out)
+    report_layer_advisories(report, out)
     counts = metrics(report)
     print(f"{counts['findings_ranked']} distinct findings | {counts['actions_total']} proposed actions",
           file=out)
@@ -430,6 +462,8 @@ def summary(report, out):
               f" | evidence={group['evidence_kind']} | reported_version={terminal(group['evidence'][0]['reported_version'])}"
               f"{owner} | {coverage_label(group)}"
               f" | {surfaces} ({surface_basis}) | {why}{diagnostic_text} | {group['id']}", file=out)
+        if change := activity.get(group["id"]):
+            print("  Since prior capture: " + change["state"].replace("_", " ") + ".", file=out)
         locations = workload_evidence(group)
         for scope, members in locations:
             name = terminal(scope["workload"], limit=None) if scope["status"] == "confirmed" else "unconfirmed"
@@ -725,6 +759,8 @@ def brief(report, stream):
     if suppressed:
         print("These inputs do not establish suppression reasons or review dates.", file=stream)
     print_coverage_gaps(report, stream)
+    activity = report_action_history(report, stream)
+    report_layer_advisories(report, stream)
     if not groups:
         print("No supported active package findings in these inputs.", file=stream)
         return
@@ -753,6 +789,8 @@ def brief(report, stream):
             action = "Verify whether a fixed version applies"
         print(f"\n{TIMING[group['priority']]} | {package} (reported {version})", file=stream)
         print(f"  {coverage_label(group)}", file=stream)
+        if change := activity.get(group["id"]):
+            print("  Since prior capture: " + change["state"].replace("_", " ") + ".", file=stream)
         print(f"  Next step: {action}.", file=stream)
         if group.get("overdue_findings"):
             print(f"  Findings past your SLA in this change: {group['overdue_findings']}", file=stream)

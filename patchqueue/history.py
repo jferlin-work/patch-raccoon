@@ -26,6 +26,90 @@ def attach_priorities(snapshot, items, policy):
             row["priority"], row["reason"] = decision
 
 
+def attach_actions(snapshot, queue):
+    """Record exact action matches without copying private package/workload details."""
+    snapshot["actions"] = {
+        action["id"]: sorted({row["finding_ref"] for row in action["evidence"]})
+        for action in queue
+    }
+    if len(snapshot["actions"]) != len(queue):
+        raise InputError("snapshot contains colliding action IDs")
+
+
+def validate_actions(snapshot):
+    if "actions" not in snapshot:
+        return
+    actions = obj(snapshot["actions"], "snapshot.actions")
+    ranked = {ref for ref, row in snapshot["findings"].items() if row["priority"] is not None}
+    represented = set()
+    for action_id, refs in actions.items():
+        if not re.fullmatch(r"[0-9a-f]{20}", action_id) or not isinstance(refs, list) or not refs:
+            raise InputError("invalid snapshot action membership")
+        if (any(not isinstance(ref, str) or ref not in ranked for ref in refs)
+                or refs != sorted(set(refs))):
+            raise InputError("snapshot action references must be distinct, ranked findings in scope")
+        represented.update(refs)
+    if represented != ranked:
+        raise InputError("snapshot actions do not account for every ranked finding")
+
+
+def includes_active_status(filters):
+    rules = filters.get("findingStatus")
+    if rules is None:
+        return True
+    # Only establish inclusion from the explicit EQUALS form. Ambiguous filters
+    # can still compare memberships but cannot measure an active-finding drop.
+    return isinstance(rules, list) and bool(rules) and all(
+        isinstance(rule, dict) and rule.get("comparison") == "EQUALS" and rule.get("value") in STATUSES
+        for rule in rules
+    ) and any(rule["value"] == "ACTIVE" for rule in rules)
+
+
+def compare_actions(previous, current, same_policy):
+    before, after = previous.get("actions"), current.get("actions")
+    before_active, after_active = (
+        sum(row["status"] == "ACTIVE" for row in snapshot["findings"].values())
+        for snapshot in (previous, current)
+    )
+    active_visible = includes_active_status(current["filter_criteria"])
+    result = {
+        "active_findings_before": before_active if active_visible else None,
+        "active_findings_after": after_active if active_visible else None,
+        "observed_net_active_finding_drop": before_active - after_active if active_visible else None,
+        "expected_finding_drop": None,
+    }
+    if before is None or after is None or not same_policy:
+        result["state"] = "legacy_snapshot" if before is None or after is None else "policy_changed"
+        return result
+
+    actions = {}
+    for action_id in sorted(before.keys() | after.keys()):
+        old, new = set(before.get(action_id, ())), set(after.get(action_id, ()))
+        removed = old - new
+        closed = sorted(ref for ref in removed
+                        if current["findings"].get(ref, {}).get("status") == "CLOSED")
+        absent = sorted(removed - current["findings"].keys())
+        if not old:
+            state = "new"
+        elif not new:
+            state = "scanner_closed" if len(closed) == len(old) else "absent_unverified"
+        elif old == new:
+            state = "unchanged"
+        elif len(new) < len(old):
+            state = "reduced"
+        elif len(new) > len(old):
+            state = "expanded"
+        else:
+            state = "membership_changed"
+        actions[action_id] = {
+            "state": state, "prior_findings": len(old), "current_findings": len(new),
+            "scanner_closed": closed, "absent_unverified": absent,
+            "still_observed_not_in_action": sorted(removed - set(closed) - set(absent)),
+            "new_to_action": sorted(new - old),
+        }
+    return {**result, "state": "compared", "changes": actions}
+
+
 def validate_snapshot(snapshot):
     if not isinstance(snapshot, dict) or snapshot.get("schema") != SCHEMA:
         raise InputError("comparison requires a queue with a verified Inspector finding snapshot")
@@ -68,6 +152,7 @@ def validate_snapshot(snapshot):
         if (row["status"] != "ACTIVE" or row["priority"] not in TIERS
                 or not isinstance(row["reason"], str) or not row["reason"]):
             raise InputError("invalid snapshot priority record")
+    validate_actions(snapshot)
     return start, end, as_of
 
 
@@ -111,4 +196,5 @@ def compare(current, previous_path):
                                          "to": new["priority"], "reason": new["reason"]})
     return {"previous_completed_at": previous["completed_at"], "current_completed_at": current["completed_at"],
             "priority_comparison": "same_policy" if same_policy else "policy_changed",
-            "counts": {key: len(values) for key, values in changes.items()}, "changes": changes}
+            "counts": {key: len(values) for key, values in changes.items()}, "changes": changes,
+            "actions": compare_actions(previous, current, same_policy)}

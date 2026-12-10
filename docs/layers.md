@@ -4,6 +4,12 @@ Inspector can name the image layer that supplied a vulnerable package. Many imag
 
 If you already have verified build records, use the [offline build-provenance converter](build-provenance.md) to generate the map from the final and base images.
 
+## Investigate a shared layer without a build binding
+
+In private JSON, `base_layers.unbound_shared_layers` highlights matching Inspector source-layer hashes on at least two exact, scoped ECR platform images. Each entry lists the unbound assets and their finding references. Supplied paths that do not identify a file in the scanned artifact are omitted; an absent OS package path does not itself invalidate the image and layer observation. Image/layer pairs already matched to a build binding are excluded even if they have no usable candidate fix. A lone unbound image is not a shared-layer advisory.
+
+Use the exact image identities and hash to look up each image's build provenance. A matching scanned layer does not establish a common base manifest, owner, rebuild, or rollout. The advisory does not create an action, and the ordinary queue and metrics stay unchanged.
+
 ## Generate base rebuild proposals
 
 Supply a local map if your build system can substantiate which base supplied a layer to each final platform manifest. Use the registry account, region, repository and platform digest from the scan. For each image, resolve its pinned base manifest from the build’s recorded inputs and verify that the layer was inherited from that base. Set the target to the actual recipe and rollout line your team controls. Update the private owner/target map when ownership or build routing changes.

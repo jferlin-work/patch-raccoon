@@ -23,3 +23,15 @@ Use the same ranking options and each run's applicable workload and threat evide
 Each supported active finding records its highest priority across packages and workloads, with a representative reason for that tier. `escalated` gives the previous and current tiers plus the current reason. A change in engine version or ranking thresholds skips escalation comparison while preserving lifecycle transitions. Workload, feed or freshness evidence can change a tier under the same policy. Use private queue rows to investigate. Zero escalations with `priority_comparison: policy_changed` means the comparison was skipped.
 
 The current capture must start strictly after the prior capture finished. Both collection windows must end by their ranking times, and the ranking clock cannot go backwards. Filter objects must match, including filter-array order. Checksums and counts verify capture consistency. Fleet coverage and successful remediation require separate evidence. There is no automatic closure or ticket write. Only detailed JSON and local text summarize changes. Metrics JSONL keeps its existing aggregate allowlist.
+
+## Compare proposed changes
+
+`delta.actions` compares exact action IDs when both verified snapshots carry the additive action-membership map and the ranking policies match. Older v1 snapshots still produce the finding delta; they do not establish prior action membership. Compare the private JSON, not the brief or metrics. The action comparison can reflect changed workload evidence, grouping, routing or fix versions as well as scanner changes. It does not try to join different action IDs.
+
+An action is new, unchanged, reduced, expanded, changed at the same size, or no longer proposed. A missing action is `scanner_closed` only if Inspector explicitly reports **every** previous member closed in the current equivalent-scope capture. Otherwise it is `absent_unverified`. The per-action lists distinguish explicitly closed findings, findings not observed in the new capture, and findings still observed but no longer in the action. Scanner closure does not prove a patch or rollout.
+
+`observed_net_active_finding_drop` subtracts the current distinct active finding count from the previous count across the comparable captures, independent of what the package queue supports. Positive means fewer observed active findings, negative means more; it is not a closure count or measured remediation impact. An active-only export cannot distinguish closed, suppressed, or missing findings. `expected_finding_drop` is null: the snapshots do not include an approved rollout plan.
+
+
+If you have an explicit rollout expectation, pass `--expected-finding-drop N` with a verified capture and `--previous`. Both must include ACTIVE findings; a CLOSED-only capture cannot measure the drop.
+For example, `--expected-finding-drop 4` with an observed net drop of 3 reports a difference of -1. The observation is the net number of active records across the comparable capture scope, so it also reflects newly observed and suppressed findings. It does not prove that a particular change shipped. The expectation is not inferred from the action count.
