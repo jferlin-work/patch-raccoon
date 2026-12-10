@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Document least-privilege evidence setup and provider APIs. Convert local Artifact Analysis v1 JSON for one exact image digest without contacting GCP.
+
 - Add the offline Kubernetes-to-ECR workload converter and private ECR age, lifecycle-policy, protected-tag and exact-image KEV evidence, without changing retirement decisions.
 
 - The optional offline gate reports distinct findings with directly observed and inferred-only live workload matches separately. Gate results and ranking are unchanged.
