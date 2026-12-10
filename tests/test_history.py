@@ -126,6 +126,18 @@ class HistoryTests(unittest.TestCase):
         self.assertNotIn("finding_snapshot", json.loads(data))
         self.assertEqual(self.cli("--findings", path, "--previous", self.baseline)[0], 2)
 
+    def test_snapshot_usage_error_explains_verified_capture(self):
+        export = self.root / "raw.json"
+        export.write_text('{"findings": []}')
+        code, out, err = self.cli("--findings", export, "--format", "snapshot-json",
+                                  "--output", self.baseline)
+        self.assertEqual((code, out), (2, ""))
+        self.assertFalse(self.baseline.exists())
+        self.assertIn("--findings-dir CAPTURE and --output FILE", err)
+        self.assertIn("a single export cannot establish capture scope or completeness", err)
+        self.assertIn("python3 -m contrib.collect_inspector --help", err)
+        self.assertIn("docs/history.md", err)
+
     def test_untested_count_fails_and_verified_empty_is_comparable(self):
         first = self.capture("a", 1)
         manifest = first / "manifest.json"

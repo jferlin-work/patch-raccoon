@@ -76,7 +76,12 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, help="write atomically to a local file; default: stdout")
     args = parser.parse_args(argv)
     if args.format == "snapshot-json" and (not args.findings_dir or not args.output):
-        parser.error("private snapshot-json requires --findings-dir and --output")
+        parser.error(
+            "private snapshot-json requires --findings-dir CAPTURE and --output FILE; "
+            "a single export cannot establish capture scope or completeness. "
+            "For a verified capture, run python3 -m contrib.collect_inspector --help "
+            "from a checkout; see docs/collection.md and docs/history.md."
+        )
     route_filter = next(((field, value) for field, value in
                          (("owner", args.handoff_owner), ("change_target", args.handoff_target))
                          if value is not None), None)
