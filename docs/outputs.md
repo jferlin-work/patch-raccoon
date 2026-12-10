@@ -52,6 +52,17 @@ Each private evidence row identifies the artifact or host to investigate in `rem
 
 Contradictory Inspector account, region or parsed native resource identifiers withhold inventory and runtime confirmation. An EC2 row with a conflicting scope uses `verify_artifact_source`. Detailed output retains the scanner's raw reachability and usage fields for investigation.
 
+A matched ECS row can carry `observed_running_tasks` in private JSON evidence. Read one count per workload, container and scoped image digest at `context_observed_at`. Several findings may repeat the same observation.
+
+| Evidence in the export | What the count means |
+|---|---|
+| `context_state=fresh` with a count | This many distinct running tasks used that digest in the supplied capture. |
+| `context_state=stale` or `future` with a count | The count belongs to the recorded observation time. The current count is unknown. |
+| Count absent | No count is available for this match. Older inventory, an unmatched registry scope or a skipped digest can all leave it absent. |
+| `ecs_capture.counts.tasks_observed=0` in converted inventory | The capture contained zero described tasks. Check its scope and listing before drawing conclusions. |
+
+Replica counts do not affect queue order or appear in aggregate metrics. The private converted inventory preserves capture scope and exclusions. [Reading the ECS capture](ecs.md)
+
 A fresh, positive ECS task inventory match on the observed image digest adds `remediation_evidence.rollout_observation = "ecs_running_image_digest"`. For a planned image patch, that observation identifies a workload to check for the replacement digest after rollout. Package execution requires separate evidence. A generic workload inventory, Inspector’s image-in-use count, or a platform-inferred child digest alone cannot establish an ECS observation. Private text, Markdown and CSV show the distinct surfaces and evidence codes for a change group. Read each JSON evidence row to see which asset supplied each fact. [Inspector EC2 details](https://docs.aws.amazon.com/inspector/v2/APIReference/API_AwsEc2InstanceDetails.html) · [ECS container digest](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_Container.html)
 
 ## Review gaps and exclusions

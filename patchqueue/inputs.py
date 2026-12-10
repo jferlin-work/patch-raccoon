@@ -51,6 +51,7 @@ class Workload:
     identity_basis: str = "exact"
     image_reference: str | None = None
     deployment_source: str = "workload_inventory"
+    observed_running_tasks: int | None = None
 
 
 def obj(value, label):
@@ -314,6 +315,9 @@ def workload_entries(path, *, expected_sha256=None):
             or (("platform" in row or "image_resolved_at" in row) and not row.get("running_digest"))
         ):
             raise InputError("ecs_describe_tasks requires a running workload and its observed ECR image digest")
+        observed = row.get("observed_running_tasks")
+        if observed is not None and (source != "ecs_describe_tasks" or type(observed) is not int or observed < 1):
+            raise InputError("observed_running_tasks requires a positive integer on an ECS task observation")
         yield row, Workload(
             name,
             optional_string(row.get("owner"), "workload.owner"),
@@ -324,7 +328,7 @@ def workload_entries(path, *, expected_sha256=None):
             enum(row.get("environment", "unknown"), {"prod", "nonprod", "unknown"}, "environment"),
             enum(row.get("criticality", "unknown"), {"crown_jewel", "standard", "unknown"}, "criticality"),
             optional_bool(row.get("privileged"), "workload.privileged"),
-            deployment_source=source,
+            deployment_source=source, observed_running_tasks=observed,
         )
 
 

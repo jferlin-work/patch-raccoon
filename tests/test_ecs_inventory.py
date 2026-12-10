@@ -5,6 +5,8 @@ from datetime import UTC, datetime
 import io
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -73,12 +75,76 @@ class EcsInventoryTests(unittest.TestCase):
         rows = json.loads(self.out.read_text())["workloads"]
         self.assertEqual(rows[0], {"account": "111111111111", "region": "us-west-2", "resource_type": ECR,
                                    "resource_id": f"example/api@{DIGEST}", "deployed": True,
+                                   "observed_running_tasks": 2,
                                    "deployment_source": "ecs_describe_tasks", "observed_at": "2026-01-02T03:04:05+00:00",
                                    "workload": f"{TASK_SCOPE}:cluster/cluster/service/example#api"})
         inv = Inventory.load(self.out, None, datetime(2026, 1, 2, 4, tzinfo=UTC))
         for digest in (DIGEST, OTHER):
             self.assertEqual(len(inv.by_asset[Asset("111111111111", "us-west-2", ECR, f"example/api@{digest}")]), 1)
         self.assertEqual(self.out.stat().st_mode & 0o777, 0o600)
+
+    def test_cli_rollout_counts_stay_scoped_and_do_not_change_actions(self):
+        def cli(module, *args):
+            return subprocess.check_output([sys.executable, "-S", "-m", module, *args],
+                                           cwd=Path(__file__).resolve().parents[1], text=True, timeout=10)
+
+        image = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/web:release"
+        findings = self.root / "findings.json"
+        findings.write_text(json.dumps({"findings": [finding(i, f"web@{digest}", kind=ECR)
+                                                     for i, digest in enumerate((DIGEST, OTHER), 1)]}))
+        queue = ("--workloads", self.out, "--findings", findings, "--as-of", STAMP)
+        first_ids = first_metrics = None
+        for digests, split in (((DIGEST, DIGEST, OTHER), (2, 1)), ((DIGEST, OTHER, OTHER), (1, 2))):
+            with self.subTest(split=split):
+                tasks = [task(i, containers=[container(image=image, imageDigest=d)])
+                         for i, d in enumerate(digests, 1)]
+                tasks[0]["containers"].append(container(image=image, name="sidecar"))
+                tasks.append(task(4, group="service:second", containers=[container(image=image)]))
+                page, listed = self.root / "tasks.json", self.root / "listed.json"
+                page.write_text(json.dumps({"tasks": [*tasks, tasks[0]], "failures": []}))
+                listed.write_text(json.dumps({"taskArns": [t["taskArn"] for t in tasks]}))
+                counts = json.loads(cli("contrib.ecs_inventory", page, "--listed-tasks", listed,
+                                        "--observed-at", STAMP, "--output", self.out))
+                self.assertEqual(counts["duplicate_tasks"], 1)
+                inventory = json.loads(self.out.read_text())
+                self.assertEqual(inventory["ecs_capture"]["scope"], "listed_tasks_reconciled")
+                prefix = f"{TASK_SCOPE}:cluster/cluster/service/"
+                expected = {(prefix + "example#api", f"web@{DIGEST}"): split[0],
+                            (prefix + "example#api", f"web@{OTHER}"): split[1],
+                            (prefix + "example#sidecar", f"web@{DIGEST}"): 1,
+                            (prefix + "second#api", f"web@{DIGEST}"): 1}
+                self.assertEqual({(r["workload"], r["resource_id"]): r["observed_running_tasks"]
+                                  for r in inventory["workloads"]}, expected)
+                groups = json.loads(cli("patchqueue", *queue))["queue"]
+                self.assertEqual({(e["workload"], e["asset"]["id"]): e["observed_running_tasks"]
+                                  for g in groups for e in g["evidence"]}, expected)
+                ids = [g["id"] for g in groups]
+                metrics = cli("patchqueue", *queue, "--format", "metrics-jsonl")
+                self.assertEqual(json.loads(metrics)["actions_total"], len(expected))
+                if first_ids is None:
+                    first_ids, first_metrics = ids, metrics
+                self.assertEqual((ids, metrics), (first_ids, first_metrics))
+
+        for row in inventory["workloads"]:
+            del row["observed_running_tasks"]
+        self.out.write_text(json.dumps({"workloads": inventory["workloads"]}))
+        legacy = json.loads(cli("patchqueue", *queue))["queue"]
+        self.assertEqual([g["id"] for g in legacy], first_ids)
+        self.assertTrue(all("observed_running_tasks" not in e for g in legacy for e in g["evidence"]))
+        self.assertEqual(cli("patchqueue", *queue, "--format", "metrics-jsonl"), first_metrics)
+
+    def test_task_count_requires_positive_integer_and_ecs_provenance(self):
+        self.assertEqual(self.run_converter([{"tasks": [task()], "failures": []}]), 0)
+        inventory = json.loads(self.out.read_text())
+        row, = inventory["workloads"]
+        for source, count in (("ecs_describe_tasks", 0), ("ecs_describe_tasks", -1),
+                              ("ecs_describe_tasks", True), ("ecs_describe_tasks", "2"),
+                              ("ecs_describe_tasks", 1.5), ("workload_inventory", 1)):
+            with self.subTest(source=source, count=count):
+                row.update(deployment_source=source, observed_running_tasks=count)
+                self.out.write_text(json.dumps(inventory))
+                with self.assertRaisesRegex(InputError, "observed_running_tasks"):
+                    Inventory.load(self.out, None, datetime(2026, 1, 2, 4, tzinfo=UTC))
 
     def test_missing_digest_tag_public_image_and_stopped_status_never_map(self):
         cases = [container(imageDigest=None), container(imageDigest="sha256:wrong"),
@@ -88,7 +154,10 @@ class EcsInventoryTests(unittest.TestCase):
         tasks = [task(i, containers=[c]) for i, c in enumerate(cases)]
         tasks.append(task(7, lastStatus="STOPPED", desiredStatus="RUNNING"))
         self.assertEqual(self.run_converter([{"tasks": tasks, "failures": []}]), 0, self.message)
-        self.assertEqual(json.loads(self.out.read_text()), {"workloads": []})
+        inventory = json.loads(self.out.read_text())
+        self.assertEqual(inventory["workloads"], [])
+        self.assertEqual(inventory["ecs_capture"]["scope"], "described_tasks_only")
+        self.assertEqual(inventory["ecs_capture"]["counts"], self.counts)
         self.assertEqual(self.counts, {"missing_or_invalid_image_digest": 2,
                                       "unrecognized_registry_or_image": 2, "invalid_ecr_reference": 1,
                                       "container_not_running": 1, "task_not_running": 1,
@@ -101,15 +170,45 @@ class EcsInventoryTests(unittest.TestCase):
         findings = self.root / "findings.json"
         findings.write_text(json.dumps({"findings": [finding(1, WEB, kind=ECR, image_count=0)]}))
         output = self.root / "queue.json"
-        for as_of, fresh in ((STAMP, True), ("2026-01-01T00:00:00Z", False), ("2026-01-09T00:00:00Z", False)):
+        for as_of, state in ((STAMP, "fresh"), ("2026-01-01T00:00:00Z", "future"),
+                             ("2026-01-09T00:00:00Z", "stale")):
             with self.subTest(as_of=as_of):
                 self.assertEqual(queue_main(["--findings", str(findings), "--workloads", str(self.out),
                                              "--as-of", as_of, "--output", str(output)]), 0)
                 evidence = json.loads(output.read_text())["queue"][0]["evidence"][0]
-                self.assertEqual(evidence["workload_live_confirmed"], fresh)
+                self.assertEqual(evidence["context_state"], state)
+                self.assertEqual(evidence["workload_live_confirmed"], state == "fresh")
+                self.assertEqual(evidence["observed_running_tasks"], 1)
+                self.assertEqual(evidence["context_observed_at"], "2026-01-02T03:04:05+00:00")
                 self.assertFalse(evidence["package_runtime_observed"])
                 self.assertEqual(evidence["remediation_evidence"].get("rollout_observation"),
-                                 "ecs_running_image_digest" if fresh else None)
+                                 "ecs_running_image_digest" if state == "fresh" else None)
+
+    def test_missing_and_out_of_scope_observations_supply_no_task_count(self):
+        image = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/web:release"
+        findings = self.root / "findings.json"
+        findings.write_text(json.dumps({"findings": [finding(1, WEB, kind=ECR)]}))
+        wrong_region = image.replace(REGION, "us-west-2")
+        cases = (
+            ("missing inventory", None),
+            ("different registry region", container(image=wrong_region)),
+            ("digest missing from capture", container(image=image, imageDigest=None)),
+        )
+        for label, observation in cases:
+            with self.subTest(case=label):
+                args = ["--findings", str(findings), "--as-of", STAMP]
+                if observation is not None:
+                    seen = task(containers=[observation])
+                    self.assertEqual(self.run_converter([{"tasks": [seen], "failures": []}],
+                                                        {"taskArns": [seen["taskArn"]]}), 0, self.message)
+                    args.extend(["--workloads", str(self.out)])
+                with redirect_stdout(io.StringIO()) as stream:
+                    self.assertEqual(queue_main(args), 0)
+                group, = json.loads(stream.getvalue())["queue"]
+                row, = group["evidence"]
+                self.assertEqual(row["context_state"], "missing")
+                self.assertFalse(row["workload_live_confirmed"])
+                self.assertNotIn("observed_running_tasks", row)
 
     def test_ecs_provenance_cannot_promote_an_inferred_platform(self):
         observed = datetime(2026, 1, 2, 4, tzinfo=UTC)
@@ -186,6 +285,10 @@ class EcsInventoryTests(unittest.TestCase):
     def test_empty_listing_and_distinct_standalone_workloads(self):
         self.assertEqual(self.run_converter([], {"taskArns": []}), 0, self.message)
         self.assertEqual(self.counts, {"tasks_observed": 0, "workload_rows": 0})
+        inventory = json.loads(self.out.read_text())
+        self.assertEqual(inventory["workloads"], [])
+        self.assertEqual(inventory["ecs_capture"], {"scope": "listed_tasks_reconciled",
+                         "observed_at": "2026-01-02T03:04:05+00:00", "counts": self.counts})
         self.assertEqual(self.run_converter([]), 2)
         image = "111111111111.dkr-ecr.us-west-2.on.aws/example/api"
         tasks = [task(i, group="family:example", containers=[container(image=image)]) for i in (1, 2)]

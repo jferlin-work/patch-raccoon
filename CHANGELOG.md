@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Private ECS inventory and JSON evidence preserve the number of distinct running tasks seen for each service, container and image digest. The converter records its capture scope and exclusions. [#11](https://github.com/jferlin-work/patch-raccoon/issues/11)
+
 - Private text, Markdown and CSV link verified base builds to the package actions and image components they cover. Components without a verified rebuild remain visible.
 
 - Private CSV and Markdown handoffs identify which workload is confirmed for each artifact and what to verify when deployment evidence is missing or out of date.

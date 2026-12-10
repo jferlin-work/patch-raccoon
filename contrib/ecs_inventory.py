@@ -144,15 +144,20 @@ def convert(paths, observed_at, listed_tasks=None, digest_map=None):
                 workload = f"{prefix}#{name}"
                 key = account, region, resource_id, workload
                 if key in workloads:
+                    workloads[key]["observed_running_tasks"] += 1
                     counts["additional_replicas"] += 1
                     continue
                 workloads[key] = dict(account=account, region=region, resource_type=ECR,
                                       resource_id=resource_id, workload=workload, deployed=True,
-                                      observed_at=stamp, deployment_source="ecs_describe_tasks")
+                                      observed_at=stamp, deployment_source="ecs_describe_tasks",
+                                      observed_running_tasks=1)
     if expected is not None and seen.keys() != expected:
         raise CaptureError("Described task ARNs differ from the full ListTasks response. Recollect missing batches.")
     counts.update(tasks_observed=len(seen), workload_rows=len(workloads))
-    return {"workloads": [workloads[k] for k in sorted(workloads)]}, dict(sorted(counts.items()))
+    counts = dict(sorted(counts.items()))
+    capture = {"scope": "listed_tasks_reconciled" if expected is not None else "described_tasks_only",
+               "observed_at": stamp, "counts": counts}
+    return {"workloads": [workloads[k] for k in sorted(workloads)], "ecs_capture": capture}, counts
 
 
 def main(argv=None):
