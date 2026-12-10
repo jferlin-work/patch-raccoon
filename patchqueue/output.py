@@ -128,6 +128,10 @@ def counted_groups(groups):
     return sum(group["findings"] > 1 or group["assets"] > 1 for group in groups)
 
 
+CONFIRM_DEPLOYMENT = " Confirm whether and where this artifact is deployed"
+USAGE_ONLY = " Image usage alone cannot identify the running workload."
+
+
 def workload_evidence(group):
     """Pair deployment evidence with the specific asset and keep image usage separate."""
     scopes = {}
@@ -147,8 +151,8 @@ def workload_evidence(group):
                 status = "deployment_unknown"
             check = SCOPE_GAPS[status]
             if row["asset_live_positive"] and row["remediation_surface"] == "ecr_image_build":
-                check += " Image usage alone cannot identify the running workload."
-            check += " Confirm whether and where this artifact is deployed"
+                check += USAGE_ONLY
+            check += CONFIRM_DEPLOYMENT
             check += " before checking a workload control." if group["action"] == "MITIGATE" else "."
         key = (*asset.values(), name or "", status, check or "")
         entry = {"asset": asset, "workload": name, "status": status, "verification": check}
@@ -521,10 +525,13 @@ def package_guidance(row):
         yield "Locate the build or upstream distribution that supplied this binary."
 
 
-MISSING_INVENTORY = SCOPE_GAPS["inventory_missing"] + " Confirm whether and where this artifact is deployed"
+MISSING_INVENTORY = SCOPE_GAPS["inventory_missing"]
 BRIEF_SHARED_CHECKS = {
-    MISSING_INVENTORY + ".": "inventory",
-    MISSING_INVENTORY + " before checking a workload control.": "mitigation inventory",
+    MISSING_INVENTORY + CONFIRM_DEPLOYMENT + ".": "inventory",
+    MISSING_INVENTORY + CONFIRM_DEPLOYMENT + " before checking a workload control.": "mitigation inventory",
+    MISSING_INVENTORY + USAGE_ONLY + CONFIRM_DEPLOYMENT + ".": "image usage without inventory",
+    MISSING_INVENTORY + USAGE_ONLY + CONFIRM_DEPLOYMENT + " before checking a workload control.":
+        "mitigation image usage without inventory",
     SURFACE_CHECKS["ecr_image_build"]: "image rebuild",
     SURFACE_CHECKS["container_image_build"]: "container rebuild",
 }

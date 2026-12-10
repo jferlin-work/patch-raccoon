@@ -53,7 +53,7 @@ class ReaderOutputTests(unittest.TestCase):
             self.assertEqual(cli(*args, "--format", "csv-detail", check=False).returncode, 2)
 
     def test_brief_pools_only_repeated_checks_and_human_formats_shorten_image_ids(self):
-        rows = [finding(i, WEB, kind=ECR, package=f"sample-{i}", path=f"/tmp/pkg-{i}") for i in (1, 2)]
+        rows = [finding(i, WEB, kind=ECR, package=f"sample-{i}", path=f"/tmp/pkg-{i}", image_count=4) for i in (1, 2)]
         with TemporaryDirectory() as directory:
             root = Path(directory)
             scan, out = root / "scan", root / "out"
@@ -66,7 +66,8 @@ class ReaderOutputTests(unittest.TestCase):
 
             brief = export("brief")
             self.assertEqual(brief.count("No matching workload inventory."), 1)
-            self.assertIn("inventory (2 changes)", brief)
+            self.assertIn("image usage without inventory (2 changes)", brief)
+            self.assertIn("Image usage alone cannot identify the running workload.", brief)
             self.assertEqual(brief.count("Find the build that supplies this copy"), 1)
             self.assertIn("image rebuild (2 changes)", brief)
             intro, first, second = brief.strip().split("\n\n")
