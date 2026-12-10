@@ -100,6 +100,8 @@ These diagnostics preserve the original finding, priority and candidate version.
 
 ## Private Markdown and CSV handoffs
 
+When build lineage identifies a base rebuild, read its component links under the existing package actions. CSV retains one row per package action and appends the JSON-array column `base_rebuilds`. [Base rebuild handoffs](layers.md#read-a-rebuild-in-a-private-handoff)
+
 ```sh
 python3 -m patchqueue --findings private/findings.json --workloads private/workloads.json \
   --format csv --output private/out/changes.csv

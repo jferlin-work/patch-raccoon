@@ -1,9 +1,12 @@
 """Verify base layer evidence without collapsing the ordinary package queue."""
 
 from contextlib import redirect_stderr, redirect_stdout
+import csv
 from io import StringIO
 import json
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -35,19 +38,26 @@ class LayerTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
 
-    def run_cli(self, findings, bindings=None, workloads=None, format_="json"):
+    def run_cli(self, findings, bindings=None, workloads=None, format_="json", *, top=None):
         def write(name, data):
             path = self.root / name
             path.write_text(json.dumps(data), encoding="utf-8")
             return str(path)
 
         args = ["--findings", write("scan.json", {"findings": findings}), "--as-of", T, "--format", format_]
+        if top is not None:
+            args += ["--top", str(top)]
         if bindings is not None:
             args += ["--base-lineage", write("lineage.json", {
                 "format": "patch-raccoon/base-lineage/v1", "bindings": bindings,
             })]
         if workloads is not None:
             args += ["--workloads", write("workloads.json", {"workloads": workloads})]
+        if format_ in {"text", "markdown", "csv"}:
+            out = self.root / "handoff"
+            subprocess.run([sys.executable, "-S", "-m", "patchqueue", *args, "--output", str(out)],
+                           cwd=Path(__file__).resolve().parents[1], check=True, capture_output=True)
+            return out.read_text(encoding="utf-8")
         with redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()):
             self.assertEqual(main(args), 0)
         return json.loads(output.getvalue())
@@ -70,6 +80,68 @@ class LayerTest(unittest.TestCase):
         metrics = self.run_cli(findings, [binding(WEB), binding(ARCHIVE)], inventory, "metrics-jsonl")
         self.assertEqual(metrics, self.run_cli(findings, workloads=inventory, format_="metrics-jsonl"))
 
+    def test_handoffs_link_one_build_to_existing_package_actions(self):
+        findings = [observed(1, WEB), observed(2, ARCHIVE)]
+        services = {WEB: "demo-catalog", ARCHIVE: "demo-archive"}
+        inventory = [dict(target(image, name, kind=ECR), deployment_source="ecs_describe_tasks")
+                     for image, name in services.items()]
+        queue = self.run_cli(findings, workloads=inventory)["queue"]
+        ids = [group["id"] for group in queue]
+        self.assertEqual(len(ids), 2)
+        for bound in (False, True):
+            bindings = [binding(WEB), binding(ARCHIVE)] if bound else None
+            with self.subTest(bound=bound):
+                reader = csv.DictReader(StringIO(self.run_cli(findings, bindings, inventory, format_="csv")))
+                self.assertEqual(reader.fieldnames[-2:], ["workload_scope", "base_rebuilds"])
+                rows = list(reader)
+                self.assertEqual([row["action_id"] for row in rows], ids)
+                self.assertEqual([row["action"] for row in rows], ["PATCH", "PATCH"])
+                for row in rows:
+                    part, = json.loads(row["base_rebuilds"])
+                    self.assertEqual([part["asset"]], json.loads(row["assets"]))
+                    scope, = json.loads(row["workload_scope"])
+                    self.assertEqual((scope["asset"], scope["workload"], scope["status"]),
+                                     (part["asset"], services[part["asset"]["id"]], "confirmed"))
+                    self.assertIn("replacement digest", " ".join(json.loads(row["verification_steps"])))
+                    self.assertEqual(part["source_layer_hash"], LAYER)
+                    self.assertEqual(part["rebuild"], {
+                        "action": "REBUILD_BASE", "base_target": "demo/base-linux",
+                        "base_owner": "build-team", "base_manifest_digest": BASE,
+                    } if bound else None)
+                for fmt in ("text", "markdown"):
+                    handoff = self.run_cli(findings, bindings, inventory, format_=fmt)
+                    for index, group in enumerate(queue):
+                        start = handoff.index(group["id"])
+                        next_start = handoff.index(ids[index + 1]) if index + 1 < len(ids) else len(handoff)
+                        section = handoff[start:next_start]
+                        image = group["evidence"][0]["asset"]["id"]
+                        self.assertIn(image, section)
+                        if fmt == "markdown":
+                            self.assertIn(f"Confirmed workload: {services[image]}", section)
+                        self.assertIn("REBUILD_BASE demo/base-linux" if bound else "No verified base rebuild", section)
+                    self.assertEqual("demo/base-linux" in handoff, bound)
+                    self.assertEqual("Check its build lineage" in handoff, not bound)
+                top = self.run_cli(findings, bindings, inventory, format_="text", top=1)
+                self.assertNotIn(queue[1]["evidence"][0]["asset"]["id"], top)
+                metrics = self.run_cli(findings, bindings, inventory, format_="metrics-jsonl")
+                self.assertEqual(metrics["actions_total"], 2)
+                for private in ("demo/base-linux", "build-team", BASE, LAYER, WEB, ARCHIVE, *services.values(), *ids):
+                    self.assertNotIn(private, json.dumps(metrics))
+
+    def test_grouped_patch_keeps_uncovered_components_visible(self):
+        findings = [observed(1, WEB), observed(2, ARCHIVE)]
+        workloads = [target(image, "example-service", kind=ECR, change_target="example/build")
+                     for image in (WEB, ARCHIVE)]
+        row, = csv.DictReader(StringIO(self.run_cli(findings, [binding(WEB)], workloads, "csv")))
+        parts = {part["asset"]["id"]: part for part in json.loads(row["base_rebuilds"])}
+        self.assertEqual(parts[WEB]["rebuild"]["base_target"], "demo/base-linux")
+        self.assertIsNone(parts[ARCHIVE]["rebuild"])
+        self.assertEqual(json.loads(row["workload_scope"])[0]["status"], "confirmed")
+        for fmt in ("text", "markdown"):
+            lines = self.run_cli(findings, [binding(WEB)], workloads, fmt).splitlines()
+            self.assertTrue(any("REBUILD_BASE demo/base-linux" in line and WEB in line for line in lines))
+            self.assertTrue(any("No verified base rebuild" in line and ARCHIVE in line for line in lines))
+
     def test_shared_layer_between_independent_builds_stays_separate(self):
         findings = [observed(1, WEB), observed(2, ARCHIVE)]
         for override in ({"base_owner": "other-team"}, {"base_target": "other/build"},
@@ -91,6 +163,12 @@ class LayerTest(unittest.TestCase):
         self.assertEqual(layers["os_package_observations"], 3)
         action, = layers["rebuild_recommendations"]
         self.assertEqual([c["package"] for c in action["components"]], ["demo-lib"])
+        entries = {r["package"]: json.loads(r["base_rebuilds"])
+                   for r in csv.DictReader(StringIO(self.run_cli([row], [binding(WEB)], format_="csv")))}
+        self.assertEqual(entries["demo-lib"][0]["rebuild"]["base_target"], "demo/base-linux")
+        self.assertIsNone(entries["unknown-arch"][0]["rebuild"])
+        self.assertIsNone(entries["no-fix"][0]["rebuild"])
+        self.assertEqual(entries["language"], [])
 
     def test_scope_missing_hash_and_unbound_images(self):
         for wrong in ({"account": "000000000002"}, {"region": "test-west-2"}, {"repository": "alt"},

@@ -34,6 +34,14 @@ Each `base_layers.rebuild_recommendations` entry proposes `REBUILD_BASE` for one
 
 The original package actions remain available, including packages with no reported fix and components that still need investigation. Rebuild proposals overlap these ordinary actions, so count them separately. After rebuilding the base, roll out its downstream images and verify with a fresh scan. A rebuild proposal does not establish successful rollout or remediation.
 
+## Read a rebuild in a private handoff
+
+Text and Markdown list each covered image and path under its existing package action. `REBUILD_BASE` gives the base target, its owner and pinned manifest digest. Several actions can point to one build. Rebuild it once, then track each downstream image and rollout separately. Text shows only the actions selected by `--top`.
+
+CSV appends a `base_rebuilds` column. Read it by header name and parse its JSON array. Each entry gives the scoped image, source layer hash, package path and a `rebuild` object. Group verified entries by base owner, target, base manifest digest and source layer hash to recover the recommendations and their associated package action IDs. The row count and all preceding columns are preserved.
+
+A null `rebuild` means the report has no verified recommendation for that particular component. Check its build lineage and package evidence. An empty array means the action has no ECR OS package observation with a reported source layer. Never assign one image’s base target to an uncovered image in the same package action.
+
 ## Count and coverage
 
 The diagnostic covers active Inspector ECR OS-package observations before matching to workloads. A single record on an image with multiple workloads counts once. `without_valid_source_layer` counts absent or malformed layer hashes; `with_layer_but_unbound_image` counts the remaining rows with an unverified image identity. The per-layer observations plus these two counts reconcile to `os_package_observations`. Scope or ambiguous identity can limit the result even for images sharing a registry tag. The aggregate metrics stream contains no layer hashes, team labels or build targets.
