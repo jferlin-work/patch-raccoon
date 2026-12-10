@@ -38,6 +38,16 @@ def terminal(value, limit=72):
     return json.dumps(str(value)[:limit], ensure_ascii=True)[1:-1]
 
 
+def print_suppression_review(report, stream):
+    if "suppression_review" not in report:
+        return
+    counts = report["suppression_review"]["counts"]
+    print(f"Local suppression review: {counts['matched']} matched; {counts['missing_metadata']} missing metadata; "
+          f"{counts['explicit_no_reason']} explicitly blank reason; {counts['past_review']} past review-by. "
+          f"{counts['reason_unknown']} reason unknown; {counts['review_by_unknown']} review-by unknown; "
+          f"{counts['not_matched']} sidecar entries did not match a supplied suppressed finding.", file=stream)
+
+
 def print_coverage_gaps(report, stream):
     coverage = report["sources"]["coverage"]
     if coverage["state"] != "scan_rows_only":
@@ -411,6 +421,7 @@ def summary(report, out):
           f"EPSS snapshot: {report['sources']['epss']['state']}; "
           f"coverage: {report['sources']['coverage']['state']}.", file=out)
     print_coverage_gaps(report, out)
+    print_suppression_review(report, out)
     print("Package evidence before workload matching: " + ", ".join(
         f"{kind}={count}" for kind, count in report["package_evidence_counts"].items()
     ), file=out)
@@ -758,6 +769,7 @@ def brief(report, stream):
     print(f"Suppressed finding records excluded from these inputs: {suppressed}.", file=stream)
     if suppressed:
         print("These inputs do not establish suppression reasons or review dates.", file=stream)
+    print_suppression_review(report, stream)
     print_coverage_gaps(report, stream)
     activity = report_action_history(report, stream)
     report_layer_advisories(report, stream)

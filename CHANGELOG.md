@@ -2,8 +2,12 @@
 
 ## Unreleased
 
+- Add the offline Kubernetes-to-ECR workload converter and private ECR age, lifecycle-policy, protected-tag and exact-image KEV evidence, without changing retirement decisions.
+
 - Compare action membership and observed versus explicitly expected finding drops across compatible verified snapshots. Absent findings do not prove closure or a rollout.
 - Add advisory-only unverified shared-source-layer groups and an opt-in, offline known-exploited/critical-live-fix gate. No default pipeline or remediation behavior changes.
+
+- Optional offline suppression review notes flag explicitly blank reasons and overdue reviews without altering the queue.
 
 - Show Inspector scan gaps and unidentified coverage rows separately from findings, without inferring a fleet coverage percentage.
 
