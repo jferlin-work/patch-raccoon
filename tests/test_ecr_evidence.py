@@ -1,0 +1,109 @@
+"""Synthetic end-to-end Inspector, ECR evidence and KEV cases."""
+
+from copy import deepcopy
+from datetime import datetime
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from patchqueue.api import diagnose
+from patchqueue.ecr_evidence import SCHEMA
+from patchqueue.inputs import InputError
+from patchqueue.triage import Policy
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLES = ROOT / "examples"
+SCOPE = {"account": "111111111111", "region": "us-east-1", "repository": "web"}
+IMAGE = {**SCOPE, "digest": "sha256:" + "a" * 64, "tags": ["keep-prod", "ordinary"],
+         "pushed_at": "2026-12-05T20:00:00Z", "last_recorded_pull_at": "2026-12-07T19:59:00Z"}
+CONFIG = {"schema": SCHEMA, "observed_at": "2026-12-09T19:00:00Z", "images": [IMAGE],
+          "reviewed_protected_tag_patterns": ["keep*"],
+          "lifecycle_receipts": [{**SCOPE, "operation": "GetLifecyclePolicy",
+                                  "result": "LifecyclePolicyNotFoundException"}]}
+POLICY = Policy(datetime.fromisoformat("2026-12-09T20:00:00+00:00"))
+
+
+class EcrEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = self.enterContext(TemporaryDirectory())
+        self.path = Path(self.tmp) / "evidence.json"
+        self.config = deepcopy(CONFIG)
+
+    def write(self):
+        self.path.write_text(json.dumps(self.config), encoding="utf-8")
+
+    def report(self, kev=True):
+        self.write()
+        return diagnose(findings=EXAMPLES / "inspector.json", ecr_image_evidence=self.path, policy=POLICY,
+                        kev=EXAMPLES / "kev.json" if kev else None)
+
+    def test_evidence_is_separate_and_exact(self):
+        self.config["images"] += [{**IMAGE, "account": "222222222222"}, {**IMAGE, "region": "us-west-2"},
+                                  {**IMAGE, "repository": "other"}, {**IMAGE, "digest": "sha256:" + "c" * 64}]
+        result = self.report()
+        report = result.pop("ecr_image_evidence")
+        baseline = diagnose(findings=EXAMPLES / "inspector.json", policy=POLICY, kev=EXAMPLES / "kev.json")
+        self.assertEqual(result, baseline)
+        matching = next(i for i in report["images"] if all(i[k] == v for k, v in SCOPE.items())
+                        and i["digest"] == IMAGE["digest"])
+        self.assertEqual(matching["last_pushed"]["age_days"], 4)
+        self.assertEqual(matching["last_recorded_pull"]["age_days"], 2)
+        self.assertEqual(matching["matched_protected_tags"], ["keep-prod"])
+        self.assertEqual(matching["lifecycle_policy"]["state"], "absent")
+        self.assertEqual(sum(i["lifecycle_policy"]["state"] == "unknown" for i in report["images"]), 3)
+        self.assertEqual(len(report["diagnostics"]), 1)
+        self.assertEqual(len(report["diagnostics"][0]["findings"]), 2)
+
+    def test_missing_future_and_inconclusive_policy_never_infer_facts(self):
+        row = self.config["images"][0]
+        row.pop("tags")
+        row.pop("pushed_at")
+        row["last_recorded_pull_at"] = "2026-12-09T19:59:00Z"  # after capture, before report
+        for result in ("AccessDeniedException", "RepositoryNotFoundException", "Success"):
+            with self.subTest(result=result):
+                self.config["lifecycle_receipts"][0]["result"] = result
+                report = self.report()["ecr_image_evidence"]
+                image = report["images"][0]
+                self.assertEqual(image["lifecycle_policy"]["state"], "present" if result == "Success" else "unknown")
+                self.assertEqual(image["last_pushed"]["state"], "missing")
+                self.assertIsNone(image["last_recorded_pull"]["age_days"])
+                self.assertEqual(image["last_recorded_pull"]["state"], "future")
+                self.assertEqual(image["protection_state"], "unknown")
+                self.assertFalse(report["diagnostics"])
+
+    def test_stale_and_future_capture_suppress_diagnostic(self):
+        for date, state in (("2026-12-06T00:00:00Z", "stale"), ("2026-12-10T00:00:00Z", "future")):
+            with self.subTest(state=state):
+                self.config["observed_at"] = date
+                report = self.report()["ecr_image_evidence"]
+                self.assertEqual(report["capture_state"], state)
+                self.assertFalse(report["diagnostics"])
+
+    def test_tag_is_not_assumed_protected_and_catalog_is_optional(self):
+        self.assertFalse(self.report(kev=False)["ecr_image_evidence"]["diagnostics"])
+        self.config.pop("reviewed_protected_tag_patterns")
+        report = self.report()["ecr_image_evidence"]
+        self.assertEqual(report["images"][0]["protection_state"], "unknown")
+        self.assertFalse(report["diagnostics"])
+
+    def test_reject_duplicate_instead_of_cherry_picking(self):
+        self.config["images"].append({**IMAGE, "tags": []})
+        with self.assertRaisesRegex(InputError, "duplicate exact images"):
+            self.report()
+
+    def test_cli_requires_private_json_and_refuses_overwriting_input(self):
+        self.write()
+        command = [sys.executable, "-S", "-m", "patchqueue", "--findings", str(EXAMPLES / "inspector.json"),
+                   "--ecr-image-evidence", str(self.path), "--as-of", POLICY.as_of.isoformat()]
+        for suffix, expected in (([], "private JSON"), (["--output", str(self.path)], "also an input file")):
+            result = subprocess.run(command + suffix, cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(expected, result.stderr)
+            self.assertFalse(result.stdout)
+        out = self.path.with_name("report.json")
+        result = subprocess.run(command + ["--output", str(out)], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ecr_image_evidence", json.loads(out.read_text(encoding="utf-8")))

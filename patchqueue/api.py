@@ -39,6 +39,7 @@ def diagnose(
     base_lineage: PathInput | None = None,
     package_graph: PathInput | None = None,
     retirement_scope: PathInput | None = None,
+    ecr_image_evidence: PathInput | None = None,
     previous: PathInput | None = None,
     expected_finding_drop: int | None = None,
     expect_total: int | None = None,
@@ -73,6 +74,7 @@ def diagnose(
     inputs = {key: _path(value, key) if value is not None else None for key, value in (
         ("workloads", workloads), ("kev_path", kev), ("epss_path", epss), ("digest_map", digest_map),
         ("base_lineage", base_lineage), ("package_graph", package_graph), ("retirement_scope", retirement_scope), ("previous", previous),
+        ("ecr_image_evidence", ecr_image_evidence),
     )}
     try:
         report = run(findings=findings, coverage=_paths(coverage, "coverage"), policy=policy, **inputs,

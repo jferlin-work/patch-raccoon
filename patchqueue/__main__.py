@@ -53,6 +53,7 @@ def main(argv=None):
                         help="explicit expected net drop in active findings (requires --previous and a verified capture)")
     parser.add_argument("--expect-total", type=int, help="expected distinct Inspector findings before filtering")
     parser.add_argument("--workloads", type=Path, help="local workload and ownership evidence JSON")
+    parser.add_argument("--ecr-image-evidence", type=Path, help="local ECR facts; requires private JSON --output")
     parser.add_argument("--retirement-scope", type=Path, help="private reviewed ECR digest allowlist bound to the workload inventory")
     parser.add_argument("--package-graph", type=Path, help="local reviewed image and installed dependency graph receipts")
     parser.add_argument("--base-lineage", type=Path, help="local immutable ECR image-layer to base build bindings")
@@ -105,6 +106,8 @@ def main(argv=None):
         parser.error("--retirement-scope requires explicit --workloads and finding inputs")
     if args.expect_total is not None and (args.expect_total < 0 or args.demo):
         parser.error("--expect-total requires Inspector input and a nonnegative count")
+    if args.ecr_image_evidence and (args.demo or args.format not in {None, "json"} or not args.output):
+        parser.error("--ecr-image-evidence requires explicit findings and private JSON --output PATH")
     if args.demo:
         if args.workloads or args.kev or args.epss or args.coverage or args.as_of or args.base_lineage or args.package_graph:
             parser.error("--demo uses fixed synthetic inputs; do not mix it with external files or --as-of")
@@ -122,7 +125,8 @@ def main(argv=None):
         if args.demo:
             args.as_of = (demo / "as-of.txt").read_text(encoding="ascii").strip()
         inputs = [*(args.findings or []), *args.coverage, args.workloads, args.kev, args.epss,
-                  args.digest_map, args.base_lineage, args.package_graph, args.previous, args.retirement_scope]
+                  args.digest_map, args.base_lineage, args.package_graph, args.previous, args.retirement_scope,
+                  args.ecr_image_evidence]
         if args.package_graph and args.output and args.output.resolve().is_relative_to(
                 (args.package_graph.parent / "sha256").resolve()):
             raise InputError("output would overwrite the graph evidence directory")
@@ -137,39 +141,7 @@ def main(argv=None):
         report = diagnose(
             findings=Capture(args.findings_dir) if args.findings_dir else args.findings,
             workloads=args.workloads, kev=args.kev, epss=args.epss, expect_total=args.expect_total,
-            retirement_scope=args.retirement_scope, package_graph=args.package_graph,
-            previous=args.previous, expected_finding_drop=args.expected_finding_drop,
+            ecr_image_evidence=args.ecr_image_evidence, retirement_scope=args.retirement_scope,
+            package_graph=args.package_graph, previous=args.previous,
+            expected_finding_drop=args.expected_finding_drop,
             base_lineage=args.base_lineage, digest_map=args.digest_map,
-            coverage=args.coverage, max_finding_age_hours=args.max_finding_age_hours,
-            policy=Policy(
-                as_of=time(args.as_of, "--as-of") if args.as_of else datetime.now(UTC),
-                max_context_age_hours=args.max_context_age_hours,
-                max_runtime_age_hours=args.max_runtime_age_hours,
-                max_epss_age_days=args.max_epss_age_days,
-                high_epss=number(args.high_epss, 0, 1, "--high-epss"),
-                sla_days=parse_sla(args.sla),
-                top=args.top,
-            ),
-        )
-        if args.gate:
-            return run_gate(report, args.gate_max_kev_age_hours or 168, sys.stdout)
-        warnings = report["diagnostics"].get("finding_freshness_warnings", [])
-        if warnings:
-            print("patchqueue: finding freshness warning: " + ", ".join(warnings), file=sys.stderr)
-        if args.output:
-            atomic_output(args.output, report, format_, route_filter)
-        else:
-            render(report, format_, sys.stdout, route_filter=route_filter)
-    except BrokenPipeError:
-        return 1
-    except (ValueError, OSError, EOFError, csv.Error) as exc:
-        if args.gate:
-            parser.exit(2, "patchqueue: gate input failed; rerun without --gate locally for details.\n")
-        if format_ == "metrics-jsonl":
-            parser.exit(2, "patchqueue: run failed; rerun locally with --format text for details.\n")
-        parser.exit(2, f"patchqueue: {exc}\n")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
