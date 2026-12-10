@@ -43,6 +43,7 @@ Open the printed `brief.txt` locally. The example proposes a package update and 
 | Tell an image in a registry from one running in ECS, or a package on EC2 | [Follow an Inspector finding from scan to workload](https://github.com/jferlin-work/patch-raccoon/blob/main/docs/service-flows.md) |
 | Repeat a run or collect complete Inspector data | [Save a local setup](https://github.com/jferlin-work/patch-raccoon/blob/main/docs/connections.md) · [Collect and verify a capture](https://github.com/jferlin-work/patch-raccoon/blob/main/docs/collection.md) |
 | Preview tickets or opt in to sending them to selected GitHub, GitLab or Jira projects | [Configure ticket delivery](https://github.com/jferlin-work/patch-raccoon/blob/main/docs/ticket-delivery.md) |
+| Hand one team only the proposed changes it owns | [Export an owner- or change-target handoff](outputs.md#private-markdown-and-csv-handoffs) |
 | Feed aggregate counts to an existing dashboard | [Read the metrics contract](https://github.com/jferlin-work/patch-raccoon/blob/main/docs/outputs.md) |
 
 Keep the detailed queue and ticket previews private. A ticket records proposed work. Use the workload verification step to establish whether a fix reached it.

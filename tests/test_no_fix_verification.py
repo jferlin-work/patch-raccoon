@@ -36,7 +36,7 @@ class NoFixVerificationTests(unittest.TestCase):
             self.assertIn(expected, guidance)
         for unsupported in ("replacement", "rebuild", "after rollout"):
             self.assertNotIn(unsupported, guidance)
-        csv_group = next(row for row in csv.DictReader(io.StringIO(self.demo("csv")))
+        csv_group = next(row for row in csv.DictReader(io.StringIO(self.demo("csv-detail")))
                          if row["action_id"] == mitigation["id"])
         self.assertEqual(json.loads(csv_group["verification_steps"]), steps)
         markdown = self.demo("markdown")

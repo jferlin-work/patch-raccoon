@@ -53,7 +53,7 @@ class LayerTest(unittest.TestCase):
             })]
         if workloads is not None:
             args += ["--workloads", write("workloads.json", {"workloads": workloads})]
-        if format_ in {"text", "markdown", "csv"}:
+        if format_ in {"text", "markdown", "csv-detail"}:
             out = self.root / "handoff"
             subprocess.run([sys.executable, "-S", "-m", "patchqueue", *args, "--output", str(out)],
                            cwd=Path(__file__).resolve().parents[1], check=True, capture_output=True)
@@ -91,7 +91,7 @@ class LayerTest(unittest.TestCase):
         for bound in (False, True):
             bindings = [binding(WEB), binding(ARCHIVE)] if bound else None
             with self.subTest(bound=bound):
-                reader = csv.DictReader(StringIO(self.run_cli(findings, bindings, inventory, format_="csv")))
+                reader = csv.DictReader(StringIO(self.run_cli(findings, bindings, inventory, format_="csv-detail")))
                 self.assertEqual(reader.fieldnames[-2:], ["workload_scope", "base_rebuilds"])
                 rows = list(reader)
                 self.assertEqual([row["action_id"] for row in rows], ids)
@@ -115,7 +115,7 @@ class LayerTest(unittest.TestCase):
                         next_start = handoff.index(ids[index + 1]) if index + 1 < len(ids) else len(handoff)
                         section = handoff[start:next_start]
                         image = group["evidence"][0]["asset"]["id"]
-                        self.assertIn(image, section)
+                        self.assertIn(image[:-52], section)
                         if fmt == "markdown":
                             self.assertIn(f"Confirmed workload: {services[image]}", section)
                         self.assertIn("REBUILD_BASE demo/base-linux" if bound else "No verified base rebuild", section)
@@ -132,15 +132,15 @@ class LayerTest(unittest.TestCase):
         findings = [observed(1, WEB), observed(2, ARCHIVE)]
         workloads = [target(image, "example-service", kind=ECR, change_target="example/build")
                      for image in (WEB, ARCHIVE)]
-        row, = csv.DictReader(StringIO(self.run_cli(findings, [binding(WEB)], workloads, "csv")))
+        row, = csv.DictReader(StringIO(self.run_cli(findings, [binding(WEB)], workloads, "csv-detail")))
         parts = {part["asset"]["id"]: part for part in json.loads(row["base_rebuilds"])}
         self.assertEqual(parts[WEB]["rebuild"]["base_target"], "demo/base-linux")
         self.assertIsNone(parts[ARCHIVE]["rebuild"])
         self.assertEqual(json.loads(row["workload_scope"])[0]["status"], "confirmed")
         for fmt in ("text", "markdown"):
             lines = self.run_cli(findings, [binding(WEB)], workloads, fmt).splitlines()
-            self.assertTrue(any("REBUILD_BASE demo/base-linux" in line and WEB in line for line in lines))
-            self.assertTrue(any("No verified base rebuild" in line and ARCHIVE in line for line in lines))
+            self.assertTrue(any("REBUILD_BASE demo/base-linux" in line and WEB[:-52] in line for line in lines))
+            self.assertTrue(any("No verified base rebuild" in line and ARCHIVE[:-52] in line for line in lines))
 
     def test_shared_layer_between_independent_builds_stays_separate(self):
         findings = [observed(1, WEB), observed(2, ARCHIVE)]
@@ -164,7 +164,7 @@ class LayerTest(unittest.TestCase):
         action, = layers["rebuild_recommendations"]
         self.assertEqual([c["package"] for c in action["components"]], ["demo-lib"])
         entries = {r["package"]: json.loads(r["base_rebuilds"])
-                   for r in csv.DictReader(StringIO(self.run_cli([row], [binding(WEB)], format_="csv")))}
+                   for r in csv.DictReader(StringIO(self.run_cli([row], [binding(WEB)], format_="csv-detail")))}
         self.assertEqual(entries["demo-lib"][0]["rebuild"]["base_target"], "demo/base-linux")
         self.assertIsNone(entries["unknown-arch"][0]["rebuild"])
         self.assertIsNone(entries["no-fix"][0]["rebuild"])

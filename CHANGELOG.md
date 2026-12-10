@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Within a priority tier, actions on confirmed live workloads now come first, followed by findings and assets covered. Priority tiers and action IDs are unchanged.
+- The private brief shows scope counts and pools repeated checks. Human-readable output shortens image digests and leaves out empty routing labels. Markdown and CSV can be scoped to one owner or change target.
+- CSV is now spreadsheet-friendly and scoped per asset/workload; use `--format csv-detail` for the previous one-row-per-action nested schema. [Output and migration guide](docs/outputs.md)
+- Snapshot errors now explain how to collect a verified capture. The collector guide includes a strict per-repository count example for stale aggregates.
+
 - The developer text names the confirmed workload and gives its specific review reason. The fictional no-fix example now points to its own package path.
 
 - Inspector can use a private build dependency graph to identify which project brings in an installed package copy. A read-only npm query can supply the graph. [Setup and worked example](docs/installed-dependencies.md)

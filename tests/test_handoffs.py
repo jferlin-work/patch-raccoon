@@ -20,7 +20,7 @@ class HandoffTests(unittest.TestCase):
             return stream.getvalue()
 
         groups = json.loads(demo("json"))["queue"]
-        entries = list(csv.DictReader(StringIO(demo("csv"))))
+        entries = list(csv.DictReader(StringIO(demo("csv-detail"))))
         self.assertEqual([e["action_id"] for e in entries], [g["id"] for g in groups])
         self.assertGreater(len(entries), 1)
         markdown = demo("markdown")
@@ -47,14 +47,14 @@ class HandoffTests(unittest.TestCase):
             source = root / "findings.json"
             source.write_text(json.dumps({"source": "example", "format": "patch-raccoon/v1",
                                           "findings": [finding]}), encoding="utf-8")
-            for format_ in ("csv", "markdown"):
+            for format_ in ("csv-detail", "markdown"):
                 out = root / format_
                 with redirect_stdout(StringIO()) as stdout:
                     self.assertEqual(main(["--findings", str(source), "--format", format_, "--output", str(out)]), 0)
                 self.assertEqual(stdout.getvalue(), "")
                 if os.name == "posix":
                     self.assertEqual(out.stat().st_mode & 0o777, 0o600)
-            with (root / "csv").open(encoding="utf-8", newline="") as stream:
+            with (root / "csv-detail").open(encoding="utf-8", newline="") as stream:
                 entry, = csv.DictReader(stream)
             self.assertEqual(entry["package"], "'" + package)
             self.assertEqual(entry["reported_version"], "'＝1+2")
@@ -70,7 +70,7 @@ class HandoffTests(unittest.TestCase):
             root = Path(tmp)
             source = root / "empty.json"
             source.write_text('{"findings":[]}', encoding="utf-8")
-            for format_ in ("csv", "markdown"):
+            for format_ in ("csv-detail", "markdown"):
                 args = ["--findings", str(source), "--format", format_]
                 with self.assertRaises(SystemExit) as error, redirect_stderr(StringIO()):
                     main(args)
@@ -80,7 +80,7 @@ class HandoffTests(unittest.TestCase):
                     self.assertEqual(main([*args, "--output", str(out)]), 0)
                 self.assertEqual(stdout.getvalue(), "")
                 exported = out.read_text(encoding="utf-8")
-                if format_ == "csv":
+                if format_ == "csv-detail":
                     self.assertEqual(len(list(csv.reader(StringIO(exported)))), 1)
                 else:
                     self.assertIn("No supported active package findings", exported)

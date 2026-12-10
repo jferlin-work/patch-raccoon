@@ -146,7 +146,7 @@ class BriefTests(unittest.TestCase):
                      if "workload=shared-name | confirmed" in line]
             self.assertEqual(len(lines), 2)
             for image, reason in ((WEB, "severity warrants review (High)"), (ARCHIVE, "whether this workload is in production")):
-                line, = [line for line in lines if image in line]
+                line, = [line for line in lines if image[:-52] in line]
                 self.assertIn(reason, line)
 
     def test_lower_priority_location_in_shared_patch_keeps_its_local_reason(self):
@@ -213,7 +213,7 @@ class BriefTests(unittest.TestCase):
                             digest = row["asset"]["id"].split("@")[1]
                             self.assertIn(group["id"], card)
                             self.assertIn(row["workload"], card)
-                            self.assertIn(row["asset"]["id"], card)
+                            self.assertIn(row["asset"]["id"][:-52], card)
                             self.assertIn(f"Capture: {expected[digest]} running task", card)
                             self.assertEqual("demo/seedling-base" in card, bound)
                             self.assertEqual("Check build lineage" in card, not bound)

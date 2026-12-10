@@ -6,6 +6,8 @@ The CLI writes to stdout by default. `--output PATH` atomically replaces a local
 
 `python3 -m patchqueue --demo --top 2` shows the first two decisions in queue order. With your own data, use `--format brief --output PATH` and keep the file private. Bare finding inputs still return JSON. The brief uses each group's existing priority and verification steps. The reason and reported paths sit beside the workload they describe, including when several workloads share one proposed change. Match the action ID in `--format text` or `--format json` for the reason codes or individual observations. “Start now,” “Next in line,” “Check first” and “Plan routine work” give relative urgency. A deadline requires a separately specified policy.
 
+Each card shows distinct findings and assets covered. The opening counts grouped actions in the full queue even when the first view is capped. Repeated, identical inventory or image-rebuild guidance appears once with a count of affected displayed actions; a card references the shared check where it applies. Location-specific evidence remains on the card. Human-readable formats use short image digests and omit separate account IDs; use the action ID to recover full scoped identifiers from private JSON or CSV. If two short labels in a view would look identical, that view numbers the distinct assets; these labels are not stable identities.
+
 In the first view, a running-task count belongs to the displayed workload and image at the indicated capture time. An out-of-window count cannot confirm deployment now. A verified base build appears beside the package copy it covers. Actions for other packages and separate workload rollouts remain in the queue. When a source layer has no verified rebuild for that copy, the first view asks for build lineage. The [reader trial](reader-trial.md) exercises each case with fictional inputs.
 
 ## Detailed JSON (schema version 3)
@@ -81,7 +83,7 @@ A fresh, positive ECS task inventory match on the observed image digest adds `re
 
 For active findings, `excluded_finding_type` is the sum of the code, network reachability and other finding-type counts. For active package findings, `excluded_resource_type` is the sum of Lambda and other unsupported resource occurrences. A Lambda code finding is counted once under code. The parent totals and their breakdowns overlap. Unknown source labels never become diagnostic keys. [Inspector finding types](https://docs.aws.amazon.com/inspector/v2/APIReference/API_Finding.html)
 
-The private `p2_review_reasons` object counts distinct P2 actions for each reason across the full queue. Counts can overlap. A fully documented high-severity action can have only `severity_needs_review`. Missing context can count both a context gap and an unknown owner. Within P2, a reported available exploit breaks a tie after EPSS and before the severity baseline. The text summary also gives separate counts for excluded findings and unsupported resource occurrences, including on empty queues.
+The private `p2_review_reasons` object counts distinct P2 actions for each reason across the full queue. Counts can overlap. A fully documented high-severity action can have only `severity_needs_review`. Missing context can count both a context gap and an unknown owner. Within each tier, actions with a confirmed live workload sort first, then distinct findings and scoped assets, both descending. EPSS, P2 scanner exploit availability, severity-baseline position and stable action ID break remaining ties. This changes display order, not the priority rules or the severity baseline; unmatched scans are not safe by default. The text summary also gives separate counts for excluded findings and unsupported resource occurrences, including on empty queues.
 
 ## Finding age and SLA
 
@@ -123,20 +125,22 @@ These diagnostics preserve the original finding, priority and candidate version.
 
 ## Private Markdown and CSV handoffs
 
-When build lineage identifies a base rebuild, read its component links under the existing package actions. CSV retains one row per package action and appends the JSON-array column `base_rebuilds`. [Base rebuild handoffs](layers.md#read-a-rebuild-in-a-private-handoff)
+Use Markdown for one section per proposed change. Use CSV for a spreadsheet: there is one row per action and scoped asset/workload, with filterable columns for asset kind, repository, short digest, full digest, workload and confirmation status. The full asset ID, account and region remain available in CSV. Paths and verification steps are readable text, not JSON in cells. The `action_priority` and `action_reasons` describe the parent change. Scope priority, reasons and verification steps describe that row only. Group-level counts repeat for each scope row; count unique action IDs, not spreadsheet rows, to measure changes. Missing fields are empty, and formula-like values are neutralized.
+
+To send a smaller private handoff, export one exact owner or change target at a time:
 
 ```sh
 python3 -m patchqueue --findings private/findings.json --workloads private/workloads.json \
-  --format csv --output private/out/changes.csv
+  --format csv --handoff-owner 'example-platform' --output private/out/platform.csv
+python3 -m patchqueue --findings private/findings.json --workloads private/workloads.json \
+  --format markdown --handoff-target 'example/base-image' --output private/out/base-image.md
 ```
 
-Choose `--format markdown` for a readable section per proposed change, or `csv` for one row per change in queue order. Both export the full queue, including actions below `--top`. A report with zero proposed changes gives a header-only CSV or an explicit empty Markdown queue. The CLI requires a local output file for these formats when using your own findings. Create the destination directory first. Handoffs include private package paths, asset identifiers, and routing information.
+Omit both filters to export the entire queue, including actions below `--top`. Filtering does not rerank or split the evidence inside an action. Actions with no assigned owner or target remain in the unfiltered export. A filter with no matches produces a header-only CSV or an explicit Markdown message. Create the output directory first. These formats require a local output file for real inputs.
 
-Each entry includes the action ID, priority, action, package, reported and candidate fix versions, owner, rollout target, evidence kind, reasons, package diagnostics, paths, and distinct scoped assets. Reasons come from members at the group's priority. CSV encodes paths and assets as JSON arrays inside quoted cells. Each asset carries its kind, ID, account and region. Unknown scalar values are empty CSV cells. Formula-like values receive a leading apostrophe for spreadsheet display. Use the private JSON report for exact original values. Markdown renders scanner and inventory values as literal text.
+**Existing automated CSV readers:** change `--format csv` to `--format csv-detail` to retain one action per row and the original `assets`, `workload_scope`, `verification_steps` and `base_rebuilds` JSON columns. The detailed private JSON report is unchanged. [Base rebuild handoffs](layers.md#read-a-rebuild-in-a-private-handoff)
 
-The appended CSV column `workload_scope` pairs each scoped artifact with its workload evidence. Read it as a JSON array. A `confirmed` entry names the workload that fresh inventory reports as deployed. If the platform was used to infer a child digest, `verification` calls for checking the digest on that workload. An ordinary confirmed entry has a null `verification`.
-
-For `inventory_missing`, `inventory_stale`, `inventory_future`, `deployment_inactive` or `deployment_unknown`, the workload is null and `verification` explains what to establish before checking a workload control. Markdown shows the same information beside each artifact. Image usage alone cannot identify a service. A confirmed deployment does not establish that the affected package ran or that a protection worked.
+A blank workload is not a zero count or proof of safety. Check its status and next step, and consult private JSON for exact evidence. A confirmed image deployment is not confirmation that a vulnerable package ran.
 
 ## Aggregate-only JSON Lines
 

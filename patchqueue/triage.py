@@ -293,13 +293,18 @@ def group_actions(items, baseline, ages, sla_enabled):
             "evidence": members,
         })
     return sorted(queue, key=lambda i: (
-        i["priority"], -(i["max_epss"] if i["max_epss"] is not None else -1),
-        # A positive report breaks an EPSS tie inside P2 only.
+        i["priority"],
+        # Only fresh, deployed inventory confirms a workload. Scanner image usage
+        # and stale, inactive, or missing inventory cannot supply this tie-break.
+        -any(member["workload_live_confirmed"] for member in i["evidence"]),
+        -i["findings"], -i["assets"],
+        -(i["max_epss"] if i["max_epss"] is not None else -1),
+        # A positive report breaks a remaining EPSS tie inside P2 only.
         -(i["priority"] == P2 and any(
             member["exploit_available_reported"] == "YES" and member["priority"] == P2
             for member in i["evidence"]
         )),
-        i["best_severity_baseline_rank"], -i["assets"], -i["findings"], i["id"],
+        i["best_severity_baseline_rank"], i["id"],
     ))
 
 

@@ -73,6 +73,72 @@ Suppose a fictional repository was deleted between the independent count and col
 2. If the original scope can be reconciled, obtain a fresh independent count for it. If only the remaining repositories can be verified, record a narrower scope, apply equivalent filters to both operations and obtain a fresh independent count for that scope. A count of repositories cannot establish a count of findings. If no independent finding count is available for equivalent filters, leave that scope unverified.
 3. Retry the collection from the first page into a new destination with the same filters and the new independent expected total. Never subtract an estimated deleted-repository contribution or substitute the number of rows the failed run consumed. A successful narrower capture covers only the recorded scope.
 
+#### Worked example: count critical findings for one current ECR repository
+
+An old account-level count says 67. A current repository inventory shows that
+`example-web` and `example-worker` still exist and `example-retired` does not.
+Fresh, equivalent-scope repository counts say 42 and 18 for the two current
+repositories. The retry is two independent captures: 42 for `example-web`, and
+18 for `example-worker`. Do not use 67, infer that the deleted repository had
+seven findings, or derive either count from a failed listing.
+
+For each repository, first check it exists in the target account and region.
+An authorized inventory role can use [ECR DescribeRepositories](https://docs.aws.amazon.com/cli/latest/reference/ecr/describe-repositories.html)
+with that account and region; the collector does not require ECR permission.
+Then request a fresh [Inspector repository aggregation](https://docs.aws.amazon.com/inspector/v2/APIReference/API_RepositoryAggregation.html).
+This example assumes the counting and collecting identities have equivalent visibility.
+Set `ACCOUNT`, `AWS_REGION`, and `PROFILE` using authorized local values, and
+substitute each real repository for the fictional example:
+
+```sh
+set -eu
+umask 077
+mkdir -p private/runs
+: "${ACCOUNT:?set the target AWS account}"
+: "${AWS_REGION:?set the collection region}"
+: "${PROFILE:?set the authorized Inspector profile}"
+REPO=example-web
+aws --profile "$PROFILE" --region "$AWS_REGION" inspector2 list-finding-aggregations \
+  --aggregation-type REPOSITORY --account-ids "comparison=EQUALS,value=$ACCOUNT" \
+  --aggregation-request "{\"repositoryAggregation\":{\"repositories\":[{\"comparison\":\"EQUALS\",\"value\":\"$REPO\"}]}}" \
+  --no-cli-pager --output json > "private/$REPO-aggregation.json"
+```
+
+Leave AWS CLI pagination on. In `responses[].repositoryAggregation`, inspect
+the exact repository and account, AWS provider and region where returned, and
+the `severityCounts.critical` field, **not** `affectedImages`. Do not treat a
+missing or ambiguous count as zero. The repository aggregation does not take
+explicit lifecycle or finding-type filters, so use its count **only** if you
+can independently establish it represents the same active, critical ECR
+package findings. Otherwise get a separately verified count for those exact
+filters, or stop. Save the count's scope and observation time privately.
+[Repository response fields](https://docs.aws.amazon.com/inspector/v2/APIReference/API_RepositoryAggregationResponse.html)
+
+For the fictional verified count of 42, use the following filter and collector.
+Set `EXPECTED_TOTAL` to the just-verified count (42 for `example-web` in this example).
+Repeat with separate filters, count, and destination for the next repository.
+
+```sh
+cat > "private/$REPO-filters.json" <<JSON
+{
+  "awsAccountId": [{"comparison": "EQUALS", "value": "$ACCOUNT"}],
+  "findingStatus": [{"comparison": "EQUALS", "value": "ACTIVE"}],
+  "findingType": [{"comparison": "EQUALS", "value": "PACKAGE_VULNERABILITY"}],
+  "resourceType": [{"comparison": "EQUALS", "value": "AWS_ECR_CONTAINER_IMAGE"}],
+  "severity": [{"comparison": "EQUALS", "value": "CRITICAL"}],
+  "ecrImageRepositoryName": [{"comparison": "EQUALS", "value": "$REPO"}]
+}
+JSON
+: "${EXPECTED_TOTAL:?set the independently verified repository count}"
+AWS_PROFILE="$PROFILE" python3 -m contrib.collect_inspector --region "$AWS_REGION" \
+  --filters "private/$REPO-filters.json" --expect-total "$EXPECTED_TOTAL" \
+  --destination "private/runs/$REPO-$(date -u +%Y%m%dT%H%M%SZ)"
+```
+
+If either capture disagrees with its own total, it still fails. The result is
+one verified capture per successful repository, not a replacement for the
+account-wide baseline. Compare only captures with matching filters.
+
 ### Findings freshness
 
 Add `--max-finding-age-hours 48` to the offline ranking command to check each input against `--as-of` (current UTC by default). Raw Inspector files are checked independently in argument order. A verified capture is a single input across all pages. The newest `updatedAt` across all statuses and types describes when a finding last changed. A capture's `completedAt` separately records when the collector finished. A quiet workload can return old updates from a freshly collected snapshot.
