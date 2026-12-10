@@ -5,6 +5,9 @@ import csv
 import io
 import json
 from pathlib import Path
+import re
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -36,10 +39,29 @@ class NoFixVerificationTests(unittest.TestCase):
         csv_group = next(row for row in csv.DictReader(io.StringIO(self.demo("csv")))
                          if row["action_id"] == mitigation["id"])
         self.assertEqual(json.loads(csv_group["verification_steps"]), steps)
-        for format_ in ("text", "markdown"):
-            rendered = self.demo(format_)
-            for step in steps:
-                self.assertIn(step, rendered)
+        markdown = self.demo("markdown")
+        for step in steps:
+            self.assertIn(step, markdown)
+
+    def test_default_cli_text_binds_steps_to_each_displayed_action(self):
+        groups = json.loads(self.demo("json"))["queue"]
+        self.assertEqual([g["action"] for g in groups[:2]], ["PATCH", "MITIGATE"])
+        for top in (1, 2):
+            with self.subTest(top=top):
+                text = subprocess.check_output(
+                    [sys.executable, "-S", "-m", "patchqueue", "--demo", "--top", str(top)],
+                    cwd=Path(__file__).resolve().parents[1], text=True, timeout=10,
+                )
+                # The priority summary uses a colon. Each action row starts with a tier and a space.
+                sections = re.split(r"(?m)^(?=P[0-3]_[A-Z]+ )", text)[1:]
+                self.assertEqual(len(sections), top)
+                for section, group in zip(sections, groups[:top], strict=True):
+                    heading, *checks = section.splitlines()
+                    self.assertTrue(heading.startswith(f"{group['priority']} {group['action']} {group['package']}"))
+                    self.assertTrue(heading.endswith(group["id"]))
+                    self.assertEqual(checks, ["  - " + step for step in group["verification_steps"]])
+                    for word in ("replacement", "rollout"):
+                        self.assertEqual(word in section.lower(), group["action"] == "PATCH")
 
     def test_cli_verify_fix_waits_for_an_applicable_version(self):
         row = finding(1, HOST_1, fixed=None)

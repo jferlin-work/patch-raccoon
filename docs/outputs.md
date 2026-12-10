@@ -26,7 +26,7 @@ Priority tells you how soon to investigate. Read the action and its `verificatio
 | `MITIGATE` | Read whether the scanner explicitly reports a fix as unavailable or supplies no confirmed version. Check the installed copy against the vendor advisory for that release. If the vendor documents a temporary protection and your team approves and applies it, verify its effective setting or behavior on the affected workload. Otherwise, leave protection unverified. |
 | `VERIFY_FIX` | Check the installed copy and consult the advisory for that release. Schedule a patch only when you can identify an applicable fixed version. |
 
-Both no-fix actions have a null `fixed_version`. For a group with both explicitly unavailable and unknown observations, the steps describe both. Markdown and CSV keep the steps with each action. Text pools the steps for the displayed actions. Use private JSON, Markdown or CSV to see which steps belong to each group.
+Both no-fix actions have a null `fixed_version`. For a group with both explicitly unavailable and unknown observations, the steps describe both. Text lists the verification steps directly beneath each displayed action. The action ID at the end of the row distinguishes groups with the same package name. `--top` limits both the action rows and their checks. Private JSON, Markdown and CSV include the steps for every group.
 
 ## Remediation surface
 
