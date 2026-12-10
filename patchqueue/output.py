@@ -164,6 +164,8 @@ def workload_evidence(group):
 def image_deployment_note(scope, members):
     if scope["status"] == "confirmed" and any(row["remediation_surface"] in {"container_image_build", "ecr_image_build"}
                                               for row in members):
+        if scope["verification"] == INFERRED_CHILD_CHECK:
+            return "Package execution is unconfirmed."
         return "Inventory confirms image deployment. Package execution is unconfirmed."
     return None
 
@@ -563,6 +565,13 @@ def sample_labels(values):
     return f"{label} (+{omitted} more)" if omitted > 0 else label
 
 
+def workload_sample(workloads):
+    ordered = sorted(workloads, key=lambda item: (item[2], *item[:2]))
+    labels = [terminal(name) for _, _, name in ordered[:BRIEF_LIMIT]]
+    omitted = len(ordered) - len(labels)
+    return ", ".join(labels) + (f" (+{omitted} more)" if omitted else "")
+
+
 def brief_capture(members, confirmed, stream):
     counts = {(row["context_observed_at"], row["observed_running_tasks"]) for row in members
               if "observed_running_tasks" in row}
@@ -582,14 +591,15 @@ def brief_capture(members, confirmed, stream):
 def brief_locations(group, scopes, shared, labels, stream):
     # Keep materially different scope evidence separate, but collapse the same facts on the same artifact.
     locations = {}
-    live, uncertain, checks, notes = set(), set(), set(), set()
+    live, inferred, uncertain, checks, notes = set(), set(), set(), set(), set()
     for scope, members in scopes:
         asset = scope["asset"]
         verification = scope["verification"]
         name, status = scope["workload"], scope["status"]
         confirmed = status == "confirmed"
         if confirmed:
-            live.add((asset["account"], asset["region"], name))
+            observed = inferred if verification == INFERRED_CHILD_CHECK else live
+            observed.add((asset["account"], asset["region"], name))
         else:
             uncertain.add(asset_key(asset))
         if verification:
@@ -605,18 +615,22 @@ def brief_locations(group, scopes, shared, labels, stream):
         key = (local_priority, asset_key(asset), status, verification, reason, paths, hints)
         locations.setdefault(key, []).append((name, members))
 
-    if len(live) > 1:
-        print(f"  Deployed on {len(live)} workloads: "
-              + sample_labels(terminal(name) for _, _, name in sorted(live, key=lambda item: (item[2], *item[:2]))),
-              file=stream)
-    if live and uncertain:
+    if len(live) > 1 or (live and inferred):
+        print(f"  Deployed on {len(live)} workload{'s' if len(live) != 1 else ''}: "
+              + workload_sample(live), file=stream)
+    if inferred:
+        print(f"  Possible child-digest match on {len(inferred)} workload{'s' if len(inferred) != 1 else ''}: "
+              + workload_sample(inferred), file=stream)
+    if (live or inferred) and uncertain:
         print(f"  Deployment also unresolved for {len(uncertain)} asset(s) in this change.", file=stream)
-    elif not live and len(locations) > BRIEF_LIMIT:
+    elif not (live or inferred) and len(locations) > BRIEF_LIMIT:
         print("  Workload deployment is unconfirmed.", file=stream)
 
     samples = sorted(locations.items(), key=lambda item: item[0][0])[:BRIEF_LIMIT]
     for (_, asset, status, verification, reason, paths, hints), entries in samples:
         names = sample_labels(terminal(name) for name, _ in entries if name is not None)
+        if len(entries) > 1 and len(locations) == 1 and (len(live) > 1 or inferred):
+            names = "affected asset"
         marker = ""
         if verification in shared:
             marker = f" [shared: {BRIEF_SHARED_CHECKS[verification]}]"
@@ -644,24 +658,35 @@ def brief_locations(group, scopes, shared, labels, stream):
         print(f"    {check}", file=stream)
     if labels_used := [BRIEF_SHARED_CHECKS[check] for check in shared if check in checks]:
         print("  Shared scope checks: " + ", ".join(labels_used) + ".", file=stream)
+    if len(notes) > 1:
+        notes.discard("Package execution is unconfirmed.")
     for note in sorted(notes):
         print(f"    {note}", file=stream)
 
 
-def brief_rebuilds(parts, shared, stream):
-    builds = {(build["base_target"], build["base_owner"], part["path"] or "")
-              for part in parts if (build := part["rebuild"])}
-    for target, owner, path in sorted(builds)[:BRIEF_LIMIT]:
+def brief_rebuilds(parts, labels, shared, stream):
+    builds, unconfirmed = {}, set()
+    for part in parts:
+        location = labels[asset_key(part["asset"])]
+        if build := part["rebuild"]:
+            key = (build["base_target"], build["base_owner"], build["base_manifest_digest"], part["path"] or "")
+            builds.setdefault(key, set()).add(location)
+        else:
+            unconfirmed.add(location)
+    for target, owner, digest, path in sorted(builds)[:BRIEF_LIMIT]:
         label = f" for {terminal(path, limit=None)}" if path.strip() else ""
+        covered = sample_labels(sorted(builds[(target, owner, digest, path)]))
         print(f"    Base build{label}: {terminal(target, limit=None)} "
-              f"(owner {terminal(owner, limit=None)}). Verify each downstream image after rebuilding.", file=stream)
+              f"(owner {terminal(owner, limit=None)}, base {short_digest(digest)}). "
+              f"Covers {covered}. Verify the covered image(s) after rebuilding.", file=stream)
     if len(builds) > BRIEF_LIMIT:
         print(f"    {len(builds) - BRIEF_LIMIT} more verified base build entries in private JSON.", file=stream)
-    if any(not part["rebuild"] for part in parts):
+    if unconfirmed:
+        locations = sample_labels(sorted(unconfirmed))
         if CHECK_BASE_LINEAGE in shared:
-            print("    Unconfirmed base copies: see shared base lineage check.", file=stream)
+            print(f"    Unconfirmed base copies on {locations}; see shared base lineage check.", file=stream)
         else:
-            print(f"    {CHECK_BASE_LINEAGE}", file=stream)
+            print(f"    Unconfirmed base copies on {locations}. {CHECK_BASE_LINEAGE}", file=stream)
 
 
 def brief(report, stream):
@@ -701,7 +726,7 @@ def brief(report, stream):
         if group["change_target"]:
             print(f"  Change target: {terminal(group['change_target'], limit=None)}", file=stream)
         brief_locations(group, scopes, shared, labels_by_asset, stream)
-        brief_rebuilds(rebuilds, shared, stream)
+        brief_rebuilds(rebuilds, labels_by_asset, shared, stream)
         labels = [BRIEF_SHARED_CHECKS[step] for step in group["verification_steps"] if step in shared]
         if labels:
             print("  Shared checks: " + ", ".join(labels) + ".", file=stream)

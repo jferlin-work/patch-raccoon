@@ -6,7 +6,7 @@ import unittest
 
 from make_demo import ACCOUNT, ARCHIVE, AS_OF, ECR, REGION, T, WEB, finding, target
 from test_brief import cli
-from test_layers import observed
+from test_layers import binding, observed
 
 
 class CompactBriefTests(unittest.TestCase):
@@ -43,13 +43,24 @@ class CompactBriefTests(unittest.TestCase):
                             for row in group["evidence"]))
         intro, card = brief.strip().split("\n\n")
         self.assertIn("Showing 1 of 1", intro)
-        self.assertIn("Deployed on 60 workloads: example-00, example-01, example-02 (+57 more)", card)
+        self.assertIn("Possible child-digest match on 60 workloads: example-00, example-01, example-02 (+57 more)", card)
+        self.assertNotIn("Deployed on ", card)
+        self.assertNotIn("Inventory confirms image deployment.", card)
         self.assertNotIn("example-03", card)
         self.assertEqual(card.count("Where:"), 1)
         self.assertEqual(card.count("The child digest was inferred"), 1)
         self.assertEqual(card.count("Package execution is unconfirmed."), 1)
         self.assertLessEqual(len(card.splitlines()), 14)
         self.assertIn(group["id"], card)
+
+        direct = target(WEB, "example-direct", kind=ECR, env="nonprod", change_target="example/base")
+        mixed, _ = self.run_files({"findings": {"findings": [finding(1, WEB, kind=ECR)]},
+                                   "workloads": {"workloads": [direct, *inventory]},
+                                   "digest-map": mapping})
+        self.assertIn("Deployed on 1 workload: example-direct", mixed)
+        self.assertIn("Possible child-digest match on 60 workloads", mixed)
+        self.assertEqual(mixed.count("Package execution is unconfirmed."), 1)
+        self.assertEqual(mixed.count("The child digest was inferred"), 1)
 
     def test_usage_only_and_pathless_lineage_pool_without_claiming_a_workload(self):
         rows = [observed(i, WEB if i == 1 else ARCHIVE, package=f"sample-{i}", path=" ", image_count=5)
@@ -62,3 +73,20 @@ class CompactBriefTests(unittest.TestCase):
         self.assertNotIn("Base build for ", brief)
         self.assertNotIn("Deployed on ", brief)
         self.assertEqual(brief.count("Workload unconfirmed"), 2)
+
+
+    def test_verified_rebuild_only_names_covered_assets(self):
+        inventory = [target(image, "example-service", kind=ECR, env="nonprod", change_target="example/base")
+                     for image in (WEB, ARCHIVE)]
+        brief, report = self.run_files({
+            "findings": {"findings": [observed(1, WEB), observed(2, ARCHIVE)]},
+            "workloads": {"workloads": inventory},
+            "base-lineage": {"format": "patch-raccoon/base-lineage/v1", "bindings": [binding(WEB)]},
+        })
+        self.assertEqual(len(report["queue"]), 1)
+        confirmed, = [line for line in brief.splitlines() if "Base build for" in line]
+        self.assertIn(WEB[:-52], confirmed)
+        self.assertNotIn(ARCHIVE[:-52], confirmed)
+        uncertain, = [line for line in brief.splitlines() if "Unconfirmed base copies" in line]
+        self.assertIn(ARCHIVE[:-52], uncertain)
+        self.assertNotIn(WEB[:-52], uncertain)
