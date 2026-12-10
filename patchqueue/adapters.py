@@ -267,12 +267,14 @@ def build_copy_architectures(asset, image, resource, finding, raw):
     return None
 
 
-def inspector_records(exports, diagnostics, now, max_age, retirement=None):
+def inspector_records(exports, diagnostics, now, max_age, retirement=None, suppressed=None):
     for item in inspector_snapshot(exports, diagnostics):
         ref = item["findingArn"]
         status = enum(item.get("status"), {"ACTIVE", "CLOSED", "SUPPRESSED"}, f"{ref}: status")
         if retirement is not None:
             retirement.observe(item, now, max_age)
+        if suppressed is not None and status == "SUPPRESSED":
+            suppressed.add(ref)
         if status != "ACTIVE":
             diagnostics[f"excluded_{status.lower()}"] += 1
             continue
@@ -492,7 +494,7 @@ def reconcile_fix_reports(records):
                 records[index] = replace(record, package=record.package._replace(fix_disputed=True))
 
 
-def read_records(paths, now, runtime_hours, timings=None, snapshot=None, retirement=None):
+def read_records(paths, now, runtime_hours, timings=None, snapshot=None, retirement=None, suppressed=None):
     if isinstance(paths, Capture):
         diagnostics = Counter()
         records = []
@@ -506,7 +508,7 @@ def read_records(paths, now, runtime_hours, timings=None, snapshot=None, retirem
                 timing.observe(findings)
             page_count += 1
             records.extend(inspector_records(
-                [(path, {"findings": findings})], diagnostics, now, timedelta(hours=runtime_hours), retirement,
+                [(path, {"findings": findings})], diagnostics, now, timedelta(hours=runtime_hours), retirement, suppressed,
             ))
         diagnostics["capture_pages_verified"] = page_count
         diagnostics["capture_distinct_findings"] = diagnostics["input_findings"]
@@ -553,5 +555,5 @@ def read_records(paths, now, runtime_hours, timings=None, snapshot=None, retirem
                               if previous_context.get(key) == value}
                     record = replace(record, package_context=agreed or None)
             records[record.ref] = record
-    from_aws = inspector_records(aws_exports, diagnostics, now, timedelta(hours=runtime_hours), retirement)
+    from_aws = inspector_records(aws_exports, diagnostics, now, timedelta(hours=runtime_hours), retirement, suppressed)
     return [*from_aws, *(records[k] for k in sorted(records))], diagnostics, dict(sorted(sources.items()))

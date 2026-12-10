@@ -42,6 +42,7 @@ def diagnose(
     ecr_image_evidence: PathInput | None = None,
     previous: PathInput | None = None,
     expected_finding_drop: int | None = None,
+    suppression_review: PathInput | None = None,
     expect_total: int | None = None,
     max_finding_age_hours: int | None = None,
 ) -> dict:
@@ -75,6 +76,7 @@ def diagnose(
         ("workloads", workloads), ("kev_path", kev), ("epss_path", epss), ("digest_map", digest_map),
         ("base_lineage", base_lineage), ("package_graph", package_graph), ("retirement_scope", retirement_scope), ("previous", previous),
         ("ecr_image_evidence", ecr_image_evidence),
+        ("suppression_review_path", suppression_review),
     )}
     try:
         report = run(findings=findings, coverage=_paths(coverage, "coverage"), policy=policy, **inputs,

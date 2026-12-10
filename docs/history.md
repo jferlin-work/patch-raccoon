@@ -35,3 +35,29 @@ An action is new, unchanged, reduced, expanded, changed at the same size, or no 
 
 If you have an explicit rollout expectation, pass `--expected-finding-drop N` with a verified capture and `--previous`. Both must include ACTIVE findings; a CLOSED-only capture cannot measure the drop.
 For example, `--expected-finding-drop 4` with an observed net drop of 3 reports a difference of -1. The observation is the net number of active records across the comparable capture scope, so it also reflects newly observed and suppressed findings. It does not prove that a particular change shipped. The expectation is not inferred from the action count.
+
+## Review suppressions offline
+
+To review reasons and review deadlines, provide a locally maintained sidecar and an Inspector input that actually includes `SUPPRESSED` findings:
+
+```sh
+python3 -m patchqueue --findings private/findings.json \
+  --suppression-review private/review.json --format brief --output private/review-brief.txt
+```
+
+The same option accepts a verified `--findings-dir`. It needs a private output file. Brief and text show counts only; private JSON adds `suppression_review` with the matched notes, per-finding flags and counts.
+
+```json
+{
+  "format": "patch-raccoon/suppression-review/v1",
+  "reviews": [
+    {
+      "finding_arn": "arn:aws:inspector2:us-east-1:111111111111:finding/example001",
+      "reason": "Team reviewed the exception for the staging image.",
+      "review_by": "2026-12-20T18:00:00Z"
+    }
+  ]
+}
+```
+
+Use one entry per exact ARN. Omit the reason if unknown; an empty or whitespace-only reason explicitly records no reason. Omit `review_by` or set it to null if unknown. Dates must include seconds and end in `Z` or `+00:00`; only dates strictly before the report's evaluation time are past due. An unmatched row may be outside the supplied scope or no longer suppressed; the report does not assign its notes to another finding. Active-only inputs cannot show suppression coverage. AWS does not supply these notes in finding rows; Patch Raccoon does not discover rules, verify the local review, change suppressions, or alter the queue or metrics.

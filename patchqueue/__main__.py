@@ -48,6 +48,7 @@ def main(argv=None):
                         help="Inspector v2, Trivy v2 JSON, or Patch Raccoon v1; repeatable")
     source.add_argument("--findings-dir", type=Path, help="verified local Inspector page capture directory")
     source.add_argument("--demo", action="store_true", help="run the bundled synthetic examples")
+    parser.add_argument("--suppression-review", type=Path, help="local reviewed Inspector suppression metadata")
     parser.add_argument("--previous", type=Path, help="compare a previous private Inspector capture queue")
     parser.add_argument("--expected-finding-drop", type=int,
                         help="explicit expected net drop in active findings (requires --previous and a verified capture)")
@@ -102,6 +103,9 @@ def main(argv=None):
         parser.error(f"private {args.format} output requires --output PATH")
     if args.digest_map and not args.workloads:
         parser.error("--digest-map requires --workloads")
+    if args.suppression_review and (args.demo or not args.output
+                                    or args.format not in (None, "json", "brief", "text")):
+        parser.error("--suppression-review requires explicit findings and a private --output with json, brief or text")
     if args.retirement_scope and (args.demo or not args.workloads):
         parser.error("--retirement-scope requires explicit --workloads and finding inputs")
     if args.expect_total is not None and (args.expect_total < 0 or args.demo):
@@ -126,7 +130,7 @@ def main(argv=None):
             args.as_of = (demo / "as-of.txt").read_text(encoding="ascii").strip()
         inputs = [*(args.findings or []), *args.coverage, args.workloads, args.kev, args.epss,
                   args.digest_map, args.base_lineage, args.package_graph, args.previous, args.retirement_scope,
-                  args.ecr_image_evidence]
+                  args.ecr_image_evidence, args.suppression_review]
         if args.package_graph and args.output and args.output.resolve().is_relative_to(
                 (args.package_graph.parent / "sha256").resolve()):
             raise InputError("output would overwrite the graph evidence directory")
@@ -143,6 +147,7 @@ def main(argv=None):
             workloads=args.workloads, kev=args.kev, epss=args.epss, expect_total=args.expect_total,
             ecr_image_evidence=args.ecr_image_evidence,
             retirement_scope=args.retirement_scope, package_graph=args.package_graph,
+            suppression_review=args.suppression_review,
             previous=args.previous, expected_finding_drop=args.expected_finding_drop,
             base_lineage=args.base_lineage, digest_map=args.digest_map,
             coverage=args.coverage, max_finding_age_hours=args.max_finding_age_hours,

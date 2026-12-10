@@ -20,6 +20,7 @@ from .pages import Capture
 from .layers import layer_report
 from .retirement import RetirementScope
 from .ecr_evidence import evidence_report
+from .suppressions import suppression_review
 
 P0, P1, P2, P3 = "P0_NOW", "P1_NEXT", "P2_VERIFY", "P3_PLAN"
 REVIEW_SEVERITIES = {"CRITICAL", "HIGH", "UNTRIAGED"}
@@ -334,14 +335,15 @@ def p2_review_reasons(queue):
 
 def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
         max_finding_age_hours=None, digest_map=None, base_lineage=None, previous=None, retirement_scope=None,
-        package_graph=None, ecr_image_evidence=None):
+        package_graph=None, ecr_image_evidence=None, suppression_review_path=None):
     snapshot = {} if isinstance(findings, Capture) else None
     if previous is not None and snapshot is None:
         raise InputError("comparison requires a verified Inspector capture via --findings-dir")
     timings = [] if max_finding_age_hours is not None else None
     scope = RetirementScope.load(retirement_scope) if retirement_scope is not None else None
+    suppressed = set() if suppression_review_path is not None else None
     records, diagnostics, scanner_files = read_records(
-        findings, policy.as_of, policy.max_runtime_age_hours, timings, snapshot, scope,
+        findings, policy.as_of, policy.max_runtime_age_hours, timings, snapshot, scope, suppressed,
     )
     reconcile_fix_reports(records)
     if package_graph is not None:
@@ -445,6 +447,8 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
         report["retirement_review"] = scope.report(inventory, records, policy)
     if ecr_image_evidence is not None:
         report["ecr_image_evidence"] = evidence_report(ecr_image_evidence, records, kev, kev_meta["state"], policy)
+    if suppressed is not None:
+        report["suppression_review"] = suppression_review(suppression_review_path, suppressed, policy.as_of)
     layers = layer_report(records, base_lineage)
     if base_lineage is not None or layers["os_package_observations"]:
         report["base_layers"] = layers
