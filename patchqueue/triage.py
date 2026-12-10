@@ -368,6 +368,8 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
                 item["diagnostic_codes"] = codes
             if workload:
                 item["deployment_source"] = workload.deployment_source
+                if workload.observed_running_tasks is not None:
+                    item["observed_running_tasks"] = workload.observed_running_tasks
             if workload and workload.identity_basis != "exact":
                 item["image_identity_basis"] = workload.identity_basis
                 item["requested_image_reference"] = workload.image_reference

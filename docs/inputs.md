@@ -29,6 +29,7 @@ Use JSON files in AWS CLI `inspector2 list-findings` and `inspector2 list-covera
 | Field | Mapping and interpretation |
 |---|---|
 | `account`, `region`, `resource_type`, `resource_id` | Match the scanner resource, not the data collector's account. On EC2, use the instance ID as reported by Inspector. On ECR use `repository-name@sha256:<64 hex characters>`, without the registry hostname. Use the repository's account and region as reported by Inspector. |
+| `observed_running_tasks` | Optional positive integer for `deployment_source=ecs_describe_tasks`. Counts distinct running tasks observed for this workload, container and scoped digest at `observed_at`. Omission leaves the count unknown. [Private ECS inventory](ecs.md) |
 | `workload` | Unique within one scanner asset. An ECR image may map to several workloads; keep a separate row for each. |
 | `owner`, `change_target` | Optional. Only set a common change target if all its assets can be addressed by the same owner-controlled patch or rollout. An omitted change target restricts grouping to the asset and workload. |
 | `observed_at` | Required. Record when these facts were checked, with time zone. One timestamp represents the whole row; do not stamp stale attributes with the extraction time. |
