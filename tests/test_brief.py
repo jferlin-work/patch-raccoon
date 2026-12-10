@@ -31,6 +31,8 @@ class BriefTests(unittest.TestCase):
                 self.assertIn(group["id"], block)
                 self.assertIn("web-prod", block)
                 self.assertIn("public-facing", block)
+                self.assertIn("exploited in the wild", block)
+                self.assertIn("Whether an attack occurred on this workload is unknown", block)
                 self.assertIn("Package execution is unconfirmed.", block)
                 self.assertEqual([s.removeprefix("  Verify: ") for s in block.splitlines() if s.startswith("  Verify: ")],
                                  group["verification_steps"])
@@ -115,6 +117,25 @@ class BriefTests(unittest.TestCase):
                     self.assertNotIn("whether this workload is in production", reasons["sample-one"])
                     self.assertIn("whether this workload is in production", reasons["sample-two"])
                     self.assertNotIn("severity warrants review (High)", reasons["sample-two"])
+
+    def test_lower_priority_location_in_shared_patch_keeps_its_local_reason(self):
+        scan = [finding(1, WEB, kind=ECR, advisory=cve(20)), finding(2, ARCHIVE, kind=ECR, advisory=cve(1))]
+        inventory = [target(WEB, "urgent-site", kind=ECR, exposure="public", change_target="demo/build"),
+                     target(ARCHIVE, "review-site", kind=ECR, env="nonprod", change_target="demo/build")]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scan").write_text(json.dumps({"findings": scan}))
+            (root / "inventory").write_text(json.dumps({"workloads": inventory}))
+            args = ["--findings", root / "scan", "--workloads", root / "inventory", "--kev", "examples/kev.json",
+                    "--epss", "examples/epss.csv", "--as-of", AS_OF.isoformat()]
+            group, = json.loads(cli(*args).stdout)["queue"]
+            self.assertEqual({row["priority"] for row in group["evidence"]}, {"P0_NOW", "P2_VERIFY"})
+            cli(*args, "--format", "brief", "--output", root / "brief")
+            locations = (root / "brief").read_text().split("  Where: ")[1:]
+            low, = [section for section in locations if section.startswith("review-site")]
+            self.assertIn("Another location sets the timing", low)
+            self.assertIn("severity warrants review (High)", low)
+            self.assertNotIn("exploited in the wild", low)
 
     def test_explicitly_unavailable_and_unreported_fix_keep_distinct_guidance(self):
         unavailable = finding(1, WEB, kind=ECR, package="sample-closed", fixed="NotAvailable")

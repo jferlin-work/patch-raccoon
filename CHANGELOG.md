@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The private brief explains catalog exploitation separately from a local attack and names the local reason for each shared change. The first-view trial now generates separate reader packets and a blank facilitator scorecard.
+
 - Generate private ECR base-lineage maps from reviewed final-stage records, SLSA v1 statements and local OCI platform metadata. Saved runs accept the map with `connect --base-lineage`.
 
 - Private ECS inventory and briefs distinguish task-definition revisions sharing an image digest and identify tasks with missing revision evidence. Existing exports still work.

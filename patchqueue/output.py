@@ -290,8 +290,10 @@ def summary(report, out):
 
 
 TIMING = {P0: "Start now", P1: "Next in line", P2: "Check first", P3: "Plan routine work"}
+CATALOG_REASON = ("The supplied catalog lists this vulnerability as exploited in the wild. "
+                  "Whether an attack occurred on this workload is unknown.")
 RULE_TEXT = {
-    "known_exploitation": "The known-exploited catalog lists a vulnerability reported for this copy.",
+    "known_exploitation": CATALOG_REASON,
     "critical_on_live_priority_workload": "The scanner rates this Critical on a confirmed production or high-impact workload.",
     "high_epss_on_live_priority_workload": "The exploitation forecast is elevated for a confirmed production or high-impact workload.",
     "no_urgent_signal_in_supplied_evidence": "The supplied evidence shows no urgent signal.",
@@ -320,16 +322,17 @@ GAP_TEXT = {
 
 
 def brief_why(priority, members):
+    local_priority = min(row["priority"] for row in members)
+    if local_priority != priority:
+        return "Another location sets the timing for this shared change. " + brief_why(local_priority, members)
     members = [row for row in members if row["priority"] == priority]
-    if not members:
-        return "Another observation in this shared change sets its urgency."
     if priority == P0:
         impacts = [label for field, value, label in (
             ("exposure", "public", "public-facing"),
             ("criticality", "crown_jewel", "business-critical"),
             ("privileged", True, "running with elevated privileges"),
         ) if any(row[field] == value for row in members)]
-        return "Attackers have exploited a vulnerability reported here. This deployed workload is " + " and ".join(impacts) + "."
+        return CATALOG_REASON + " This deployed workload is " + " and ".join(impacts) + "."
     if priority != P2:
         return " ".join(dict.fromkeys(RULE_TEXT[row["reasons"][0]] for row in members))
     reasons = p2_action_reasons(members)
