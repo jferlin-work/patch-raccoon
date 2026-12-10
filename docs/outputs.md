@@ -28,6 +28,14 @@ Priority tells you how soon to investigate. Read the action and its `verificatio
 
 Both no-fix actions have a null `fixed_version`. For a group with both explicitly unavailable and unknown observations, the steps describe both. Text lists the verification steps directly beneath each displayed action. The action ID at the end of the row distinguishes groups with the same package name. `--top` limits both the action rows and their checks. Private JSON, Markdown and CSV include the steps for every group.
 
+### Conflicting fix reports
+
+When one observation names a fixed version and another explicitly reports no fix for the same package copy and advisory, the queue returns `VERIFY_FIX` with a null `fixed_version`. A single Inspector finding can also disagree with itself when `fixAvailable=NO` accompanies a concrete package fix. Check the installed release and both claims against the vendor advisory. A P0 conflict still needs attention now.
+
+In private JSON, each member of that decision retains its `finding_ref`, priority and the reason `conflicting_fix_reports`. Its `fix_observation` records the scanner’s `reported_fixed_version` and whether it explicitly `reported_unavailable`. A member with null and false supplied neither claim. The group takes its highest member urgency. A disputed version cannot supply a package or base rebuild recommendation.
+
+Cross-record matching requires the same scanner, exact scoped asset, advisory, package name and manager, reported version and usable path. Architecture, epoch, release and evidence kind must also agree. A layer hash records build provenance. A missing layer hash on one finding does not erase a disagreement at an identified package path. OS packages need a known architecture. Recognized language managers can identify a copy by path when both omit architecture. An unverified asset or package copy cannot corroborate another finding. An internally inconsistent finding with `fix_scope_unverified` stays tied to its own reference. An omitted version or multiple candidate releases alone do not establish an availability conflict.
+
 ## Remediation surface
 
 Each private evidence row identifies the artifact or host to investigate in `remediation_surface`. The row’s `remediation_evidence.basis` records how the scanner identified it. Use the action and package evidence to decide whether to patch, mitigate, or verify a candidate fix. A surface alone never changes priority.

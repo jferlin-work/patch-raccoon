@@ -85,7 +85,7 @@ class NoFixVerificationTests(unittest.TestCase):
             for kind, asset in ((ECR, WEB), (EC2, HOST_1)):
                 for version, flag, known_unavailable in (
                     ("NotAvailable", "PARTIAL", True), ("unfixed", None, True), ("no fix", None, True),
-                    (None, "NO", True), ("2.0", "NO", False), (None, "YES", False),
+                    (None, "NO", True), (None, "YES", False),
                     ("unknown", "PARTIAL", False), (None, None, False),
                 ):
                     row = finding(1, asset, kind=kind, fixed=version)

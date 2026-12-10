@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Conflicting fix reports for the same package copy now route to verification at their original urgency. Private evidence retains each finding’s claim, and disputed versions are withheld from patch and base rebuild recommendations. [#14](https://github.com/jferlin-work/patch-raccoon/issues/14)
+
 - The text summary lists verification steps beneath each displayed package action, so a replacement or rollout check stays with the patch it verifies.
 
 - Urgent findings without a candidate fix now guide reviewers to the installed copy and vendor advisory. Verification steps distinguish an explicitly unavailable fix from an unknown version and explain how to check an approved temporary protection. [#9](https://github.com/jferlin-work/patch-raccoon/issues/9)
