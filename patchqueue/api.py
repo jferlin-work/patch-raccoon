@@ -40,6 +40,7 @@ def diagnose(
     package_graph: PathInput | None = None,
     retirement_scope: PathInput | None = None,
     previous: PathInput | None = None,
+    expected_finding_drop: int | None = None,
     expect_total: int | None = None,
     max_finding_age_hours: int | None = None,
 ) -> dict:
@@ -50,6 +51,11 @@ def diagnose(
         raise InputError("policy requires a Policy instance")
     if expect_total is not None and (type(expect_total) is not int or expect_total < 0):
         raise InputError("expect_total requires a nonnegative integer")
+    if expected_finding_drop is not None and (
+        type(expected_finding_drop) is not int or expected_finding_drop < 0
+        or previous is None or not isinstance(findings, Capture)
+    ):
+        raise InputError("expected_finding_drop requires a nonnegative integer, a verified capture and previous")
     if max_finding_age_hours is not None and (type(max_finding_age_hours) is not int or max_finding_age_hours < 1):
         raise InputError("max_finding_age_hours requires a positive integer")
     if workloads is None and (digest_map is not None or retirement_scope is not None):
@@ -73,6 +79,10 @@ def diagnose(
                      max_finding_age_hours=max_finding_age_hours)
     except (OSError, EOFError, UnicodeError, csv.Error) as exc:
         raise InputError(str(exc)) from exc
+    if expected_finding_drop is not None:
+        action_delta = report["delta"]["actions"]
+        action_delta["expected_finding_drop"] = expected_finding_drop
+        action_delta["observed_minus_expected"] = action_delta["observed_net_active_finding_drop"] - expected_finding_drop
     if expect_total is not None and not isinstance(findings, Capture):
         if set(report["sources"]["finding_files"]) != {"inspector"}:
             raise InputError("--expect-total requires Inspector findings only")

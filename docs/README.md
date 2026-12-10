@@ -45,6 +45,7 @@ Open the printed `brief.txt` locally. The example proposes a package update and 
 | Preview tickets or opt in to sending them to selected GitHub, GitLab or Jira projects | [Configure ticket delivery](https://github.com/jferlin-work/patch-raccoon/blob/main/docs/ticket-delivery.md) |
 | Hand one team only the proposed changes it owns | [Export an owner- or change-target handoff](outputs.md#private-markdown-and-csv-handoffs) |
 | Find resources whose supplied scan coverage needs review | [Read the coverage-gap evidence](scan-coverage.md) |
+| Compare proposed changes over time or try an offline CI decision | [Action history](history.md) · [Opt-in gate](offline-gate.md) |
 | Feed aggregate counts to an existing dashboard | [Read the metrics contract](https://github.com/jferlin-work/patch-raccoon/blob/main/docs/outputs.md) |
 
 Keep the detailed queue and ticket previews private. A ticket records proposed work. Use the workload verification step to establish whether a fix reached it.

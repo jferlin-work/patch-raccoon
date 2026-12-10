@@ -85,6 +85,23 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(json.loads(self.baseline.read_text()), compact)
 
+    def test_expected_drop_is_explicit_and_visible_even_when_queue_is_empty(self):
+        self.record(self.capture("a", 1, [(1, "ACTIVE"), (2, "ACTIVE")]))
+        second = self.capture("b", 2, [(1, "CLOSED"), (2, "CLOSED")])
+        delta = self.delta(second, "--expected-finding-drop", 1)["actions"]
+        self.assertEqual((delta["expected_finding_drop"], delta["observed_net_active_finding_drop"],
+                          delta["observed_minus_expected"]), (1, 2, 1))
+        output = self.root / "private-brief"
+        code, _, error = self.cli("--findings-dir", second, "--previous", self.baseline,
+                                  "--expected-finding-drop", 1, "--format", "brief", "--output", output)
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Net active-finding drop in comparable captures: 2; expected: 1", output.read_text())
+        self.assertIn("scanner closed", output.read_text())
+        self.assertIn("does not verify a rollout", output.read_text())
+        self.assertEqual(self.cli("--findings-dir", second, "--expected-finding-drop", "1")[0], 2)
+        self.assertEqual(self.cli("--findings-dir", second, "--previous", self.baseline,
+                                  "--expected-finding-drop", "-1")[0], 2)
+
     def test_empty_different_scopes_and_ambiguous_time_fail_atomically(self):
         self.record(self.capture("a", 2))
         previous = self.baseline.read_bytes()

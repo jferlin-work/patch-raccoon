@@ -31,3 +31,7 @@ The current capture must start strictly after the prior capture finished. Both c
 An action is new, unchanged, reduced, expanded, changed at the same size, or no longer proposed. A missing action is `scanner_closed` only if Inspector explicitly reports **every** previous member closed in the current equivalent-scope capture. Otherwise it is `absent_unverified`. The per-action lists distinguish explicitly closed findings, findings not observed in the new capture, and findings still observed but no longer in the action. Scanner closure does not prove a patch or rollout.
 
 `observed_net_active_finding_drop` subtracts the current distinct active finding count from the previous count across the comparable captures, independent of what the package queue supports. Positive means fewer observed active findings, negative means more; it is not a closure count or measured remediation impact. An active-only export cannot distinguish closed, suppressed, or missing findings. `expected_finding_drop` is null: the snapshots do not include an approved rollout plan.
+
+
+If you have an explicit rollout expectation, pass `--expected-finding-drop N` with a verified capture and `--previous`.
+For example, `--expected-finding-drop 4` with an observed net drop of 3 reports a difference of -1. The observation is the net number of active records across the comparable capture scope, so it also reflects newly observed and suppressed findings. It does not prove that a particular change shipped. The expectation is not inferred from the action count.

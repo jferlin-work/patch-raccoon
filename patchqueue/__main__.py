@@ -49,6 +49,8 @@ def main(argv=None):
     source.add_argument("--findings-dir", type=Path, help="verified local Inspector page capture directory")
     source.add_argument("--demo", action="store_true", help="run the bundled synthetic examples")
     parser.add_argument("--previous", type=Path, help="compare a previous private Inspector capture queue")
+    parser.add_argument("--expected-finding-drop", type=int,
+                        help="explicit expected net drop in active findings (requires --previous and a verified capture)")
     parser.add_argument("--expect-total", type=int, help="expected distinct Inspector findings before filtering")
     parser.add_argument("--workloads", type=Path, help="local workload and ownership evidence JSON")
     parser.add_argument("--retirement-scope", type=Path, help="private reviewed ECR digest allowlist bound to the workload inventory")
@@ -136,7 +138,8 @@ def main(argv=None):
             findings=Capture(args.findings_dir) if args.findings_dir else args.findings,
             workloads=args.workloads, kev=args.kev, epss=args.epss, expect_total=args.expect_total,
             retirement_scope=args.retirement_scope, package_graph=args.package_graph,
-            previous=args.previous, base_lineage=args.base_lineage, digest_map=args.digest_map,
+            previous=args.previous, expected_finding_drop=args.expected_finding_drop,
+            base_lineage=args.base_lineage, digest_map=args.digest_map,
             coverage=args.coverage, max_finding_age_hours=args.max_finding_age_hours,
             policy=Policy(
                 as_of=time(args.as_of, "--as-of") if args.as_of else datetime.now(UTC),
