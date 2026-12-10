@@ -67,7 +67,7 @@ Use `--sla critical=15,high=30` to count distinct findings past their first-obse
 - **P2 verify** — important evidence is missing or the severity warrants a review.
 - **P3 plan** — no urgent signal in the inputs. This is not a suppression or a finding of safety.
 
-A requirements file can name a different version from the deployed package. The queue labels [how each version was found](docs/outputs.md#package-evidence) and keeps a declaration out of live-workload escalation. A known-exploited declaration still reaches P1 for verification.
+A requirements file can name a different version from the deployed package. The queue labels [how each version was found](docs/outputs.md#package-evidence) and keeps a declaration out of live-workload escalation. A known-exploited declaration still reaches P1 for verification. Inspector’s `PYTHON` and `GO` labels need a qualifying path. An executable-looking filename by itself leaves the package evidence unknown. [Inspector input rules](docs/inputs.md)
 
 Patch availability changes the recommended action, not the priority. The program does not assume a tagged image is running, treat an Inspector path heuristic as runtime proof, or turn “we didn’t see it” into “not affected.” A patch group requires evidence for the same change. Distinct language manifests stay separate. The comparison baseline sorts by scanner severity and, where present, Inspector score. It does not reproduce a vendor console exactly.
 

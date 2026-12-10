@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inspector now recognizes Python pins and matching installed metadata reported under `PYTHON`, and module manifests reported under `GO`. Compatible labels can identify one change or one disputed fix. Ambiguous executables and separate install roots stay distinct.
+
 - Conflicting fix reports for the same package copy now route to verification at their original urgency. Private evidence retains each finding’s claim, and disputed versions are withheld from patch and base rebuild recommendations. [#14](https://github.com/jferlin-work/patch-raccoon/issues/14)
 
 - The text summary lists verification steps beneath each displayed package action, so a replacement or rollout check stays with the patch it verifies.

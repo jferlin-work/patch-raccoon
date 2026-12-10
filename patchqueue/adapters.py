@@ -22,18 +22,30 @@ UNAVAILABLE_FIX = {"notavailable", "not_available", "not available"}
 UNKNOWN_VALUE = {"none", "n/a", "unknown"} | UNAVAILABLE_FIX
 EXPLICIT_NO_FIX = {"unfixed", "no fix"} | UNAVAILABLE_FIX
 NO_FIX = EXPLICIT_NO_FIX | UNKNOWN_VALUE
-INSPECTOR_LANGUAGE_MANAGERS = {
+INSPECTOR_MANAGER_ALIASES = {"PYTHON": "PYTHONPKG", "GO": "GOMOD"}
+INSPECTOR_PYTHON_MANAGERS = {"PIP", "PIPENV", "POETRY", "PYTHONPKG"}
+INSPECTOR_LANGUAGE_MANAGERS = INSPECTOR_PYTHON_MANAGERS | {
     "BUNDLER", "CARGO", "COMPOSER", "DOTNET_CORE", "GEMSPEC", "GOBINARY", "GOMOD",
-    "JAR", "NODEPKG", "NPM", "NUGET", "PIP", "PIPENV", "POETRY", "POM", "PYTHONPKG", "YARN",
+    "JAR", "NODEPKG", "NPM", "NUGET", "POM", "YARN",
 }
 EVIDENCE_KINDS = ("installed", "declared_manifest", "os_database", "binary", "unknown")
 TRIVY_NATIVE_ARTIFACTS = {"container_image", "filesystem", "repository", "vm"}
-PYTHON_MANAGERS = {"PIP", "PIPENV", "POETRY", "PYTHONPKG", "PYTHON-PKG", "UV"}
+PYTHON_MANAGERS = INSPECTOR_PYTHON_MANAGERS | {"PYTHON-PKG", "UV"}
 NODE_MANAGERS = {"NPM", "YARN", "PNPM", "NODEPKG", "NODE-PKG"}
 OS_DATABASE_PATHS = {
     "lib/apk/db/installed", "var/lib/dpkg/status", "var/lib/rpm/Packages",
     "var/lib/rpm/rpmdb.sqlite", "usr/lib/sysimage/rpm/Packages", "usr/lib/sysimage/rpm/rpmdb.sqlite",
 }
+
+
+def inspector_language_label(manager, evidence_kind):
+    """Return the broad label only where the package path substantiates its ecosystem."""
+    parser = INSPECTOR_MANAGER_ALIASES.get(manager, manager)
+    if parser in INSPECTOR_PYTHON_MANAGERS and evidence_kind in {"declared_manifest", "installed"}:
+        return "PYTHON"
+    if parser in {"GOMOD", "GOBINARY"} and evidence_kind == "declared_manifest":
+        return "GO"
+    return None
 
 
 class Package(NamedTuple):
@@ -80,6 +92,8 @@ class Record:
     def has_groupable_package(self):
         package = self.package
         if self.source == "inspector":
+            if package.manager in INSPECTOR_MANAGER_ALIASES:
+                return inspector_language_label(package.manager, package.evidence_kind) is not None
             if package.manager == "OS":
                 return bool(package.arch and package.arch.lower() not in UNKNOWN_VALUE)
             if package.manager not in INSPECTOR_LANGUAGE_MANAGERS:
@@ -281,7 +295,8 @@ def inspector_records(exports, diagnostics, now, max_age, retirement=None):
                     optional_string(raw.get("arch") or None, "package.arch"),
                     path,
                     raw.get("epoch"), raw.get("release"), no_fix_hint=unavailable,
-                    evidence_kind=package_evidence(manager, path, name, version, os_packages=manager == "OS"),
+                    evidence_kind=package_evidence(INSPECTOR_MANAGER_ALIASES.get(manager, manager),
+                                                   path, name, version, os_packages=manager == "OS"),
                     source_layer_hash=layer if isinstance(layer, str) and DIGEST.fullmatch(layer) else None,
                     fix_disputed=bool(reported_fix and unavailable),
                 )
@@ -386,7 +401,7 @@ def trivy_records(path, document):
             yield Record("trivy", ref, asset, exact, advisory, keyed_cves(advisory), severity, package)
 
 
-def fix_scope(record):
+def fix_scope(record, alias_scopes=()):
     """Identify one scanner's observation of an advisory at a specific package path."""
     pkg = record.package
     if not record.identity_exact or not record.has_groupable_package or not file_locator_parts(pkg.path):
@@ -397,20 +412,30 @@ def fix_scope(record):
     if (pkg.epoch is not None and type(pkg.epoch) is not int
             or pkg.release is not None and not isinstance(pkg.release, str)):
         return None
-    return (record.source, record.asset, record.advisory, pkg.manager, pkg.name, pkg.version,
+    copy = (record.source, record.asset, record.advisory, pkg.name, pkg.version,
             pkg.arch, pkg.path, pkg.epoch, pkg.release, pkg.evidence_kind)
+    if alias_scopes and record.source == "inspector":
+        label = inspector_language_label(pkg.manager, pkg.evidence_kind)
+        if (label, copy) in alias_scopes:
+            return label, copy
+    return pkg.manager, copy
 
 
 def reconcile_fix_reports(records):
     """Withhold disputed targets before workload expansion and base-layer analysis."""
-    unavailable = {fix_scope(r) for r in records if r.package.no_fix_hint}
+    if not any(r.package.no_fix_hint for r in records):
+        return
+    # Compare aliases only on copies where Inspector actually supplied a broad label.
+    alias_scopes = {fix_scope(r) for r in records if r.source == "inspector"
+                    and r.package.manager in INSPECTOR_MANAGER_ALIASES}
+    unavailable = {fix_scope(r, alias_scopes) for r in records if r.package.no_fix_hint}
     unavailable.discard(None)
     if not unavailable:
         return
-    disputed = unavailable.intersection(fix_scope(r) for r in records if r.package.reported_fix)
+    disputed = unavailable.intersection(fix_scope(r, alias_scopes) for r in records if r.package.reported_fix)
     if disputed:
         for index, record in enumerate(records):
-            if fix_scope(record) in disputed:
+            if fix_scope(record, alias_scopes) in disputed:
                 records[index] = replace(record, package=record.package._replace(fix_disputed=True))
 
 

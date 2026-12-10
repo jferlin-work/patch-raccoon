@@ -6,7 +6,10 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import json
 
-from .adapters import EVIDENCE_KINDS, SEVERITIES, UNAVAILABLE_FIX, fix_scope, read_records, reconcile_fix_reports
+from .adapters import (
+    EVIDENCE_KINDS, INSPECTOR_MANAGER_ALIASES, SEVERITIES, UNAVAILABLE_FIX, fix_scope,
+    inspector_language_label, read_records, reconcile_fix_reports,
+)
 from .age import age_summary, finding_age, validate_sla
 from .inputs import EC2, ECR, InputError, coverage_snapshot, epss_snapshot, fresh, kev_snapshot, number
 from .diagnostics import package_diagnostics, verification_steps
@@ -222,7 +225,7 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
     }
 
 
-def group_key(item):
+def group_key(item, manager=None):
     if item["change_target"]:
         scope = ["change", item["asset"]["kind"], item["owner"], item["change_target"]]
         if item["scanner"] != "inspector" or item["manager"] != "OS":
@@ -241,24 +244,33 @@ def group_key(item):
         scope.extend(["conflicting_fix_reports", item["scanner"]])
         if "fix_scope_unverified" in item["reasons"]:
             scope.append(item["finding_ref"])
-    return [*scope, *(item[key] for key in (
-        "action", "manager", "arch", "package", "epoch", "reported_version", "release",
-        "fixed_version",
+    key = [*scope, item["action"], manager or item["manager"], *(item[field] for field in (
+        "arch", "package", "epoch", "reported_version", "release", "fixed_version",
     ))]
+    return json.dumps(key, separators=(",", ":"), ensure_ascii=False)
 
 
 def group_actions(items, baseline, ages, sla_enabled):
     groups = defaultdict(list)
+    # Keep historical action IDs unless a path-evidenced broad label shares this action.
+    alias_keys = {group_key(i) for i in items if i["scanner"] == "inspector"
+                  and i["manager"] in INSPECTOR_MANAGER_ALIASES and i["evidence_kind"] != "unknown"}
     for item in items:
-        key = json.dumps(group_key(item), separators=(",", ":"), ensure_ascii=False)
+        key = group_key(item)
+        if alias_keys and item["scanner"] == "inspector":
+            label = inspector_language_label(item["manager"], item["evidence_kind"])
+            if label and label != item["manager"]:
+                alias_key = group_key(item, label)
+                if alias_key in alias_keys:
+                    key = alias_key
         groups[key].append(item)
     ranks = {arn: rank for rank, arn in enumerate(baseline, 1)}
     queue = []
     for key, members in groups.items():
-        # A PARTIAL finding can contain opposing claims under a single reference.
+        # One reference can contain multiple manager labels or opposing fix claims.
         members.sort(key=lambda i: (
             i["priority"], i["finding_ref"], i["workload"] or "",
-            json.dumps(i, sort_keys=True) if "fix_observation" in i else "",
+            json.dumps(i, sort_keys=True) if "fix_observation" in i else (i["manager"] or ""),
         ))
         best = members[0]
         arns = sorted({i["finding_ref"] for i in members})
