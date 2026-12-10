@@ -1,7 +1,7 @@
 """Bind local workload observations to immutable assets without guessing a platform."""
 
 from collections import defaultdict
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 
 from .inputs import (
     ECR, Asset, InputError, complete_rows, digest_id, inventory_asset, obj,
@@ -40,8 +40,8 @@ class DigestMap:
     artifacts: set
 
     @classmethod
-    def load(cls, path, as_of):
-        doc = read_json(path)
+    def load(cls, path, as_of, *, expected_sha256=None):
+        doc = read_json(path, expected_sha256=expected_sha256)
         if doc.get("format") != "patch-raccoon/digest-map/v1":
             raise InputError("digest map: unsupported format")
         indexes, tags, artifacts = {}, {}, set()
@@ -153,13 +153,14 @@ class Inventory:
     by_asset: dict
     # Rows retain requested identities even when more than one selector resolves to an asset.
     bindings: list
+    non_platform_images: set = field(default_factory=set)
 
     @classmethod
-    def load(cls, path, digest_map, as_of):
-        mapping = DigestMap.load(digest_map, as_of) if digest_map is not None else None
+    def load(cls, path, digest_map, as_of, *, expected_sha256=None, expected_map_sha256=None):
+        mapping = DigestMap.load(digest_map, as_of, expected_sha256=expected_map_sha256) if digest_map is not None else None
         by_asset = defaultdict(list)
         bindings, keys = [], set()
-        for row, workload in workload_entries(path):
+        for row, workload in workload_entries(path, expected_sha256=expected_sha256):
             if mapping is not None and row.get("resource_type") == ECR:
                 requested, target, reason, candidates = mapping.resolve(row, workload)
             else:
@@ -177,7 +178,7 @@ class Inventory:
                 by_asset[target].append(workload)
             if mapping is not None:
                 bindings.append((requested, workload.name, target, reason, candidates))
-        return cls(by_asset, bindings)
+        return cls(by_asset, bindings, mapping.indexes.keys() | mapping.artifacts if mapping else set())
 
     def requested_counts(self, matched):
         if not self.bindings:

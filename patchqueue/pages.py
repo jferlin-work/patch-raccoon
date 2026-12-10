@@ -40,7 +40,15 @@ class Capture:
     directory: Path
     expect_total: int | None = None
 
-    def pages(self, timing=None):
+    def __post_init__(self):
+        try:
+            object.__setattr__(self, "directory", Path(self.directory))
+        except TypeError as exc:
+            raise InputError("Capture.directory requires a local path") from exc
+        if self.expect_total is not None and (type(self.expect_total) is not int or self.expect_total < 0):
+            raise InputError("Capture.expect_total requires a nonnegative integer")
+
+    def pages(self, timing=None, snapshot=None):
         """Yield verified (path, findings) pairs. Exhaust the iterator before publishing."""
         if self.directory.is_symlink() or not self.directory.is_dir():
             raise InputError("findings directory must be a local directory")
@@ -69,7 +77,7 @@ class Capture:
         if not isinstance(entries, list) or not entries:
             raise InputError("capture needs at least one page, including for an empty result")
 
-        finding_arns = set()
+        finding_arns = {}
         tokens = set()
         request_hash = None
         for index, entry in enumerate(rows(entries, "capture.pages"), 1):
@@ -109,9 +117,16 @@ class Capture:
                     raise InputError(f"finding outside capture account filter in {name}")
                 if arn in finding_arns:
                     raise InputError(f"duplicate finding ARN in capture at {name}")
-                finding_arns.add(arn)
+                finding_arns[arn] = finding.get("status")
             yield path, findings
         if expected is not None and len(finding_arns) != expected:
             raise InputError(f"distinct finding count {len(finding_arns)} differs from expected {expected}")
+        if snapshot is not None:
+            snapshot.update(
+                region=region, filter_criteria=filters, started_at=start.isoformat(),
+                completed_at=completed.isoformat(), expected_total=expected,
+                findings={arn: {"status": status, "priority": None, "reason": None}
+                          for arn, status in finding_arns.items()},
+            )
         if timing is not None:
             timing.completed = completed

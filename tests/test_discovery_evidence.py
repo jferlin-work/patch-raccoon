@@ -44,6 +44,9 @@ class DiscoveryEvidenceTests(unittest.TestCase):
             "declared_manifest": 1, "installed": 1, "unknown": 0, "os_database": 0, "binary": 0,
         })
         self.assertEqual(report["diagnostics"]["evidence_rows"], 4)
+        code = "declared_installed_versions_differ"
+        self.assertEqual(report["package_diagnostics"][code]["package_observations"], 2)
+        self.assertTrue(all(code in e["diagnostic_codes"] for g in report["queue"] for e in g["evidence"]))
         summary = self.run_cli(document, "--workloads", inventory, "--format", "text")
         self.assertIn("declared_manifest=1", summary)
         self.assertIn("installed=1", summary)
@@ -66,6 +69,31 @@ class DiscoveryEvidenceTests(unittest.TestCase):
         report = json.loads(self.run_cli(document, "--workloads", inventory, "--kev", kev))
         self.assertEqual({g["evidence_kind"]: g["priority"] for g in report["queue"]},
                          {"declared_manifest": "P1_NEXT", "installed": "P0_NOW"})
+
+    def test_declared_installed_comparison_requires_same_scoped_asset(self):
+        opts = {"kind": ECR, "manager": "PIP", "arch": None}
+        declared = finding(1, WEB, version="1", path="/app/requirements.txt", **opts)
+        installed = finding(2, WEB, version="2", path="/lib/site-packages/demo_lib-2.dist-info/METADATA", **opts)
+        installed["awsAccountId"] = "222222222222"
+        installed["findingArn"] = installed["findingArn"].replace("111111111111", "222222222222")
+        report = json.loads(self.run_cli({"findings": [declared, installed]}))
+        self.assertEqual(report["package_diagnostics"], {})
+
+    def test_package_location_changes_next_check_without_suppressing_findings(self):
+        rows = [finding(i, WEB, kind=ECR, manager="NPM", arch=None, package="tar", path=path)
+                for i, path in enumerate((
+                    "/usr/lib/node_modules/npm/node_modules/tar/package.json",
+                    "/app/node_modules/tar/package.json",
+                    "/app/node_modules/npm/node_modules/another/package.json",
+                ), start=1)]
+        rows.extend([finding(4, WEB, kind=ECR, package="linux-libc-dev", path="/var/lib/dpkg/status"),
+                     finding(5, HOST_1, package="linux-libc-dev", path="/var/lib/dpkg/status")])
+        result = json.loads(self.run_cli({"findings": rows}))
+        self.assertEqual(result["diagnostics"]["distinct_findings_ranked"], 5)
+        codes = {row["advisory"]: row.get("diagnostic_codes", []) for group in result["queue"]
+                 for row in group["evidence"]}
+        self.assertEqual(codes, {cve(1): ["dependency_bundled_in_npm"], cve(2): [], cve(3): [],
+                                 cve(4): ["image_kernel_package_scope"], cve(5): []})
 
     def test_ec2_requires_fresh_package_process_evidence(self):
         common = dict(manager="OS", path="/var/lib/dpkg/status", reachable="REACHABLE",
