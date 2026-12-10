@@ -12,7 +12,7 @@ cd patch-raccoon
 python3 -m patchqueue --demo
 ```
 
-The demo only reads bundled synthetic data. It ranks a lower-severity known-exploited issue on a public workload above stale Critical image findings. It also keeps an urgent issue with no reported fix in the mitigation queue. [See what was tested](docs/verification.md).
+The demo reads bundled synthetic data. Run `python3 -m patchqueue --demo --top 2` to see two findings with the same urgency. Both need attention now. For `demo-lib`, the scanner names version `1.2.4` (`PATCH`). For `no-patch-lib`, it reports that a fix is unavailable (`MITIGATE`). Check the installed copy and the vendor advisory before considering a temporary protection. [How to read each action](docs/outputs.md#action-and-verification)
 
 ## Choose a remediation path
 

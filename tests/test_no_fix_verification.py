@@ -41,6 +41,20 @@ class NoFixVerificationTests(unittest.TestCase):
             for step in steps:
                 self.assertIn(step, rendered)
 
+    def test_cli_verify_fix_waits_for_an_applicable_version(self):
+        row = finding(1, HOST_1, fixed=None)
+        del row["fixAvailable"]
+        with TemporaryDirectory() as directory:
+            src = Path(directory) / "findings.json"
+            src.write_text(json.dumps({"findings": [row]}))
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(["--findings", str(src), "--as-of", AS_OF.isoformat()]), 0)
+        group, = json.loads(output.getvalue())["queue"]
+        self.assertEqual((group["action"], group["fixed_version"]), ("VERIFY_FIX", None))
+        steps = " ".join(group["verification_steps"])
+        self.assertIn("no confirmed fixed version", steps)
+        self.assertIn("Schedule a patch only if the advisory identifies a fixed version", steps)
+
     def test_package_availability_and_urgency_vary_independently(self):
         with TemporaryDirectory() as directory:
             src = Path(directory) / "findings.json"

@@ -170,7 +170,7 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
     )
     if package.no_fix_hint:
         reasons.append("package_fix_reported_unavailable")
-    # Preserve existing routing: package sentinels alone trigger mitigation at any tier.
+    # Only the NotAvailable spellings route directly to MITIGATE at lower priorities.
     if package.fixed:
         action = "PATCH"
     elif package.no_fix_hint in UNAVAILABLE_FIX or tier in {P0, P1}:
