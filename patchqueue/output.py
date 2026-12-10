@@ -150,6 +150,12 @@ def asset_locations(groups):
     return assets
 
 
+FINDING_OVERLAP_NOTE = (
+    "One finding can cover several packages and appear in multiple changes. "
+    "Do not add per-change finding counts to get the distinct total."
+)
+
+
 def coverage_label(group):
     findings, assets = group["findings"], group["assets"]
     return f"{findings} finding{'s' if findings != 1 else ''} across {assets} asset{'s' if assets != 1 else ''}"
@@ -320,6 +326,8 @@ def handoff(report, format_, stream, route_filter=None):
             grouped = counted_groups(groups)
             noun = "change" if grouped == 1 else "changes"
             print(f"    {grouped} grouped {noun} of {len(groups)} proposed.", file=stream, end="\n\n")
+            if len(groups) > 1:
+                print(FINDING_OVERLAP_NOTE, file=stream, end="\n\n")
         if by_component:
             print(REBUILD_GUIDANCE, file=stream, end="\n\n")
         if not groups:
@@ -763,8 +771,10 @@ def brief(report, stream):
         print(f"Showing {len(groups)} of {actions} proposed changes.", file=stream)
     findings = report["diagnostics"]["distinct_findings_ranked"]
     ratio = f"{findings / actions:.2f}" if actions else "not applicable (no proposed changes)"
-    print(f"Full queue: {findings} ranked findings / {actions} proposed changes. "
+    print(f"Full queue: {findings} distinct ranked finding{'s' if findings != 1 else ''} / {actions} proposed changes. "
           f"Findings per proposed change: {ratio}.", file=stream)
+    if actions > 1:
+        print(FINDING_OVERLAP_NOTE, file=stream)
     suppressed = report["diagnostics"].get("excluded_suppressed", 0)
     print(f"Suppressed finding records excluded from these inputs: {suppressed}.", file=stream)
     if suppressed:
