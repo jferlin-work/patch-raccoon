@@ -12,8 +12,10 @@ from patchqueue.adapters import SEVERITIES
 from patchqueue.inputs import MAX_JSON_BYTES, InputError, obj, optional_bool, optional_string, read_json_value, rows, string
 
 IMAGE_PART = r"[a-z0-9]+(?:[._-][a-z0-9]+)*"
-IMAGE = re.compile(rf"[a-z0-9-]+-docker\.pkg\.dev/[a-z][a-z0-9-]*/"
-                   rf"{IMAGE_PART}(?:/{IMAGE_PART})+@sha256:[0-9a-f]{{64}}")
+GCP_REPO = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+IMAGE_PATTERN = (r"[a-z0-9]+(?:-[a-z0-9]+)*-docker\.pkg\.dev/(?P<project>[a-z][a-z0-9-]{4,28}[a-z0-9])/"
+                 rf"{GCP_REPO}/{IMAGE_PART}(?:/{IMAGE_PART})*@sha256:[0-9a-f]{{64}}")
+IMAGE = re.compile(IMAGE_PATTERN)
 OCCURRENCE = re.compile(r"projects/([^/]+)(?:/locations/[^/]+)?/occurrences/[^/]+")
 NOTE = re.compile(r"projects/[^/]+(?:/locations/[^/]+)?/notes/([A-Za-z0-9_.:-]+)")
 DEFAULT_SEVERITIES = {None, "", "SEVERITY_UNSPECIFIED"}

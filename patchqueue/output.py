@@ -575,10 +575,20 @@ GAP_TEXT = {
 }
 
 
-def brief_why(priority, members):
+STATUS_GAP_CODES = {
+    "inventory_missing": "context_missing",
+    "inventory_stale": "context_stale",
+    "inventory_future": "context_future",
+    "deployment_inactive": "deployment_reported_inactive",
+    "deployment_unknown": "deployment_unconfirmed",
+}
+
+
+def brief_why(priority, members, *, omit_gaps=()):
     local_priority = min(row["priority"] for row in members)
     if local_priority != priority:
-        return "Another location sets the timing for this shared change. " + brief_why(local_priority, members)
+        return "Another location sets the timing for this shared change. " + brief_why(
+            local_priority, members, omit_gaps=omit_gaps)
     members = [row for row in members if row["priority"] == priority]
     if priority == P0:
         impacts = [label for field, value, label in (
@@ -589,7 +599,7 @@ def brief_why(priority, members):
         return CATALOG_REASON + " This deployed workload is " + " and ".join(impacts) + "."
     if priority != P2:
         return " ".join(dict.fromkeys(RULE_TEXT[row["reasons"][0]] for row in members))
-    reasons = p2_action_reasons(members)
+    reasons = p2_action_reasons(members).difference(omit_gaps)
     lines = []
     if "severity_needs_review" in reasons:
         levels = sorted({row["severity"].title() for row in members if row["severity"] in REVIEW_SEVERITIES})
@@ -725,9 +735,8 @@ def brief_locations(group, scopes, shared, labels, stream):
             checks.add(verification)
         if note := image_deployment_note(scope, members):
             notes.add(note)
-        reason = brief_why(group["priority"], members)
-        if verification and status == "inventory_missing":
-            reason = reason.replace(GAP_TEXT["context_missing"], "").strip()
+        omit = (STATUS_GAP_CODES[status],) if verification and status in STATUS_GAP_CODES else ()
+        reason = brief_why(group["priority"], members, omit_gaps=omit)
         paths = tuple(sorted({row["path"] for row in members if row["path"] and row["path"].strip()}))
         hints = tuple(dict.fromkeys(hint for row in members for hint in package_guidance(row)))
         local_priority = min(row["priority"] for row in members)
@@ -826,12 +835,13 @@ def brief_rebuilds(parts, labels, shared, stream):
 
 def brief(report, stream):
     actions = len(report["queue"])
+    action_noun = "change" if actions == 1 else "changes"
     groups = report["queue"][:report["policy"]["top"]]
     if groups:
-        print(f"Showing {len(groups)} of {actions} proposed changes.", file=stream)
+        print(f"Showing {len(groups)} of {actions} proposed {action_noun}.", file=stream)
     findings = report["diagnostics"]["distinct_findings_ranked"]
     ratio = f"{findings / actions:.2f}" if actions else "not applicable (no proposed changes)"
-    print(f"Full queue: {findings} distinct ranked finding{'s' if findings != 1 else ''} / {actions} proposed changes. "
+    print(f"Full queue: {findings} distinct ranked finding{'s' if findings != 1 else ''} / {actions} proposed {action_noun}. "
           f"Findings per proposed change: {ratio}.", file=stream)
     if actions > 1:
         print(FINDING_OVERLAP_NOTE, file=stream)

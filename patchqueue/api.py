@@ -92,7 +92,7 @@ def diagnose(
         action_delta["observed_minus_expected"] = observed - expected_finding_drop
     if expect_total is not None and not isinstance(findings, Capture):
         if set(report["sources"]["finding_files"]) != {"inspector"}:
-            raise InputError("--expect-total requires Inspector findings only")
+            raise InputError("expect_total requires Inspector findings only")
         diagnostics = report["diagnostics"]
         distinct = diagnostics.get("input_findings", 0) - diagnostics.get("duplicate_finding_rows", 0)
         if distinct != expect_total:

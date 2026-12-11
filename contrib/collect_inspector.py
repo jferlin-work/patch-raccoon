@@ -6,17 +6,19 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 import time
 
-from patchqueue.inputs import InputError, read_json
+from patchqueue.inputs import AWS_REGION, InputError, read_json
 from patchqueue.pages import FORMAT, Capture
 
 
 MAX_PAGES = 10000
 TIMEOUT_SECONDS = 3600
+PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 
 
 class CollectionError(Exception):
@@ -54,6 +56,10 @@ def fetch_page(region, request_path, page_path, timeout, profile=None):
 
 
 def collect(destination, region, filters, expected, max_pages=MAX_PAGES, timeout_seconds=TIMEOUT_SECONDS, *, profile=None):
+    if not isinstance(region, str) or not AWS_REGION.fullmatch(region):
+        raise CollectionError("Choose a valid AWS region identifier.")
+    if profile is not None and (not isinstance(profile, str) or not PROFILE.fullmatch(profile)):
+        raise CollectionError("Choose a valid AWS CLI profile name.")
     if max_pages < 1 or timeout_seconds < 1:
         raise CollectionError("The page limit and request time budget must be positive.")
     started = time.monotonic()
@@ -118,6 +124,8 @@ def collect(destination, region, filters, expected, max_pages=MAX_PAGES, timeout
 
 
 def require_sso_profile(profile):
+    if not isinstance(profile, str) or not PROFILE.fullmatch(profile):
+        raise CollectionError("Choose a valid AWS CLI profile name.")
     # Both current and legacy IAM Identity Center role profiles specify sso_role_name.
     # Ask the CLI for that setting only. Leave profile files and credentials with the CLI.
     try:
@@ -144,18 +152,19 @@ def collect_selected(destination, profile, region, account, expected):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--destination", required=True, type=Path, help="a new local directory under an existing parent")
     parser.add_argument("--region", required=True, help="Inspector region to query")
     parser.add_argument("--filters", required=True, type=Path, help="private JSON object in ListFindings filterCriteria shape")
     parser.add_argument("--expect-total", required=True, type=int, help="independent unique-finding count for the same scope")
+    parser.add_argument("--profile", help="optional AWS CLI profile name")
     parser.add_argument("--max-pages", type=int, default=MAX_PAGES, help="maximum service pages (default: %(default)s)")
     parser.add_argument("--timeout-seconds", type=int, default=TIMEOUT_SECONDS, help="total time budget for AWS requests (default: %(default)s seconds)")
     args = parser.parse_args(argv)
     previous_mask = os.umask(0o077)
     try:
         collect(args.destination, args.region, read_json(args.filters), args.expect_total,
-                args.max_pages, args.timeout_seconds)
+                args.max_pages, args.timeout_seconds, profile=args.profile)
     except CollectionError as exc:
         print(f"Collection failed. {exc}", file=sys.stderr)
         return 2

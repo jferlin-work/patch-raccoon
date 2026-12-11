@@ -22,6 +22,7 @@ MAX_JSON_BYTES = 64 * 1024 * 1024
 MAX_EPSS_CHARS = 96 * 1024 * 1024
 CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}", re.ASCII)
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}", re.ASCII)
+AWS_REGION = re.compile(r"[a-z]{2,4}(?:-[a-z]+)+-[0-9]+", re.ASCII)
 AWS_ARN = re.compile(r"arn:(aws(?:-[a-z0-9-]+)?):([a-z0-9-]+):([a-z0-9-]+):([0-9]{12}):(.+)")
 ECS_FAMILY_REVISION = re.compile(r"[a-zA-Z0-9_-]{1,255}:[1-9][0-9]{0,9}")
 
@@ -483,7 +484,7 @@ def coverage_identity(row):
         identity["partition"] = expected_partition
     if not all(identity.values()) or scan not in {"PACKAGE", "NETWORK", "CODE"}:
         return "incomplete_identity", identity
-    if not re.fullmatch(r"[0-9]{12}", identity["account"]) or not re.fullmatch(r"[a-z]{2,4}(?:-[a-z]+)+-[0-9]+", identity["region"]):
+    if not re.fullmatch(r"[0-9]{12}", identity["account"]) or not AWS_REGION.fullmatch(identity["region"]):
         return "incomplete_identity", identity
     if kind == EC2:
         locator = arn[5].removeprefix("instance/") if arn and arn[2] == "ec2" and arn[5].startswith("instance/") else resource

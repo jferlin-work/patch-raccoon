@@ -14,23 +14,23 @@ from urllib.parse import quote
 
 from patchqueue import Capture, Policy, diagnose
 from patchqueue.age import parse_sla
-from patchqueue.inputs import read_json, regular_file
+from patchqueue.inputs import AWS_REGION, read_json, regular_file
 from patchqueue.output import render
 from .collect_inspector import CollectionError, collect_selected, single_account_filters
+from .gcp_occurrences import IMAGE_PATTERN
 from .private_files import private_directory, save_new, staged_run
 
 FORMAT = "patch-raccoon/connections/v1"
 SOURCES = {"file": ("file",), "aws": ("profile", "region", "account"), "gcp": ("image",)}
 DESTINATIONS = {"none": (), "github": ("repo",), "gitlab": ("repo",), "jira": ("site", "key")}
 SEGMENT = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
-IMAGE_PART = r"[a-z0-9]+(?:[._-][a-z0-9]+)*"
 PATTERNS = {
     "file": r"(?:/|[A-Za-z0-9_.])[A-Za-z0-9_./ -]*\.json",
+    "epss_file": r"(?:/|[A-Za-z0-9_.])[A-Za-z0-9_./ -]*\.csv(?:\.gz)?",
     "profile": r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}",
-    "region": r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+-[0-9]+",
+    "region": AWS_REGION.pattern,
     "account": r"[0-9]{12}",
-    "image": (r"[a-z0-9]+(?:-[a-z0-9]+)*-docker\.pkg\.dev/(?P<project>[a-z][a-z0-9-]{4,28}[a-z0-9])/"
-              rf"[a-z][a-z0-9-]*/{IMAGE_PART}(?:/{IMAGE_PART})*@sha256:[0-9a-f]{{64}}"),
+    "image": IMAGE_PATTERN,
     "repo": rf"{SEGMENT}(?:/{SEGMENT})+",
     "site": r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.atlassian\.net",
     "key": r"[A-Z][A-Z0-9]{1,9}",
@@ -59,7 +59,8 @@ class ScopeParser(argparse.ArgumentParser):
 
 def field(key, value):
     if (not isinstance(value, str) or len(value) > 512 or TOKEN.search(value)
-            or not re.fullmatch(PATTERNS[key], value) or (key == "file" and value.startswith("//"))):
+            or not re.fullmatch(PATTERNS[key], value)
+            or (key in {"file", "epss_file"} and value.startswith("//"))):
         raise SetupError(f"Invalid {key}. See connect --help for the expected scope.")
     return value
 
@@ -125,13 +126,24 @@ def targets(config):
 
 def validate(config):
     if (not isinstance(config, dict) or config.get("format") != FORMAT
-            or set(config) - {"format", "source", "destination", "destinations", "workloads", "base_lineage", "package_graph", "policy"}):
+            or set(config) - {"format", "source", "destination", "destinations", "workloads", "digest_map",
+                              "kev", "epss", "coverage", "base_lineage", "package_graph", "policy"}):
         raise SetupError("Unknown configuration version or fields.")
     endpoint(config.get("source"), SOURCES)
     targets(config)
-    for name in ("workloads", "base_lineage", "package_graph"):
+    for name in ("workloads", "digest_map", "kev", "base_lineage", "package_graph"):
         if name in config:
             field("file", config[name])
+    if "digest_map" in config and "workloads" not in config:
+        raise SetupError("--digest-map requires --workloads.")
+    if "epss" in config:
+        field("epss_file", config["epss"])
+    if "coverage" in config:
+        entries = config["coverage"]
+        if not isinstance(entries, list) or not entries:
+            raise SetupError("coverage must be a nonempty array of local JSON paths.")
+        for item in entries:
+            field("file", item)
     make_policy(config)
     return config
 
@@ -162,9 +174,9 @@ def configure(args):
     interactive = args.source is None and args.destination is None and not args.target and not args.config
     values = {k: getattr(args, k) for k in PROMPTS if getattr(args, k) is not None}
     if args.config is not None:
-        overrides = (args.source, args.destination, args.workloads, args.base_lineage, args.package_graph, args.sla,
-                     args.policy, args.issue_type_id)
-        if args.target or values or any(v is not None for v in overrides):
+        overrides = (args.source, args.destination, args.workloads, args.digest_map, args.kev, args.epss,
+                     args.base_lineage, args.package_graph, args.sla, args.policy, args.issue_type_id)
+        if args.target or args.coverage or values or any(v is not None for v in overrides):
             raise SetupError("Use the saved configuration on its own. To change scope, save a new configuration.")
         return load_config(args.config)
     if interactive:
@@ -207,12 +219,11 @@ def configure(args):
         config["destinations"] = entries
     if values:
         raise SetupError("Remove scope fields that do not belong to the selected providers.")
-    if args.workloads is not None:
-        config["workloads"] = args.workloads
-    if args.package_graph is not None:
-        config["package_graph"] = args.package_graph
-    if args.base_lineage is not None:
-        config["base_lineage"] = args.base_lineage
+    for name in ("workloads", "digest_map", "kev", "epss", "package_graph", "base_lineage"):
+        if getattr(args, name) is not None:
+            config[name] = getattr(args, name)
+    if args.coverage:
+        config["coverage"] = list(args.coverage)
     if interactive and args.sla is None and args.policy is None:
         args.sla = input("Optional SLA (severity=days, comma-separated; Return for none): ").strip() or None
     if args.sla is not None:
@@ -257,12 +268,12 @@ def reuse_command(config, name, policy_path=None):
             argv.extend(["--destination", "none"])
     elif "issue_type_id" in config["destination"]:
         argv.extend(["--issue-type-id", config["destination"]["issue_type_id"]])
-    if "workloads" in config:
-        argv.extend(["--workloads", config["workloads"]])
-    if "package_graph" in config:
-        argv.extend(["--package-graph", config["package_graph"]])
-    if "base_lineage" in config:
-        argv.extend(["--base-lineage", config["base_lineage"]])
+    for flag, key in (("--workloads", "workloads"), ("--digest-map", "digest_map"), ("--kev", "kev"),
+                      ("--epss", "epss"), ("--package-graph", "package_graph"), ("--base-lineage", "base_lineage")):
+        if key in config:
+            argv.extend([flag, config[key]])
+    for path in config.get("coverage", ()):
+        argv.extend(["--coverage", path])
     if policy_path:
         argv.extend(["--policy", policy_path])
     elif "sla_days" in config.get("policy", {}):
@@ -281,9 +292,10 @@ def plan(config, name, policy_path=None):
               "ACTIVE package findings in this account and region. Set EXPECTED_TOTAL to that count before running:")
         cmd = ["python3", "start.py", "aws", "--profile", source["profile"], "--region", source["region"],
                "--account", source["account"], *workloads, "--run"]
-        if name or "base_lineage" in config or "package_graph" in config:
+        extra_evidence = any(k in config for k in ("base_lineage", "package_graph", "digest_map", "kev", "epss", "coverage"))
+        if name or extra_evidence:
             if not name:
-                print("Save this setup as pilot before collecting with the supplied build evidence.")
+                print("Save this setup as pilot before collecting with the supplied build or threat evidence.")
             cmd = ["python3", "start.py", "run", name or "pilot", "--collect"]
         print(shlex.join(cmd) + ' --expect-total "${EXPECTED_TOTAL:?supply independent count}"')
         capture = ' --capture "${CAPTURE:?path to the verified capture directory}"'
@@ -349,8 +361,9 @@ def local_report(config, capture):
     if source["type"] == "aws" and not capture:
         raise SetupError("Supply --capture from the scoped AWS starter run. This check reads local evidence only.")
     report = diagnose(Capture(Path(capture)) if capture else source["file"], workloads=config.get("workloads"),
-                      base_lineage=config.get("base_lineage"), package_graph=config.get("package_graph"),
-                      policy=make_policy(config))
+                      digest_map=config.get("digest_map"), kev=config.get("kev"), epss=config.get("epss"),
+                      coverage=config.get("coverage", ()), base_lineage=config.get("base_lineage"),
+                      package_graph=config.get("package_graph"), policy=make_policy(config))
     if capture:
         scope = report["finding_snapshot"]
         if (scope["expected_total"] is None or scope["region"] != source["region"]
@@ -459,6 +472,10 @@ def main(argv):
     for key, prompt in PROMPTS.items():
         parser.add_argument("--" + key, help=prompt)
     parser.add_argument("--workloads", help="optional local workload inventory JSON")
+    parser.add_argument("--digest-map", help="optional local ECR index/tag to child manifest map JSON")
+    parser.add_argument("--kev", help="optional local CISA KEV catalog JSON")
+    parser.add_argument("--epss", help="optional local FIRST daily EPSS CSV or CSV.GZ")
+    parser.add_argument("--coverage", action="append", help="optional complete Inspector list-coverage JSON; repeatable")
     parser.add_argument("--package-graph", help="optional local image dependency graph receipts")
     parser.add_argument("--base-lineage", help="optional local ECR base-lineage map JSON")
     policy = parser.add_mutually_exclusive_group()

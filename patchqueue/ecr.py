@@ -2,13 +2,13 @@
 
 import re
 
-from .inputs import DIGEST
+from .inputs import AWS_REGION, DIGEST
 
 
-REGION = r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+"
+REGION = AWS_REGION.pattern
 REGISTRIES = (
-    re.compile(rf"([0-9]{{12}})\.dkr\.ecr(?:-fips)?\.({REGION})\.amazonaws\.com(?:\.cn)?"),
-    re.compile(rf"([0-9]{{12}})\.dkr-ecr(?:-fips)?\.({REGION})\.on\.(?:aws|amazonwebservices\.com\.cn)"),
+    re.compile(rf"([0-9]{{12}})\.dkr\.ecr(?:-fips)?\.({REGION})\.amazonaws\.(?:com(?:\.cn)?|eu)"),
+    re.compile(rf"([0-9]{{12}})\.dkr-ecr(?:-fips)?\.({REGION})\.on\.(?:aws|amazonwebservices\.(?:com\.cn|eu))"),
 )
 COMPONENT = r"[a-z0-9]+(?:(?:\.|__?|-+)[a-z0-9]+)*"
 REFERENCE = re.compile(rf"(?P<repo>{COMPONENT}(?:/{COMPONENT})*)"

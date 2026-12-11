@@ -43,7 +43,10 @@ For reproducible results, provide a fixed, timezone-aware `Policy.as_of` and reu
 | `digest_map`, `base_lineage` | Local manifest map and reviewed base-image bindings. A digest map requires `workloads`. |
 | `package_graph` | Optional private image and dependency graph receipt file beside its content-addressed blobs. [Input contract](installed-dependencies.md) |
 | `retirement_scope` | Explicit reviewed image scope bound to the supplied workload file and any digest map by SHA-256. Results appear under `retirement_review`. |
+| `ecr_image_evidence` | Optional private ECR metadata JSON (`patch-raccoon/ecr-image-evidence/v1`). Results appear under `ecr_image_evidence`. [Input contract](ecr-image-evidence.md) |
 | `previous` | Prior private queue or compact snapshot. Requires comparable Inspector captures with verified counts and explicit account filters. |
+| `expected_finding_drop` | Optional nonnegative integer rollout expectation. Requires a verified `Capture` that includes `ACTIVE` findings and `previous`. |
+| `suppression_review` | Optional reviewed Inspector suppression sidecar JSON (`patch-raccoon/suppression-review/v1`). Results appear under `suppression_review`. |
 | `max_finding_age_hours` | Positive integer. Adds update and collection freshness diagnostics. |
 | `policy` | `Policy(as_of, max_context_age_hours=48, max_runtime_age_hours=48, max_epss_age_days=7, high_epss=0.10, top=20, sla_days=None)`. SLA keys use uppercase severity names and values are nonnegative elapsed-day limits. |
 

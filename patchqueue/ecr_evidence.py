@@ -5,12 +5,11 @@ from datetime import timedelta
 from fnmatch import fnmatchcase
 import re
 
-from .inputs import ECR, InputError, optional_time, read_json, rows, time
+from .inputs import AWS_REGION, ECR, InputError, optional_time, read_json, rows, time
 from .inventory import scoped_image
 
 SCHEMA = "patch-raccoon/ecr-image-evidence/v1"
 ACCOUNT = re.compile(r"[0-9]{12}")
-REGION = re.compile(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+")
 REPOSITORY = re.compile(r"[a-z0-9]+(?:(?:\.|__?|-+|/)[a-z0-9]+)*")
 TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 PATTERN = re.compile(r"[A-Za-z0-9_.*-]{1,128}")
@@ -18,7 +17,7 @@ PATTERN = re.compile(r"[A-Za-z0-9_.*-]{1,128}")
 
 def repo_key(row):
     scope = tuple(row.get(k) for k in ("account", "region", "repository"))
-    for value, expr in zip(scope, (ACCOUNT, REGION, REPOSITORY), strict=True):
+    for value, expr in zip(scope, (ACCOUNT, AWS_REGION, REPOSITORY), strict=True):
         if not isinstance(value, str) or not expr.fullmatch(value):
             raise InputError("ECR evidence requires an exact account, region and repository")
     if not 2 <= len(scope[2]) <= 256:
