@@ -2,8 +2,8 @@
 
 import sys
 
-if __name__ == "__main__" and sys.argv[1:2] in (["connect"], ["tickets"]):
-    sys.dont_write_bytecode = True  # A setup preview must also leave a fresh source tree clean.
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True  # Keep a fresh source tree clean across demos, plans and runs.
 
 import argparse
 from contextlib import redirect_stderr
@@ -14,16 +14,16 @@ import re
 from contrib.collect_inspector import CollectionError, collect_selected
 from contrib.private_files import staged_run
 from patchqueue.__main__ import main as rank
-from patchqueue.inputs import InputError
+from patchqueue.inputs import AWS_REGION, InputError
 
 
 def write_brief(source, output, workloads):
-    if workloads is not None:
-        source.extend(["--workloads", str(workloads)])
+    command = [*source, *(["--workloads", str(workloads)] if workloads is not None else []),
+               "--format", "brief", "--output", str(output)]
     # Native validation can name the source finding. Keep onboarding errors safe for terminal logs.
     with open(os.devnull, "w") as sink, redirect_stderr(sink):
         try:
-            return rank([*source, "--format", "brief", "--output", str(output)])
+            return rank(command)
         except SystemExit as exc:
             if exc.code != 2:
                 raise
@@ -66,12 +66,12 @@ def main(argv=None):
         if not args.run:
             print("Plan only. No AWS calls or run output.\n"
                   "Count distinct ACTIVE package findings across all severities and resources for one account "
-                  "and region, using the same read-only identity. See docs/collection.md.\n"
+                  "and region, using an identity with equivalent scope and visibility. See docs/collection.md.\n"
                   "Once you have the independent count, run:\n"
                   "python3 start.py aws --run --profile NAME --region REGION --account ACCOUNT --expect-total N")
             return 0
         if not (args.profile and args.profile.strip() and not args.profile.startswith("-")
-                and re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+-[0-9]+", args.region or "")
+                and AWS_REGION.fullmatch(args.region or "")
                 and re.fullmatch(r"[0-9]{12}", args.account or "")):
             aws.error("--run requires an explicit --profile, --region and one 12-digit --account")
         if args.expect_total is None or args.expect_total < 0:

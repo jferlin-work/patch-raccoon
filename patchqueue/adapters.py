@@ -433,7 +433,9 @@ def trivy_records(path, document):
             fixed = raw.get("FixedVersion")
             name = string(raw.get("PkgName"), "Trivy.PkgName")
             version = string(raw.get("InstalledVersion"), "Trivy.InstalledVersion")
-            location = optional_string(raw.get("PkgPath") or None, "Trivy.PkgPath") or target
+            raw_path = optional_string(raw.get("PkgPath") or None, "Trivy.PkgPath")
+            # Native Trivy OS results put an image/OS display banner in Target, not a file path.
+            location = raw_path if result.get("Class") == "os-pkgs" else (raw_path or target)
             # Imported SBOM labels don't establish how the producer discovered a version.
             evidence_kind = "unknown"
             if native:
