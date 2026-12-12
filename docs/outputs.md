@@ -4,6 +4,8 @@ The CLI writes to stdout by default. `--output PATH` atomically replaces a local
 
 ## First view
 
+For a mitigation or a fix that still needs verification, use the advisory ID on the card to check the vendor guidance. Two advisories can affect the same package copy and need different checks. When the scanner lists several possible releases, the ID appears beside those choices.
+
 `python3 -m patchqueue --demo --top 2` shows the first two decisions in queue order. With your own data, use `--format brief --output PATH` and keep the file private. Bare finding inputs still return JSON. The brief uses each group's existing priority and verification steps. A proposed change occupies one card. Shared image and workload evidence is grouped, with up to three workload names and three distinct scope groups shown; the count covers all confirmed workloads, not just the names listed. Platform-inferred child-digest candidates are counted separately and are not asserted to run that child digest. The action ID links to exhaustive private evidence. Match the action ID in `--format text` or `--format json` for the reason codes or individual observations. “Act now (P0),” “Next (P1),” “Review (P2)” and “Plan (P3)” give relative urgency. A deadline requires a separately specified policy.
 
 Each card shows distinct findings and assets covered. The opening counts grouped actions in the full queue even when the first view is capped. Findings per proposed change is distinct ranked findings divided by all proposed changes, or not applicable when no actions exist. It describes queue shape, not time saved or a one-to-one estimate of duplicates removed: one finding can require multiple changes. It is derived from the same counts as metrics v1, which retains its exact schema.

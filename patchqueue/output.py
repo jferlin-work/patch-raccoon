@@ -884,6 +884,10 @@ def brief(report, stream):
         if change := activity.get(group["id"]):
             print("  Since prior capture: " + change["state"].replace("_", " ") + ".", file=stream)
         print(f"  Next step: {action}.", file=stream)
+        # Non-patch groups are advisory-specific. Version-choice guidance already names its advisory.
+        if group["action"] != "PATCH" and not any(
+                row.get("package_context", {}).get("reported_fix_versions") for row in group["evidence"]):
+            print(f"  Advisory: {terminal(group['advisories'][0], limit=None)}", file=stream)
         if group.get("overdue_findings"):
             print(f"  Findings past your SLA in this change: {group['overdue_findings']}", file=stream)
         if group["change_target"]:

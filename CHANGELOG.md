@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Identify the advisory on private mitigation and fix-verification cards so separate checks on the same package copy can be distinguished without opening JSON.
+
 - Keep native Trivy `os-pkgs` display banners out of package file paths when `PkgPath` is absent so OS updates preserve `change_target` and group across shared builds; unify AWS region/partition (`aws-eusc`) and GCP Artifact Registry image validation across setup, collectors and converters; support `--kev`, `--epss`, `--digest-map` and `--coverage` in saved `start.py` setups; and remove duplicate deployment-gap sentences in the private brief.
 
 - Document least-privilege evidence setup and provider APIs. Convert local Artifact Analysis v1 JSON for one exact image digest without contacting GCP.
