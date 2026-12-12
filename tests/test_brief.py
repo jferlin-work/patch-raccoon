@@ -41,6 +41,22 @@ class BriefTests(unittest.TestCase):
         self.assertIn("Reported path: /usr/lib/no-patch-lib", blocks[1])
         self.assertNotIn("/usr/lib/demo-lib", blocks[1])
 
+    def test_same_copy_different_advisories_are_identifiable_without_json(self):
+        rows = [finding(i, WEB, kind=ECR, fixed="NotAvailable") for i in (1, 2)]
+        rows.append(finding(3, WEB, kind=ECR, fixed=None))
+        with TemporaryDirectory() as tmp:
+            scan, out = Path(tmp) / "scan", Path(tmp) / "brief"
+            scan.write_text(json.dumps({"findings": rows}))
+            args = ("--findings", scan, "--as-of", AS_OF.isoformat())
+            groups = json.loads(cli(*args).stdout)["queue"]
+            cli(*args, "--format", "brief", "--output", out)
+            cards = out.read_text().strip().split("\n\n")[1:]
+        self.assertEqual(len(cards), 3)
+        self.assertEqual({g["action"] for g in groups}, {"MITIGATE", "VERIFY_FIX"})
+        for group, card in zip(groups, cards, strict=True):
+            self.assertIn(group["id"], card)
+            self.assertEqual([cve(i) for i in (1, 2, 3) if cve(i) in card], group["advisories"])
+
     def test_severity_review_and_missing_environment_have_different_explanations(self):
         rows = [finding(1, WEB, kind=ECR, package="sample-pin", severity="HIGH", image_count=1, manager="PYTHON",
                         path="/demo/site-packages/sample_pin-1.2.3.dist-info/METADATA"),
