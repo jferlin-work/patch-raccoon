@@ -287,6 +287,7 @@ def group_actions(items, baseline, ages, sla_enabled):
             "findings": len(arns),
             "oldest_age_days": age["oldest_age_days"],
             "overdue_findings": age["sla"]["overdue_findings"] if sla_enabled else None,
+            "sla_unknown_age_findings": age["sla"]["unknown_age_findings"] if sla_enabled else None,
             "assets": len({tuple(i["asset"].values()) for i in members}),
             "advisories": sorted({i["advisory"] for i in members}),
             "max_epss": max((i["epss"] for i in members if i["epss"] is not None), default=None),

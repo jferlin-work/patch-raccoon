@@ -890,6 +890,10 @@ def brief(report, stream):
             print(f"  Advisory: {terminal(group['advisories'][0], limit=None)}", file=stream)
         if group.get("overdue_findings"):
             print(f"  Findings past your SLA in this change: {group['overdue_findings']}", file=stream)
+        if unknown := group.get("sla_unknown_age_findings"):
+            noun = "finding" if unknown == 1 else "findings"
+            print(f"  Cannot check the SLA for {unknown} {noun} with unknown age. "
+                  "Verify the scanner's first observation time.", file=stream)
         if group["change_target"]:
             print(f"  Change target: {terminal(group['change_target'], limit=None)}", file=stream)
         brief_locations(group, scopes, shared, labels_by_asset, stream)

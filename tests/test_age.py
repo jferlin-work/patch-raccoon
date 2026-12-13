@@ -8,10 +8,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from make_demo import HOST_1, finding, target
+from contrib.gcp_occurrences import convert
+from make_demo import EC2, ECR, HOST_1, WEB, cve, finding, target
+from patchqueue import Policy, diagnose
 from patchqueue.__main__ import main
 from patchqueue.inputs import InputError
-from patchqueue.triage import Policy
+from test_gcp_occurrences import IMAGE, sample
 
 
 class AgeTests(unittest.TestCase):
@@ -31,6 +33,11 @@ class AgeTests(unittest.TestCase):
         with redirect_stdout(output), redirect_stderr(StringIO()):
             self.assertEqual(main([*map(str, args), "--format", fmt, "--as-of", self.now]), 0)
         return json.loads(output.getvalue()) if fmt == "json" else output.getvalue()
+
+    def brief(self, *args):
+        path = self.home / "brief.txt"
+        self.cli(*args, "--output", path, fmt="brief")
+        return path.read_text(encoding="utf-8")
 
     def test_exact_deadline_dedup_and_missing_age(self):
         first_times = (
@@ -73,11 +80,47 @@ class AgeTests(unittest.TestCase):
                          [(g["id"], g["priority"]) for g in report["queue"]])
         for action in report["queue"]:
             self.assertEqual(action["overdue_findings"], 1)
+            self.assertEqual(action["sla_unknown_age_findings"], 0 if action["package"] == "second-package" else 2)
             self.assertEqual(action["oldest_age_days"], 15 if action["package"] == "second-package" else 46)
+        brief = self.brief(*args, "--sla", "critical=15")
+        self.assertEqual(brief.count("Findings past your SLA in this change: 1"), 2)
+        self.assertEqual(brief.count("Cannot check the SLA for 2 findings with unknown age."), 1)
         self.assertNotIn("sla", original["finding_age"])
+        self.assertTrue(all(g["sla_unknown_age_findings"] is None for g in original["queue"]))
+        self.assertNotIn("SLA", self.brief(*args))
         self.assertIn("1 overdue of 5", self.cli(*args, "--sla", "critical=15", fmt="text"))
         self.assertEqual(self.cli(*args, fmt="metrics-jsonl"),
                          self.cli(*args, "--sla", "critical=15", fmt="metrics-jsonl"))
+
+    def test_unknown_age_warning_only_for_applicable_findings_across_scanners(self):
+        host = finding(1, HOST_1)
+        host["firstObservedAt"] = "2026-06-01T12:00:00Z"  # Exactly at the limit.
+        image = finding(2, WEB, kind=ECR, advisory=cve(1))
+        gcp, _ = convert([sample()], IMAGE)
+        inputs = [self.write("aws.json", {"findings": [host, image]}), self.write("gcp.json", gcp),
+                  Path(__file__).resolve().parents[1] / "examples" / "trivy.json"]
+        policy = Policy(datetime.fromisoformat(self.now), sla_days={"HIGH": 15, "MEDIUM": 30})
+        report = diagnose(inputs, policy=policy)
+        args = [arg for path in inputs for arg in ("--findings", path)]
+        args += ["--sla", "high=15,medium=30"]
+        self.assertEqual(json.loads(json.dumps(report)), self.cli(*args))
+        self.assertEqual(report["finding_age"]["sla"], {
+            "applicable_findings": 4, "unknown_age_findings": 3, "overdue_findings": 0,
+        })
+        # The low-severity GCP package is outside policy, even though its age is also unknown.
+        counts = {}
+        for group in report["queue"]:
+            row, = group["evidence"]
+            counts[row["scanner"], row["asset"]["kind"], group["package"]] = group["sla_unknown_age_findings"]
+        self.assertEqual(counts, {
+            ("inspector", EC2, "demo-lib"): 0, ("inspector", ECR, "demo-lib"): 1,
+            ("google-artifact-analysis", "CONTAINER_IMAGE", "sample-lib"): 1,
+            ("google-artifact-analysis", "CONTAINER_IMAGE", "other-lib"): 0,
+            ("trivy", "CONTAINER_IMAGE", "example-lib"): 1,
+        })
+        brief = self.brief(*args)
+        self.assertEqual(brief.count("Cannot check the SLA for 1 finding with unknown age."), 3)
+        self.assertNotIn("Findings past your SLA", brief)
 
     def test_portable_time_and_trivy_without_discovery_date(self):
         samples = Path(__file__).resolve().parents[1] / "examples"
