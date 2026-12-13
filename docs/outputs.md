@@ -133,6 +133,10 @@ These diagnostics preserve the original finding, priority and candidate version.
 
 Use Markdown for one section per proposed change. Use CSV for a spreadsheet: there is one row per action and scoped asset/workload, with filterable columns for asset kind, repository, short digest, full digest, workload and confirmation status. The full asset ID, account and region remain available in CSV. Paths and verification steps are readable text, not JSON in cells. The `action_priority` and `action_reasons` describe the parent change. Scope priority, reasons and verification steps describe that row only. For each action, only the first (`scope_row=primary`) row carries its `findings` and `assets` totals; other rows leave them blank. The `findings` column counts distinct scanner finding references within each action. One finding can cite multiple packages and count in several actions, so adding the column can exceed the report’s distinct finding total. Assets can overlap across actions too. Filtering spreadsheet rows can hide an action’s primary row; do not treat the filtered sum as scope coverage. Count unique action IDs, not rows, to measure changes. `grouped_changes_in_export` is export-wide metadata: read it from any row, do not sum it. Missing fields are empty, and formula-like values are neutralized.
 
+Use the advisory IDs beside each workload to check vendor guidance, especially when two actions refer to the same package and version. Developer text and Markdown show the distinct IDs for that scope. Flat CSV appends them in a comma-separated `scope_advisories` column. Readers that validate the exact header should allow this trailing column. The legacy `csv-detail` layout stays unchanged.
+
+For a shared change, the heading gives the overall priority. Markdown’s scope priority and CSV’s `scope_priority` give the highest urgency among findings on that row’s asset and workload. A single advisory can set that urgency. Use private JSON for the priority of each individual finding.
+
 To send a smaller private handoff, export one exact owner or change target at a time:
 
 ```sh
