@@ -364,6 +364,10 @@ def portable_records(path, document):
     source = string(document.get("source"), f"{path}: source")
     if source in {"inspector", "trivy"} or not source.isascii() or not source.replace("-", "").isalnum():
         raise InputError(f"{path}: source must be an ASCII name other than inspector or trivy")
+    # Resolve aliases only for the path check. Keep the exporter's label and provenance.
+    manifest_aliases = {"pypi": "PIP"}
+    if source == "google-artifact-analysis":
+        manifest_aliases.update({"python": "PIP", "go": "GOMOD", "maven": "POM"})
     for row in complete_rows(document, "findings", path):
         finding_id = string(row.get("id"), f"{path}: finding.id")
         asset = inventory_asset(obj(row.get("asset"), "finding.asset"), "finding.asset")
@@ -384,7 +388,7 @@ def portable_records(path, document):
         ref = source + ":" + stable_key([finding_id, asset.account, asset.region, asset.kind, asset.id])
         severity = enum(row.get("severity"), SEVERITIES, "finding.severity")
         # A portable path may locate the change without establishing how the version was found.
-        manager = "PIP" if (package.manager or "").lower() == "pypi" else package.manager
+        manager = manifest_aliases.get((package.manager or "").lower(), package.manager)
         manifest_hint = (package.evidence_kind == "unknown" and
                          package_evidence(manager, package.path, package.name, package.version) == "declared_manifest")
         yield Record(source, ref, asset, True, advisory, keyed_cves(advisory, aliases), severity, package,
