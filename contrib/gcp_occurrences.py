@@ -8,7 +8,7 @@ import re
 import sys
 
 from contrib.private_files import save_new
-from patchqueue.adapters import SEVERITIES
+from patchqueue.adapters import GCP_SOURCE, SEVERITIES, fix
 from patchqueue.inputs import MAX_JSON_BYTES, InputError, obj, optional_bool, optional_string, read_json_value, rows, string
 
 IMAGE_PART = r"[a-z0-9]+(?:[._-][a-z0-9]+)*"
@@ -56,15 +56,30 @@ def version(value):
     return (f"{epoch}:" if epoch else "") + name + (f"-{revision}" if revision else "")
 
 
-def patch_version(issue, affected_package):
+def patch_evidence(issue, affected_package, occurrence_available):
+    """Retain the reported scope without offering a cross-package or cross-CPE upgrade."""
     target = issue.get("fixedVersion")
     available = optional_bool(issue.get("fixAvailable"), "package.fixAvailable")
-    if available is False or (isinstance(target, dict) and target.get("kind") == "MAXIMUM"):
-        return "no fix"
-    if (not target or issue.get("fixedPackage") not in (None, "", affected_package)
-            or (issue.get("fixedCpeUri") and issue["fixedCpeUri"] != issue.get("affectedCpeUri"))):
-        return None
-    return version(target)
+    evidence = {}
+    for key, field in (("affectedCpeUri", "affected_cpe"), ("fixedCpeUri", "fixed_cpe"),
+                       ("fixedPackage", "fixed_package")):
+        value = issue.get(key)
+        if value not in (None, ""):
+            evidence[field] = string(value, "package." + key)
+    maximum = isinstance(target, dict) and target.get("kind") == "MAXIMUM"
+    denied = available is False or occurrence_available is False
+    if denied or maximum:
+        evidence["fixed_version"] = "no fix"
+    if (not target or maximum or evidence.get("fixed_package", affected_package) != affected_package
+            or ("fixed_cpe" in evidence and evidence["fixed_cpe"] != evidence.get("affected_cpe"))):
+        return evidence
+    # A contradictory version is evidence only, even for older portable readers.
+    candidate = version(target)
+    if not denied:
+        evidence["fixed_version"] = candidate
+    elif fix(candidate):
+        evidence["disputed_version"] = candidate
+    return evidence
 
 
 def severity(issue, vulnerability):
@@ -112,21 +127,27 @@ def convert(document, image):
         if not packages:
             raise InputError("Vulnerability occurrence lacks package details.")
         counts["vulnerability_occurrences"] += 1
+        occurrence_available = optional_bool(vulnerability.get("fixAvailable"), "vulnerability.fixAvailable")
         for issue in packages:
             name = string(issue.get("affectedPackage"), "package.affectedPackage")
             installed = version(issue.get("affectedVersion"))
             manager = optional_string(issue.get("packageType"), "package.packageType")
-            fixed = patch_version(issue, name)
+            patch = patch_evidence(issue, name, occurrence_available)
             locations = list(rows(issue.get("fileLocation", []), "package.fileLocation"))
-            paths = {optional_string(loc.get("filePath"), "package.fileLocation.filePath")
-                     for loc in locations} or {None}
+            paths = set()
+            for loc in locations:
+                value = loc.get("filePath")
+                optional_string(value, "package.fileLocation.filePath")  # Validate without trimming the path.
+                paths.add(value)
+            if not paths:
+                paths.add(None)
             for path in paths:
                 # Keep the source occurrence for lookup; hash package evidence to keep IDs stable across row order.
-                key = [name, installed, manager, issue.get("affectedCpeUri"), path]
+                key = [name, installed, manager, patch.get("affected_cpe"), path]
                 identifier = origin + ":" + sha256(json.dumps(key).encode()).hexdigest()[:24]
                 package = {"name": name, "reported_version": installed, "evidence_kind": "unknown"}
-                package.update({k: v for k, v in (("manager", manager), ("path", path),
-                                                   ("fixed_version", fixed)) if v is not None})
+                package.update(patch)
+                package.update({k: v for k, v in (("manager", manager), ("path", path)) if v is not None})
                 finding = {"id": identifier, "advisory": note[1], "severity": severity(issue, vulnerability),
                            "asset": {"resource_type": "CONTAINER_IMAGE", "resource_id": image}, "package": package}
                 if identifier in findings and findings[identifier] != finding:
@@ -135,7 +156,7 @@ def convert(document, image):
     if not findings and counts["other_occurrences_skipped"]:
         raise InputError("No vulnerability occurrences in the supplied metadata. Export VULNERABILITY details.")
     counts["package_records"] = len(findings)
-    return {"format": "patch-raccoon/v1", "source": "google-artifact-analysis",
+    return {"format": "patch-raccoon/v1", "source": GCP_SOURCE,
             "findings": [findings[key] for key in sorted(findings)],
             "conversion": {"scope": "supplied_occurrences_only", **counts}}, counts
 

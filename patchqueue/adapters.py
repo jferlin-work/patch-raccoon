@@ -1,6 +1,6 @@
 """Convert local scanner reports into one record per package, advisory, and asset."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -18,6 +18,7 @@ from .inputs import (
 
 SEVERITIES = {"UNTRIAGED": 0, "INFORMATIONAL": 1, "LOW": 2, "MEDIUM": 3, "HIGH": 4, "CRITICAL": 5}
 PORTABLE_FORMAT = "patch-raccoon/v1"
+GCP_SOURCE = "google-artifact-analysis"
 UNAVAILABLE_FIX = {"notavailable", "not_available", "not available"}
 UNKNOWN_VALUE = {"none", "n/a", "unknown"} | UNAVAILABLE_FIX
 EXPLICIT_NO_FIX = {"unfixed", "no fix"} | UNAVAILABLE_FIX
@@ -61,6 +62,8 @@ class Package(NamedTuple):
     evidence_kind: str = "unknown"
     source_layer_hash: str | None = None
     fix_disputed: bool = False
+    affected_cpe: str | None = None
+    fix_scope_uncertain: bool = False
 
     @property
     def fixed(self):
@@ -93,6 +96,9 @@ class Record:
 
     @property
     def has_groupable_package(self):
+        if self.source == GCP_SOURCE and any(not value or value.lower() in UNKNOWN_VALUE
+                                             for value in (self.package.arch, self.package.affected_cpe)):
+            return False
         package = self.package
         if self.source == "inspector":
             if package.manager in INSPECTOR_MANAGER_ALIASES:
@@ -372,14 +378,30 @@ def portable_records(path, document):
         if not isinstance(aliases, list) or any(not isinstance(c, str) or not CVE.fullmatch(c.upper()) for c in aliases):
             raise InputError("finding.cves: expected verified CVE IDs")
         pkg = obj(row.get("package"), "finding.package")
+        name = string(pkg.get("name"), "package.name")
         fixed = optional_string(pkg.get("fixed_version"), "package.fixed_version")
+        context = fix_options(fixed)
+        affected_cpe = disputed = None
+        if source == GCP_SOURCE:
+            affected_cpe = optional_string(pkg.get("affected_cpe"), "package.affected_cpe")
+            for field in ("fixed_cpe", "fixed_package"):
+                if field in pkg:
+                    context[field] = string(pkg[field], "package." + field)
+            if "disputed_version" in pkg:
+                disputed = fix(string(pkg["disputed_version"], "package.disputed_version"))
+                if not disputed or not no_fix_hint(fixed):
+                    raise InputError("A disputed version needs a concrete target and explicit no-fix claim.")
+            if (disputed or fix(fixed)) and (context.get("fixed_package", name) != name
+                                             or context.get("fixed_cpe", affected_cpe) != affected_cpe):
+                raise InputError("An upgrade must match the affected package and CPE.")
         package = Package(
-            string(pkg.get("name"), "package.name"), portable_version(pkg),
-            fix(fixed),
+            name, portable_version(pkg),
+            disputed or fix(fixed),
             optional_string(pkg.get("manager"), "package.manager"),
             optional_string(pkg.get("arch"), "package.arch"),
             optional_path(pkg.get("path"), "package.path"), no_fix_hint=no_fix_hint(fixed),
             evidence_kind=enum(pkg.get("evidence_kind", "unknown"), EVIDENCE_KINDS, "package.evidence_kind"),
+            affected_cpe=affected_cpe, fix_disputed=bool(disputed),
         )
         ref = source + ":" + stable_key([finding_id, asset.account, asset.region, asset.kind, asset.id])
         severity = enum(row.get("severity"), SEVERITIES, "finding.severity")
@@ -388,7 +410,7 @@ def portable_records(path, document):
         manifest_hint = (package.evidence_kind == "unknown" and
                          package_evidence(manager, package.path, package.name, package.version) == "declared_manifest")
         yield Record(source, ref, asset, True, advisory, keyed_cves(advisory, aliases), severity, package,
-                     manifest_provenance_unknown=manifest_hint, package_context=fix_options(fixed) or None,
+                     manifest_provenance_unknown=manifest_hint, package_context=context or None,
                      first_observed_at=optional_time(row.get("first_observed_at"), "finding.first_observed_at"))
 
 
@@ -461,6 +483,8 @@ def trivy_records(path, document):
 def fix_scope(record, alias_scopes=()):
     """Identify one scanner's observation of an advisory at a specific package path."""
     pkg = record.package
+    if pkg.fix_scope_uncertain:
+        return None
     if not record.identity_exact or not record.has_groupable_package or not file_locator_parts(pkg.path):
         return None
     if any(value.lower() in UNKNOWN_VALUE for value in
@@ -470,7 +494,7 @@ def fix_scope(record, alias_scopes=()):
             or pkg.release is not None and not isinstance(pkg.release, str)):
         return None
     copy = (record.source, record.asset, record.advisory, pkg.name, pkg.version,
-            pkg.arch, pkg.path, pkg.epoch, pkg.release, pkg.evidence_kind)
+            pkg.arch, pkg.path, pkg.epoch, pkg.release, pkg.evidence_kind, pkg.affected_cpe)
     if alias_scopes and record.source == "inspector":
         label = inspector_language_label(pkg.manager, pkg.evidence_kind)
         if (label, copy) in alias_scopes:
@@ -478,22 +502,64 @@ def fix_scope(record, alias_scopes=()):
     return pkg.manager, copy
 
 
+def uncertain_gcp_claims(records):
+    """Flag overlapping claims without treating incomplete coordinates as an exact join."""
+    candidates, denials = defaultdict(list), defaultdict(list)
+    for record in records:
+        pkg = record.package
+        if record.source != GCP_SOURCE or not (pkg.reported_fix or pkg.no_fix_hint):
+            continue
+        base = (record.asset, record.advisory, pkg.name, pkg.version, pkg.evidence_kind)
+        fields = (pkg.manager, pkg.arch, pkg.affected_cpe, pkg.path)
+        present = frozenset(i for i, value in enumerate(fields) if value and value.lower() not in UNKNOWN_VALUE)
+        if not file_locator_parts(pkg.path):
+            present = present.difference({3})
+        if pkg.reported_fix:
+            candidates[present].append((base, fields, record.ref))
+        if pkg.no_fix_hint:
+            denials[present].append((base, fields, record.ref))
+
+    uncertain = set()
+    # Four optional fields give at most 16 shapes. Index on their intersection
+    # instead of comparing every candidate to every denial in a large export.
+    for left, fixes in candidates.items():
+        for right, unavailable in denials.items():
+            common = sorted(left & right)
+            if len(common) == 4:
+                continue  # The ordinary exact-copy rule handles fully specified reports.
+
+            def index(rows):
+                by_scope = defaultdict(list)
+                for base, fields, ref in rows:
+                    by_scope[base, tuple(fields[i] for i in common)].append(ref)
+                return by_scope
+
+            positive, negative = index(fixes), index(unavailable)
+            for key in positive.keys() & negative.keys():
+                uncertain.update(positive[key])
+                uncertain.update(negative[key])
+    return uncertain
+
+
 def reconcile_fix_reports(records):
     """Withhold disputed targets before workload expansion and base-layer analysis."""
     if not any(r.package.no_fix_hint for r in records):
         return
+    uncertain = uncertain_gcp_claims(records)
     # Compare aliases only on copies where Inspector actually supplied a broad label.
     alias_scopes = {fix_scope(r) for r in records if r.source == "inspector"
                     and r.package.manager in INSPECTOR_MANAGER_ALIASES}
     unavailable = {fix_scope(r, alias_scopes) for r in records if r.package.no_fix_hint}
     unavailable.discard(None)
-    if not unavailable:
+    if not unavailable and not uncertain:
         return
     disputed = unavailable.intersection(fix_scope(r, alias_scopes) for r in records if r.package.reported_fix)
-    if disputed:
+    if disputed or uncertain:
         for index, record in enumerate(records):
-            if fix_scope(record, alias_scopes) in disputed:
-                records[index] = replace(record, package=record.package._replace(fix_disputed=True))
+            exact = fix_scope(record, alias_scopes) in disputed
+            if exact or record.ref in uncertain:
+                package = record.package._replace(fix_disputed=True, fix_scope_uncertain=not exact)
+                records[index] = replace(record, package=package)
 
 
 def read_records(paths, now, runtime_hours, timings=None, snapshot=None, retirement=None, suppressed=None):

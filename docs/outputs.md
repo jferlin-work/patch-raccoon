@@ -58,6 +58,10 @@ Cross-record matching requires the same scanner, exact scoped asset, advisory, p
 
 A layer hash records build provenance. A missing layer hash on one finding does not erase a disagreement at an identified package path. OS packages need a known architecture. Recognized language managers can identify a copy by path when both omit architecture. An unverified asset or package copy cannot corroborate another finding. An internally inconsistent finding with `fix_scope_unverified` stays tied to its own reference. An omitted version or multiple candidate releases alone do not establish an availability conflict.
 
+For GCP Artifact Analysis, check the affected platform (`affected_cpe`) and any reported destination (`package_context.fixed_cpe` and `package_context.fixed_package`) in private JSON. A different platform or package cannot supply a direct version upgrade. The converter preserves a concrete but explicitly denied target as `disputed_version` alongside the no-fix marker. Review the two claims in `fix_observation`.
+
+If GCP reports opposing claims on the same image, advisory, package and version, the queue compares the available package type, architecture, CPE and path. Different known values keep the decisions independent. Missing details can leave both claims plausible. In that case each gets its own `VERIFY_FIX` action with `fix_scope_unverified`. The raw converter supplies no architecture. Only matching, complete evidence can combine the claims into one verification. Reconvert old exports to recover platform details. The affected CPE now distinguishes action IDs, so reconcile old ticket mappings before syncing.
+
 ## Remediation surface
 
 Each private evidence row identifies the artifact or host to investigate in `remediation_surface`. The row’s `remediation_evidence.basis` records how the scanner identified it. Use the action and package evidence to decide whether to patch, mitigate, or verify a candidate fix. A surface alone never changes priority.
