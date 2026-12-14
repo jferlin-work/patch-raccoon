@@ -142,6 +142,16 @@ class PrivateImpactTests(unittest.TestCase):
         only_possible = self.report(rows, possible, digest_map=mapping)
         self.assertTrue(all(row["row_type"] in {"scope", "work", "work_closing"} for row in parsed(output(only_possible, "summary-csv"))))
 
+    def test_leading_unmatched_work_calls_for_review_not_deletion(self):
+        report = self.report([finding(1, WEB, kind=ECR)], [])
+        for fmt in ("brief", "text", "markdown"):
+            body = output(report, fmt)
+            self.assertIn("Next for unmatched images: supply a reviewed retirement scope", body)
+            self.assertIn("fresh evidence for the same image digest", body)
+            self.assertIn("A missing workload match is not a reason to delete an image.", body)
+        unknown = output(self.report([finding(1, WEB, kind=ECR)]), "brief")
+        self.assertNotIn("Next for unmatched images:", unknown)
+
     def test_scopes_and_top_five_are_independent_of_card_limit_and_formula_safe(self):
         rows, workloads = [], []
         for i in range(1, 8):

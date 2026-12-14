@@ -256,30 +256,44 @@ def verified_asset(row):
             and row["remediation_evidence"]["basis"] in BOUND_BASES)
 
 
-def classify(row, verified_base=False):
+def classify_with_reason(row, verified_base=False):
     if not verified_asset(row):
-        return "unclassified"
+        return "unclassified", "artifact_identity_unverified"
     if row["action"] in {"MITIGATE", "VERIFY_FIX"}:
-        return "no_fix"
-    if row["evidence_kind"] == "binary" or "dependency_bundled_in_npm" in row.get("diagnostic_codes", ()):
-        return "bundled_binary"
-    if row["remediation_surface"] in {"ec2_instance_package", "host_package"}:
-        return "host_patch"
-    if row["remediation_surface"] == "application_dependency" or (
-        row["evidence_kind"] in {"installed", "declared_manifest"} and (row["manager"] or "").upper() in LANGUAGES
-    ):
-        return "app_dependency"
+        return "no_fix", None
+    evidence = row["evidence_kind"]
+    if evidence == "binary" or "dependency_bundled_in_npm" in row.get("diagnostic_codes", ()):
+        return "bundled_binary", None
+    surface = row["remediation_surface"]
+    if surface in {"ec2_instance_package", "host_package"}:
+        return "host_patch", None
     manager = (row["manager"] or "").upper()
-    scanner_os_package = (row["scanner"] == "inspector" and manager == "OS") or (
+    if surface == "application_dependency" or (evidence in {"installed", "declared_manifest"} and manager in LANGUAGES):
+        return "app_dependency", None
+    if row["asset"]["kind"] not in {ECR, "CONTAINER_IMAGE"} or surface not in {
+        "ecr_image_build", "container_image_build",
+    }:
+        return "unclassified", "unsupported_remediation_surface"
+    if verified_base:
+        return "unclassified", "covered_by_verified_base_rebuild"
+    if row["action"] != "PATCH":
+        return "unclassified", "not_a_patch_action"
+    # RPM and Debian are explicit OS package formats. Don't guess from a distro
+    # name or APK alone (which may refer to an Android package).
+    scanner_os_package = manager in {"RPM", "DEB", "DPKG"} or (
+        row["scanner"] == "inspector" and manager == "OS"
+    ) or (
         row["scanner"] == "trivy" and (row.get("package_context") or {}).get("trivy_package_class") == "os-pkgs"
     )
-    if (not verified_base and row["action"] == "PATCH" and manager not in LANGUAGES
-            and row["asset"]["kind"] in {ECR, "CONTAINER_IMAGE"}
-            and row["remediation_surface"] in {"ecr_image_build", "container_image_build"}
-            and (row["evidence_kind"] == "os_database"
-                 or (row["evidence_kind"] == "unknown" and scanner_os_package))):
-        return "likely_base_image"
-    return "unclassified"
+    if manager in LANGUAGES or evidence == "declared_manifest":
+        return "unclassified", "language_package_evidence_not_confirmed"
+    if evidence == "os_database" or (evidence in {"installed", "unknown"} and scanner_os_package):
+        return "likely_base_image", None
+    return "unclassified", "os_package_origin_not_established"
+
+
+def classify(row, verified_base=False):
+    return classify_with_reason(row, verified_base)[0]
 
 
 def claims(mapping, concepts, tags):
@@ -461,6 +475,17 @@ def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None)
             reasons.append("scope_route_conflict")
         if any(row["status"] == "conflict" for row in scoped):
             reasons.append("scope_review_required")
+        if conflict:
+            owner_conflicts = []
+            for index, row in enumerate(scoped, 1):
+                detail = row["owner_tag_resolution"]
+                selected_values = detail.get("scope_owner_values", [])
+                conflicting = detail["conflicting_values"] or selected_values
+                if conflicting or detail["unmapped_keys"] or len(owners) > 1:
+                    owner_conflicts.append({"scope_number": index, "owner": row["owner"],
+                                            "mapped_values": conflicting, "unmapped_keys": detail["unmapped_keys"]})
+            if owner_conflicts:
+                extra["owner_conflicts"] = owner_conflicts
         status = "conflict" if conflict else "triage" if triage else "resolved"
         if kind == "likely_base_image":
             reasons.append("base_lineage_unverified")
@@ -486,9 +511,18 @@ def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None)
     verified_components = {component_key(row, build["source_layer_hash"])
                            for build in builds for row in build["components"]}
     for group in report["queue"]:
-        kinds = {classify(row, component_key(row, row.get("source_layer_hash")) in verified_components)
-                 for row in group["evidence"]}
-        add(group["id"], next(iter(kinds)) if len(kinds) == 1 else "unclassified", group["priority"], action_scopes(group))
+        classifications = {classify_with_reason(row, component_key(row, row.get("source_layer_hash"))
+                                                in verified_components) for row in group["evidence"]}
+        kinds = {kind for kind, _ in classifications}
+        kind = next(iter(kinds)) if len(kinds) == 1 else "unclassified"
+        extra = {}
+        if kind == "unclassified":
+            unresolved = {reason for _, reason in classifications if reason is not None}
+            if len(kinds) > 1:
+                unresolved.add("mixed_remediation_kinds")
+                extra["component_fix_kinds"] = sorted(kinds)
+            extra["unclassified_reasons"] = sorted(unresolved or {"no_evidence"})
+        add(group["id"], kind, group["priority"], action_scopes(group), **extra)
     for build in builds:
         key = [build[field] for field in ("base_manifest_digest", "source_layer_hash", "base_target", "base_owner")]
         scopes = dict.fromkeys(Scope(asset_key(row["asset"]), True, build["base_owner"], base=True)
@@ -504,5 +538,7 @@ def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None)
             "resource_tags": tags.info, "items": items, "owner_review": review_items,
             "counts": {"items": len(items), "by_status": dict(sorted(Counter(row["status"] for row in items).items())),
                        "owner_review_assets": len(review_items),
+                       "unclassified_by_reason": dict(sorted(Counter(
+                           reason for item in items for reason in item.get("unclassified_reasons", ())).items())),
                        "owner_review_by_reason": dict(sorted(Counter(
                            reason for row in review_items for reason in row["reasons"]).items()))}}
