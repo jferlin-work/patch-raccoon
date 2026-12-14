@@ -86,7 +86,8 @@ def main(argv=None):
     parser.add_argument("--max-runtime-age-hours", type=positive_int, default=48)
     parser.add_argument("--max-epss-age-days", type=positive_int, default=7)
     parser.add_argument("--high-epss", default="0.10", help="EPSS escalation threshold, 0–1")
-    parser.add_argument("--top", type=positive_int, default=20, help="severity-baseline comparison size")
+    parser.add_argument("--top", type=positive_int, default=20,
+                        help="limit brief cards, text action rows, and the severity-baseline comparison")
     parser.add_argument("--format", choices=("json", "brief", "text", "metrics-jsonl", "markdown", "csv", "csv-detail",
                                            "summary-csv", "snapshot-json"),
                         help="private brief, JSON, text, Markdown, action CSV, summary-csv or legacy csv-detail")

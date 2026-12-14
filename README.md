@@ -16,6 +16,8 @@ Already have the source? Run just the last command. The demo needs no installati
 
 **Why use it?** In this fictional scan, the no-fix finding ranks 24th by severity and scanner score. Deployment and known exploitation put it second in the work queue. With your own export, start with `python3 start.py local PATH_TO_FINDINGS.json` and open the private brief at the printed path. [Walk through the decisions and try your own scan](docs/README.md) · [Reproduce the comparison and read its limits](docs/verification.md)
 
+**Using an installed wheel?** Run `patch-raccoon --demo --top 2` for the same offline demo. Keep a source checkout for `start.py` setup and ticket commands and the optional collectors and converters. [Build and install an offline wheel](docs/api.md#build-and-install-locally)
+
 ## Set up once, run again
 
 ```sh

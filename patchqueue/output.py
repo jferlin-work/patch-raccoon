@@ -435,6 +435,7 @@ def flat_csv(groups, stream, protected=None):
                      "paths", "verification_steps", "scope_advisories", *optional))
     grouped, locations = counted_groups(groups), asset_locations(groups)
     for group in groups:
+        reasons = ", ".join(action_reasons(group))
         for index, (scope, members) in enumerate(workload_evidence(group)):
             primary = index == 0
             surfaces, basis = scope_surfaces(members)
@@ -451,7 +452,7 @@ def flat_csv(groups, stream, protected=None):
                       group["assets"] if primary else "", grouped, asset["kind"], repository,
                       short_digest(digest), digest, asset["id"], asset["account"], asset["region"],
                       locations[asset_key(asset)], scope["workload"], scope["status"], scope["verification"],
-                      surfaces, basis, ", ".join(action_reasons(group)), priority, ", ".join(action_reasons(local)),
+                      surfaces, basis, reasons, priority, ", ".join(action_reasons(local)),
                       ", ".join(action_diagnostics(local)),
                       " | ".join(sorted({row["path"] for row in members if row["path"]})),
                       " | ".join(verification_steps(members)), scope_advisories(members))

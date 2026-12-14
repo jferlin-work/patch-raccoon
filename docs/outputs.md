@@ -4,6 +4,8 @@ The CLI writes to stdout by default. `--output PATH` atomically replaces a local
 
 The ranker's private command-line diagnostics escape control and non-ASCII characters and shorten long messages, retaining the start and end. They can still contain paths or finding identifiers. Keep stderr private. Gate and metrics input failures emit generic messages; Python exceptions retain the underlying details.
 
+**What `--top` controls:** It caps brief cards and developer-text action rows and sets the size of the severity-only comparison. It does not rerank or truncate the private JSON or action handoffs. The impact summary uses the full ranked queue.
+
 ## First view
 
 For a mitigation or a fix that still needs verification, use the advisory ID on the card to check the vendor guidance. Two advisories can affect the same package copy and need different checks. When the scanner lists several possible releases, the ID appears beside those choices.
