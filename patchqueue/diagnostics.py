@@ -48,7 +48,10 @@ def verification_steps(members):
         elif row["workload_live_confirmed"] and row["remediation_surface"] in {"ecr_image_build", "container_image_build"}:
             checks.append("After rollout, verify the replacement digest in the workload's runtime inventory.")
     if action != "PATCH":
-        if "fix_observation" in members[0]:
+        if "fix_scope_unverified" in members[0]["reasons"]:
+            checks.append("Fix reports disagree. Check whether they refer to the same package copy "
+                          "and compare the source claims before selecting a version.")
+        elif "fix_observation" in members[0]:
             checks.append("Fix reports disagree for this package copy and advisory. "
                           "Compare the source findings before selecting a version.")
         elif unavailable == len(members):

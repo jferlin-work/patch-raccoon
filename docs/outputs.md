@@ -58,6 +58,10 @@ Cross-record matching requires the same scanner, exact scoped asset, advisory, p
 
 A layer hash records build provenance. A missing layer hash on one finding does not erase a disagreement at an identified package path. OS packages need a known architecture. Recognized language managers can identify a copy by path when both omit architecture. An unverified asset or package copy cannot corroborate another finding. An internally inconsistent finding with `fix_scope_unverified` stays tied to its own reference. An omitted version or multiple candidate releases alone do not establish an availability conflict.
 
+For GCP Artifact Analysis, check the affected platform (`affected_cpe`) and any reported destination (`package_context.fixed_cpe` and `package_context.fixed_package`) in private JSON. A different platform or package cannot supply a direct version upgrade. The converter preserves a concrete but explicitly denied target as `disputed_version` alongside the no-fix marker. Review the two claims in `fix_observation`.
+
+If GCP reports opposing claims on the same image, advisory, package and version, the queue compares the available package type, architecture, CPE and path. When comparing opposing GCP claims, case differences within `PYTHON`, `GO`, `MAVEN` or `PYPI` do not separate copies. These four labels remain distinct from one another and from labels such as `PIP`. Evidence retains the original spelling. Other package types are case-sensitive. Different known values keep the decisions independent. Missing details can leave both claims plausible. Missing version labels such as `unknown`, `UNKNOWN` and `N/A` overlap one another, not concrete versions. They cannot establish an exact copy. In that case each gets its own `VERIFY_FIX` action with `fix_scope_unverified`. The raw converter supplies no architecture. Only matching, complete evidence can combine the claims into one verification. Reconvert old exports to recover platform details. The affected CPE now distinguishes action IDs, so reconcile old ticket mappings before syncing.
+
 ## Remediation surface
 
 Each private evidence row identifies the artifact or host to investigate in `remediation_surface`. The row’s `remediation_evidence.basis` records how the scanner identified it. Use the action and package evidence to decide whether to patch, mitigate, or verify a candidate fix. A surface alone never changes priority.
@@ -118,6 +122,15 @@ When a broad Inspector label and a compatible specific label identify the same c
 A manifest can warrant a source patch. Its version may differ from the installed build. When a declaration is the only package evidence, check the deployed artifact before routing a runtime patch to an owner. A KEV match still reaches P1. Workload deployment alone cannot promote a declaration to P0 or a Critical declaration to P1. `package_runtime_observed` requires a fresh Inspector EC2 package process observation and excludes declarations. A false value means execution is unconfirmed. ECR image usage and image path heuristics cannot set this flag.
 
 **Migrating private consumers from v2.** Read `reported_version` wherever you need the original scanner value. Read `installed_version` only when your consumer requires evidence of installation. Distinct kinds now form separate change groups, and recognized kinds can change action IDs and Trivy finding references. Replay the same snapshot in both versions and reconcile any open Git or Jira work before adopting a new ID. A missing old ID cannot establish that a change shipped. The aggregate JSONL contract retains its v1 fields.
+
+### Reconcile Trivy action IDs
+
+Trivy now preserves significant spaces in `PkgPath` and in `Target` when used as a file path. Placeholder manager or architecture values cannot justify grouping where those fields are required. An old action can acquire a new ID or split even if the source scan has not changed.
+
+1. Save the old action-to-ticket mapping. Run the old and new versions offline against the **same saved snapshot**, inventory, policy, reference data and as-of time. Keep both private JSON outputs and record both tool revisions.
+2. Compare evidence membership by full asset identity, advisory, package, version, manager, architecture and exact path. Check the original scan for path distinctions the older output lost. Compare workload membership separately: one finding can appear under several workloads. Count distinct action IDs, not expanded rows. Finding references can change too.
+3. Mark an action **unchanged** only when the ID and membership agree. A **rekey** is the same work under a new ID. A **split** sends an old action’s members to multiple new IDs. For example, serving two workloads from one copy does not by itself prove a split. Flag any changed or ambiguous membership for manual review.
+4. Retain the old ticket references beside the proposed mapping and review each split with the owner. A missing ID is not proof of a fix. Do not close, create or sync live tickets until the mapping has been reviewed.
 
 ## Package-location diagnostics
 
