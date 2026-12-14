@@ -65,7 +65,7 @@ class AccuracyAndConsistencyTests(unittest.TestCase):
         img_a = "ghcr.io/example/checkout@sha256:" + "a" * 64
         img_b = "ghcr.io/example/worker@sha256:" + "b" * 64
 
-        def trivy_doc(image, banner, *, arch="amd64"):
+        def trivy_doc(image, banner, *, arch="amd64", manager="alpine"):
             meta = {"RepoDigests": [image]}
             if arch is not None:
                 meta["ImageConfig"] = {"architecture": arch}
@@ -74,7 +74,7 @@ class AccuracyAndConsistencyTests(unittest.TestCase):
                 "Metadata": meta,
                 "Results": [
                     {
-                        "Class": "os-pkgs", "Target": banner, "Type": "alpine",
+                        "Class": "os-pkgs", "Target": banner, "Type": manager,
                         "Vulnerabilities": [{
                             "VulnerabilityID": cve(1), "Severity": "HIGH",
                             "PkgName": "libcrypto3", "InstalledVersion": "3.1.4-r1", "FixedVersion": "3.1.4-r5",
@@ -125,13 +125,60 @@ class AccuracyAndConsistencyTests(unittest.TestCase):
         self.assertNotIn("alpine 3.19.1", brief_text)
         self.assertIn("checkout/requirements.txt", brief_text)
 
-        # Counterexample: without reported architecture, OS observations stay local and drop change_target.
-        no_arch_a = self.write_json("no-arch-a.json", trivy_doc(img_a, "checkout:1.4 (alpine 3.19.1)", arch=None))
-        no_arch_b = self.write_json("no-arch-b.json", trivy_doc(img_b, "worker:1.4 (alpine 3.19.1)", arch=None))
-        unscoped = [g for g in diagnose((no_arch_a, no_arch_b), workloads=workloads, policy=Policy(AS_OF))["queue"]
-                    if g["package"] == "libcrypto3"]
-        self.assertEqual(len(unscoped), 2)
-        self.assertTrue(all(g["change_target"] is None for g in unscoped))
+        # A shared placeholder is no stronger than a missing value.
+        for arch, manager in ((None, "alpine"), ("UNKNOWN", "alpine"), ("n/a", "alpine"),
+                              ("amd64", "unknown"), ("amd64", "NotAvailable")):
+            with self.subTest(arch=arch, manager=manager):
+                scans = [self.write_json(f"scan-{i}.json", trivy_doc(image, f"banner-{i}", arch=arch, manager=manager))
+                         for i, image in enumerate((img_a, img_b))]
+                report = diagnose(scans, workloads=workloads, policy=Policy(AS_OF))
+                groups = [g for g in report["queue"] if g["package"] == "libcrypto3"]
+                self.assertEqual(len(groups), 2)
+                for group in groups:
+                    row, = group["evidence"]
+                    self.assertEqual((group["action"], group["change_target"], group["owner"]),
+                                     ("PATCH", None, "platform"))
+                    self.assertEqual((row["arch"], row["manager"]), (arch, manager))
+
+    def test_trivy_paths_do_not_collapse_distinct_copies_in_one_image(self):
+        """A path with a trailing space is a different file, even under the same advisory."""
+        scan = json.loads((EXAMPLES / "trivy.json").read_text(encoding="utf-8"))
+        vuln, = scan["Results"][0]["Vulnerabilities"]
+        path = "app/requirements.txt"
+        for field in ("Target", "PkgPath"):
+            with self.subTest(field=field):
+                scan["Results"] = []
+                for location in (path, path + " "):
+                    target = location if field == "Target" else "python packages"
+                    package = vuln if field == "Target" else dict(vuln, PkgPath=location)
+                    scan["Results"].append({"Class": "lang-pkgs", "Type": "pip", "Target": target,
+                                            "Vulnerabilities": [package]})
+                source = self.write_json("paths.json", scan)
+                report = diagnose(source, policy=Policy(AS_OF))
+                rows = [row for group in report["queue"] for row in group["evidence"]]
+                self.assertEqual(len(report["queue"]), 2)
+                self.assertEqual(len({row["finding_ref"] for row in rows}), 2)
+                self.assertEqual({row["path"]: row["evidence_kind"] for row in rows},
+                                 {path: "declared_manifest", path + " ": "unknown"})
+                output = self.root / "queue.json"
+                self.assertEqual(cli_main(["--findings", str(source), "--as-of", AS_OF.isoformat(),
+                                           "--output", str(output)]), 0)
+                self.assertEqual(json.loads(output.read_text(encoding="utf-8")), json.loads(json.dumps(report)))
+
+    def test_trivy_invalid_path_does_not_silently_select_a_different_location(self):
+        scan = json.loads((EXAMPLES / "trivy.json").read_text(encoding="utf-8"))
+        result, = scan["Results"]
+        result.update({"Class": "lang-pkgs", "Type": "pip", "Target": "app/requirements.txt"})
+        vuln, = result["Vulnerabilities"]
+        vuln["PkgPath"] = ""
+        group, = diagnose(self.write_json("paths.json", scan), policy=Policy(AS_OF))["queue"]
+        self.assertEqual(group["evidence"][0]["path"], result["Target"])
+        for obj, field in ((vuln, "PkgPath"), (result, "Target")):
+            for value in (" ", False, [], 0):
+                with self.subTest(field=field, value=value), self.assertRaisesRegex(InputError, field):
+                    obj[field] = value
+                    diagnose(self.write_json("paths.json", scan), policy=Policy(AS_OF))
+            del obj[field]
 
     def test_sovereign_aws_eusc_region_works_end_to_end_across_ecr_ec2_and_sidecars(self):
         region = "eusc-de-east-1"
