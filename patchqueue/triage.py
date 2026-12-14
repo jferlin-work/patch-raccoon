@@ -12,9 +12,9 @@ from .adapters import (
     fix_scope, gcp_claim_manager, inspector_language_label, read_records, reconcile_fix_reports,
 )
 from .age import age_summary, finding_age, validate_sla
-from .inputs import EC2, ECR, InputError, coverage_snapshot, epss_snapshot, fresh, kev_snapshot, number
+from .inputs import EC2, ECR, InputError, coverage_snapshot, epss_snapshot, kev_snapshot, number
 from .diagnostics import package_diagnostics, verification_steps
-from .inventory import Inventory
+from .inventory import Inventory, context_evidence
 from .history import attach_actions, attach_priorities, compare
 from .pages import Capture
 from .layers import layer_report
@@ -77,16 +77,6 @@ def priority(*, kev, live, high_impact, prod, epss_high, severity, gaps):
     if gaps or severity in REVIEW_SEVERITIES:
         return P2, "material_context_gap_or_severity_needs_review"
     return P3, "no_urgent_signal_in_supplied_evidence"
-
-
-def context_evidence(workload, policy):
-    if workload is None:
-        return "missing", None
-    if workload.observed_at > policy.as_of:
-        return "future", None
-    if not fresh(workload.observed_at, policy.as_of, timedelta(hours=policy.max_context_age_hours)):
-        return "stale", None
-    return "fresh", workload
 
 
 def surface_evidence(record, context):
@@ -408,7 +398,7 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
         asset = record.asset
         if workloads is not None:
             finding_assets.add(asset)
-            if digest_map is not None and not record.identity_exact:
+            if not record.identity_exact:
                 inexact.add(asset)
         if record.identity_exact and asset in context:
             matched_assets.add(asset)
@@ -477,8 +467,8 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
                            for field in ("update_state", "collection_state")
                            if item[field] in {"stale", "future", "missing"}})
         report["diagnostics"]["finding_freshness_warnings"] = warnings
-    if digest_map is not None:
-        report["inventory_matching"] = inventory.report(matched_assets, finding_assets, inexact)
+    if workloads is not None:
+        report["inventory_matching"] = inventory.report(matched_assets, finding_assets, inexact, policy)
     if scope is not None:
         report["retirement_review"] = scope.report(inventory, records, policy)
     if ecr_image_evidence is not None:

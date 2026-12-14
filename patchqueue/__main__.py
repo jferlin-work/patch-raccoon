@@ -66,7 +66,8 @@ def main(argv=None):
     parser.add_argument("--expected-finding-drop", type=int,
                         help="explicit expected net drop in active findings (requires --previous and a verified capture)")
     parser.add_argument("--expect-total", type=int, help="expected distinct Inspector findings before filtering")
-    parser.add_argument("--ecr-image-evidence", type=Path, help="local ECR facts; requires private json, brief or text --output")
+    parser.add_argument("--ecr-image-evidence", type=Path,
+                        help="local ECR facts; private JSON, brief, text, Markdown or flat CSV only")
     parser.add_argument("--workloads", type=Path, help="local workload and ownership evidence JSON")
     parser.add_argument("--retirement-scope", type=Path, help="private reviewed ECR digest allowlist bound to the workload inventory")
     parser.add_argument("--package-graph", type=Path, help="local reviewed image and installed dependency graph receipts")
@@ -86,8 +87,9 @@ def main(argv=None):
     parser.add_argument("--max-epss-age-days", type=positive_int, default=7)
     parser.add_argument("--high-epss", default="0.10", help="EPSS escalation threshold, 0–1")
     parser.add_argument("--top", type=positive_int, default=20, help="severity-baseline comparison size")
-    parser.add_argument("--format", choices=("json", "brief", "text", "metrics-jsonl", "markdown", "csv", "csv-detail", "snapshot-json"),
-                        help="private brief, JSON, text, Markdown or flat CSV; csv-detail retains the earlier nested CSV")
+    parser.add_argument("--format", choices=("json", "brief", "text", "metrics-jsonl", "markdown", "csv", "csv-detail",
+                                           "summary-csv", "snapshot-json"),
+                        help="private brief, JSON, text, Markdown, action CSV, summary-csv or legacy csv-detail")
     route = parser.add_mutually_exclusive_group()
     route.add_argument("--handoff-owner", help="export only actions for this exact owner (Markdown or CSV)")
     route.add_argument("--handoff-target", help="export only actions for this exact change target (Markdown or CSV)")
@@ -110,9 +112,9 @@ def main(argv=None):
     route_filter = next(((field, value) for field, value in
                          (("owner", args.handoff_owner), ("change_target", args.handoff_target))
                          if value is not None), None)
-    if route_filter and (args.format not in {"markdown", "csv", "csv-detail"} or not route_filter[1].strip()):
-        parser.error("handoff filters require a nonempty value and --format markdown, csv or csv-detail")
-    if args.format in {"brief", "markdown", "csv", "csv-detail"} and not args.demo and not args.output:
+    if route_filter and (args.format not in {"markdown", "csv", "csv-detail", "summary-csv"} or not route_filter[1].strip()):
+        parser.error("handoff filters require a nonempty value and --format markdown, csv, summary-csv or csv-detail")
+    if args.format in {"brief", "markdown", "csv", "csv-detail", "summary-csv"} and not args.demo and not args.output:
         parser.error(f"private {args.format} output requires --output PATH")
     if args.digest_map and not args.workloads:
         parser.error("--digest-map requires --workloads")
@@ -123,9 +125,10 @@ def main(argv=None):
         parser.error("--retirement-scope requires explicit --workloads and finding inputs")
     if args.expect_total is not None and (args.expect_total < 0 or args.demo):
         parser.error("--expect-total requires Inspector input and a nonnegative count")
-    if args.ecr_image_evidence and (args.demo or args.format not in {None, "json", "brief", "text"}
+    if args.ecr_image_evidence and (args.demo or args.format not in {None, "json", "brief", "text", "markdown", "csv"}
                                     or not args.output):
-        parser.error("--ecr-image-evidence requires explicit findings and private --output PATH with json, brief or text")
+        parser.error("--ecr-image-evidence requires explicit findings and private --output PATH "
+                     "with json, brief, text, markdown or csv")
     if args.demo:
         if args.workloads or args.kev or args.epss or args.coverage or args.as_of or args.base_lineage or args.package_graph:
             parser.error("--demo uses fixed synthetic inputs; do not mix it with external files or --as-of")

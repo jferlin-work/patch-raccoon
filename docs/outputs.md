@@ -10,15 +10,19 @@ For a mitigation or a fix that still needs verification, use the advisory ID on 
 
 `python3 -m patchqueue --demo --top 2` shows two brief cards. With your own data, use `--format brief --output PATH` and keep the file private. Bare finding inputs still return JSON.
 
-**Which cards appear first?** Without a workload inventory, cards follow queue order. With `--workloads` (even an empty inventory file containing `{"workloads":[]}`), the brief uses the following order **before** applying `--top`:
+**Which cards appear first?** The brief shows all P0 cards first, then P1, regardless of workload evidence. If urgent cards exceed `--top`, the header reports how many P0 and P1 actions are below the card limit and samples up to three of their IDs. Check the full private queue for the rest.
+
+Without inventory, the other cards follow queue order. With `--workloads` (even `{"workloads":[]}`), the remaining P2/P3 cards use this order before the cutoff:
 
 1. Images with a confirmed deployment and non-image changes, in queue order.
 2. Images with only platform-inferred workload matches. Verify the running digest.
 3. Images without a confirmed workload. Missing, stale, future, inactive and unknown observations remain distinct. An inventory gap does not show that an image is unused.
 
-A card covering several workloads stays with its strongest match. The last two sections have counts in the header even when no cards fit. Check their urgent P0/P1 totals and sample action IDs in private JSON before acting on the shortlist. This display order does not change priority, gate results, ticket plans or the detailed queue. “Act now (P0),” “Next (P1),” “Review (P2)” and “Plan (P3)” give relative urgency, not deadlines.
+A card covering several workloads stays with its strongest match. The last two sections have P2/P3 counts in the header even when no cards fit. This display order does not change priority, gate results, ticket plans or the detailed queue. “Act now (P0),” “Next (P1),” “Review (P2)” and “Plan (P3)” give relative urgency, not deadlines.
 
 **Why can there be fewer cards than changes?** [Repeated no-fix checks](#unavailable-fixes-and-repeated-brief-cards) can share a card. Different advisories for the same OS package copy can also share a card when the exact image digest, architecture, reported version, path and layer (where supplied), workload scope and history state agree. A missing path does not prove a package is installed. The most urgent action sets the heading. Each advisory retains its [scanner-reported fixed version](https://docs.aws.amazon.com/inspector/v2/APIReference/API_VulnerablePackage.html). These are not guaranteed minimum versions. Check the vendor’s release stream and rescan the replacement image rather than assuming that a higher number fixes every advisory. Cards show up to eight reported fixes and up to three advisory labels per fix. Check the action IDs in private JSON for omitted values or versions too long to show intact. The private JSON and CSV preserve separate action IDs and targets.
+
+The same patch candidate on several images with **no inventory match** can share a display card. The card counts distinct scoped images and shows up to eight separate action IDs. This is not evidence that one build fixes them all. Scanner, account, region, package, architecture, reported and fixed versions, path, layer, priority, deployment signals and checks must agree. A conflicting version, verified route, inferred workload, stale observation or ambiguous identity prevents this shortcut. Same-image cards listing several candidate fixes stay separate. For the complete list, match the candidate and package copy in the private action CSV or JSON.
 
 Cards show up to three workload names and three distinct scope groups; counts cover all confirmed workloads, not just those displayed. Platform-inferred child-digest candidates are counted separately and are not asserted to run that child digest. Match the action ID in `--format text` or `--format json` for reason codes or individual observations.
 
@@ -29,6 +33,22 @@ The brief states how many Inspector finding records in the supplied inputs were 
 **Shared checks** count displayed cards, not workloads or findings. Repeated inventory, rebuild, base-lineage, inferred-digest, package-execution and image-kernel checks appear once at the top. A check affecting only one displayed card stays on that card. Verify image headers versus shipped packages and check the host kernel separately; this diagnostic never suppresses or demotes a finding. Cards retain scope status, reasons and paths. Human-readable formats use short image digests and omit separate account IDs; use the action ID to recover full scoped identifiers from private JSON or CSV. If two short labels in a view would look identical, that view numbers the distinct assets; these labels are not stable identities.
 
 In the first view, a running-task count belongs to the displayed workload and image at the indicated capture time. An out-of-window count cannot confirm deployment now. A verified base build appears beside the package copy it covers. Actions for other packages and separate workload rollouts remain in the queue. When a source layer has no verified rebuild for that copy, the first view asks for build lineage. The [reader trial](reader-trial.md) exercises each case with fictional inputs.
+
+## What is affected and which patches cover the most?
+
+Brief and developer text show two tables from the full ranked queue before `--top`. For a spreadsheet, use a separate private file instead of mixing summary and action rows:
+
+```sh
+python3 -m patchqueue --findings examples/inspector.json --workloads examples/workloads.json \
+  --as-of 2026-12-09T20:00:00Z --kev examples/kev.json --format summary-csv --output summary.csv
+```
+
+- **Impact** counts each scoped asset and finding reference once per group, even when several packages or workloads repeat it. Image groups use kind, account, region and repository; EC2 hosts use account and region. Portable host, application and filesystem inputs are summarized by kind. Unbound reports have their own unverified row with unknown asset count. Brief and text show up to five groups, sorted by known-exploited, Critical and total finding counts, then stable scope fields. The CSV includes every `scope` row, with full scope fields. One finding can belong to several groups.
+- **Workload matches** count distinct workload names within account and region, not tasks. A rolling deployment across images in the same group counts once. A name with both an observed match and a platform inference counts only as observed there. Zero matches in supplied inventory do not establish inactivity. Missing inventory is unknown.
+- **Critical** counts scanner-rated Critical findings. Untriaged is separate. **Known-exploited** counts matches in the supplied catalog, not local attacks. With no catalog or no checkable CVE, the count is unknown. Partial results show known matches plus the number unchecked (`kev_unknown`). Unknown counts use `?` in text and empty cells in CSV. These are input counts, not fleet coverage.
+- **Largest grouped patches** ranks up to five existing PATCH actions by distinct finding references on observed deployments, then distinct assets and action ID. At least two findings or assets must remain **after** excluding platform-inferred, missing, inactive, stale and future matches. The `observed_patch` CSV rows cover only those observed members. A queue number is the one-based position in this selected queue, not a stable ID. Use the summary CSV action ID to find the whole action in JSON. Candidate coverage does not establish package execution, verified remediation or findings removed.
+
+Optional `--handoff-owner` or `--handoff-target` filters apply before either summary is computed in `summary-csv`. An empty selection yields headers only. Do not sum scope and patch rows. The ordinary action CSV and aggregate metrics are separate contracts.
 
 ## Detailed JSON (schema version 3)
 
@@ -182,6 +202,8 @@ python3 -m patchqueue --findings private/findings.json --workloads private/workl
 ```
 
 Omit both filters to export the entire queue, including actions below `--top`. Filtering does not rerank or split the evidence inside an action. Actions with no assigned owner or target remain in the unfiltered export. A filter with no matches produces a header-only CSV or an explicit Markdown message. Create the output directory first. These formats require a local output file for real inputs.
+
+**Protected images:** `--ecr-image-evidence` with explicit inputs and private `--output` adds a filtered warning in Markdown or two optional columns in flat CSV. [Protected-image counts and their limits](ecr-image-evidence.md). The default CSV header is unchanged without this input.
 
 **Existing automated CSV readers:** change `--format csv` to `--format csv-detail` to retain one action per row and the original `assets`, `workload_scope`, `verification_steps` and `base_rebuilds` JSON columns. The detailed private JSON report is unchanged. [Base rebuild handoffs](layers.md#read-a-rebuild-in-a-private-handoff)
 
