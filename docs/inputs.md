@@ -62,6 +62,8 @@ Pass the local JSON result of a Trivy v2 report, such as the output of `trivy im
 
 For an inventory join, Trivy's reported artifact name must be a full repository reference with a `sha256` digest, and the exact reference must also be in `Metadata.RepoDigests`. A tagged image, a local archive/image config hash, or a filename isn't a production identity. When an exact join is unavailable, findings remain visible with an unbound identity. Confirm you use the scanned **platform manifest** digest in inventory rather than an OCI index or another platform's digest. Native `os-pkgs` results omit `path` unless `PkgPath` is present rather than recording Trivy's image/OS display banner, so matching OS package fixes with a reported architecture can share an owner-assigned `change_target` across images. File and repository scans do not automatically bind to live workloads.
 
+Trivy and scanner-neutral findings keep placeholder manager and architecture values such as `unknown` or `N/A` in private evidence. Where grouping requires those fields, placeholders keep each asset's patch separate even when the owner and change target match. Trivy preserves spaces in `PkgPath` and in a `Target` used as a path. An empty `PkgPath` still allows the target fallback for language results. Distinct paths can now produce separate finding references and action IDs. Reconcile previously grouped tickets before switching to the new IDs.
+
 ## Scanner-neutral JSON
 
 Use this contract to write a small exporter for another scanner. One row describes one package finding on one asset. Repeat the same adapter-provided `id` for duplicates only, and send one active snapshot per source. Conflicting records for the same key in one run fail instead of choosing one arbitrarily.

@@ -100,22 +100,26 @@ class Record:
                                              for value in (self.package.arch, self.package.affected_cpe)):
             return False
         package = self.package
+        known_arch = bool(package.arch and package.arch.lower() not in UNKNOWN_VALUE)
         if self.source == "inspector":
             if package.manager in INSPECTOR_MANAGER_ALIASES:
                 return inspector_language_label(package.manager, package.evidence_kind) is not None
             if package.manager == "OS":
-                return bool(package.arch and package.arch.lower() not in UNKNOWN_VALUE)
+                return known_arch
             if package.manager not in INSPECTOR_LANGUAGE_MANAGERS:
                 return False
         elif self.source == "trivy" or package.manager != "generic":
-            return bool(package.manager and package.arch and (not package.path or file_locator_parts(package.path)))
+            known_manager = package.manager and package.manager.lower() not in UNKNOWN_VALUE
+            return bool(known_manager and known_arch and (not package.path or file_locator_parts(package.path)))
         # Language artifacts and explicitly generic portable packages require a file locator.
         return bool(file_locator_parts(package.path))
 
 
-def optional_path(value, label):
+def optional_path(value, label, *, nonblank=False):
     # Keep the original path as a group key, including significant surrounding spaces.
-    if value is not None and not isinstance(value, str):
+    if nonblank:
+        optional_string(value, label)  # Validate without using the stripped value.
+    elif value is not None and not isinstance(value, str):
         raise InputError(f"{label}: expected a string")
     return value or None
 
@@ -439,7 +443,7 @@ def trivy_records(path, document):
     single_os = sum(result.get("Class") == "os-pkgs" for result in results) == 1
     for result in results:
         manager = optional_string(result.get("Type"), "Trivy.Result.Type")
-        target = optional_string(result.get("Target"), "Trivy.Result.Target")
+        target = optional_path(result.get("Target"), "Trivy.Result.Target", nonblank=True)
         raw_vulns = result.get("Vulnerabilities")
         if raw_vulns is None:
             continue
@@ -455,7 +459,8 @@ def trivy_records(path, document):
             fixed = raw.get("FixedVersion")
             name = string(raw.get("PkgName"), "Trivy.PkgName")
             version = string(raw.get("InstalledVersion"), "Trivy.InstalledVersion")
-            raw_path = optional_string(raw.get("PkgPath") or None, "Trivy.PkgPath")
+            location_hint = raw.get("PkgPath")
+            raw_path = optional_path(None if location_hint == "" else location_hint, "Trivy.PkgPath", nonblank=True)
             # Native Trivy OS results put an image/OS display banner in Target, not a file path.
             location = raw_path if result.get("Class") == "os-pkgs" else (raw_path or target)
             # Imported SBOM labels don't establish how the producer discovered a version.
@@ -472,7 +477,7 @@ def trivy_records(path, document):
                 identity.append(evidence_kind)
             ref = "trivy:" + stable_key(identity)
             context = fix_options(fixed)
-            if graph and (dependency := graph.evidence(raw, result.get("Target"))):
+            if graph and (dependency := graph.evidence(raw, target)):
                 context["dependency"] = dependency
             elif os_release:
                 context["os_support"] = os_release
