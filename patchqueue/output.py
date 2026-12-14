@@ -12,7 +12,7 @@ from .age import age_summary
 from .diagnostics import GUIDANCE, SURFACE_CHECKS, verification_steps
 from .ecr import registry_host
 from .impact import BOUND_BASES, IMAGE_KINDS, PATCH_LIMIT, SCOPE_LIMIT, impact, observed
-from .work_summary import WORK_CATEGORIES, work_summary
+from .work_summary import WORK_CATEGORIES, asset_key as work_asset_key, work_summary
 from .inputs import EC2, ECR
 from .inventory import scoped_image
 from .triage import P0, P1, P2, P3, REVIEW_SEVERITIES, p2_action_reasons
@@ -405,8 +405,20 @@ def markdown_table(headers, rows, stream):
     print(line(headers), line(("---",) * len(headers)), *(line(row) for row in rows), "", sep="\n", file=stream)
 
 
-def print_work_summary(groups, has_inventory, stream, *, markdown=False):
-    work = work_summary(groups, has_inventory)
+def work_closing(report, groups, work):
+    retirement = report.get("retirement_review")
+    scoped_assets = {work_asset_key(row["asset"]) for group in groups for row in group["evidence"]}
+    reviewed = (None if retirement is None else len({
+        work_asset_key(row["asset"]) for row in retirement["candidates"]
+        if work_asset_key(row["asset"]) in scoped_assets
+    }))
+    potential = next((row["actions"] for row in work["categories"]
+                      if row["category"] == "mitigation_no_fix"), 0)
+    return reviewed, potential
+
+
+def print_work_summary(report, groups, has_inventory, patches, stream, *, markdown=False):
+    work = work_summary(groups, has_inventory, report.get("inventory_matching"))
     if not work["categories"]:
         return
     title = "Work to review"
@@ -424,6 +436,18 @@ def print_work_summary(groups, has_inventory, stream, *, markdown=False):
           file=stream)
     if not has_inventory:
         print("No workload inventory supplied; image deployment is unknown.", file=stream)
+    if patches:
+        patch = patches[0]
+        match = "platform-inferred; verify the running digest" if patch["row_type"] == "platform_inferred_patch" else "observed"
+        # Use the stable position here. Package/version evidence is in the following detail table.
+        print(f"Largest grouped patch candidate: queue #{patch['queue_position']}, "
+              f"{coverage_label(patch)} ({match}).", file=stream)
+    else:
+        print("No grouped patch candidate has enough observed or platform-inferred workload evidence.", file=stream)
+    reviewed, potential = work_closing(report, groups, work)
+    retirement_label = str(reviewed) if reviewed is not None else "unknown (no reviewed scope)"
+    print(f"Closing review: reviewed retirement candidates in this selection: {retirement_label}; "
+          f"no-fix mitigations to consider for an exception: {potential} (not approved exceptions).", file=stream)
     if markdown:
         print(file=stream)
 
@@ -433,8 +457,8 @@ def print_impact(report, stream, *, groups=None, markdown=False, filtered=False)
     if not selected:
         return
     has_inventory = report["sources"]["inventory"] == "provided"
-    print_work_summary(selected, has_inventory, stream, markdown=markdown)
     scopes, patches = impact(selected, has_inventory)
+    print_work_summary(report, selected, has_inventory, patches, stream, markdown=markdown)
     shown = min(len(scopes), SCOPE_LIMIT)
     title = f"Impact in ranked inputs ({shown} of {len(scopes)} scopes; ? = unknown)"
     headers = ("Assets", "Observed / inferred-only workload matches", "Critical", "Known-exploited")
@@ -478,18 +502,26 @@ def print_impact(report, stream, *, groups=None, markdown=False, filtered=False)
             print(f"  {package} -> {version}: {coverage} | queue #{position}", file=stream)
 
 
-def summary_csv(groups, has_inventory, stream):
+def summary_csv(groups, has_inventory, stream, *, report=None):
     scopes, patches = impact(groups, has_inventory)
     columns = ("row_type", "asset_kind", "account", "region", "repository", "identity", "assets",
                "observed_workloads", "inferred_only_workloads", "findings", "critical", "untriaged",
                "known_exploited", "kev_unknown", "queue_position", "action_id", "package", "fixed_version",
-               "work_category", "actions", "distinct_findings")
+               "work_category", "actions", "distinct_findings", "reviewed_retirement_candidates",
+               "mitigations_for_exception_review")
     writer = csv.writer(stream, quoting=csv.QUOTE_ALL, lineterminator="\n")
     writer.writerow(columns)
-    for item in work_summary(groups, has_inventory)["categories"]:
+    report = report or {}
+    work = work_summary(groups, has_inventory, report.get("inventory_matching"))
+    for item in work["categories"]:
         row = {"row_type": "work", "work_category": item["category"], "actions": item["actions"],
                "distinct_findings": item["distinct_findings"]}
         writer.writerow([spreadsheet_cell(row.get(key)) for key in columns])
+    if groups:
+        reviewed, potential = work_closing(report, groups, work)
+        closing = {"row_type": "work_closing", "reviewed_retirement_candidates": reviewed,
+                   "mitigations_for_exception_review": potential}
+        writer.writerow([spreadsheet_cell(closing.get(key)) for key in columns])
     for row in scopes:
         writer.writerow(["scope", *(spreadsheet_cell(row.get(key)) for key in columns[1:])])
     for row in patches[:PATCH_LIMIT]:
@@ -551,7 +583,7 @@ def handoff(report, format_, stream, route_filter=None):
         flat_csv(groups, stream, protected)
         return
     if format_ == "summary-csv":
-        summary_csv(groups, report["sources"]["inventory"] == "provided", stream)
+        summary_csv(groups, report["sources"]["inventory"] == "provided", stream, report=report)
         return
     by_component = rebuild_index(report)
     locations = asset_locations(groups) if format_ == "markdown" else {}
