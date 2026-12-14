@@ -1,0 +1,356 @@
+"""Run or verify a private Inspector preview. Does not install a schedule or send tickets."""
+
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+from hashlib import file_digest, sha256
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+from uuid import uuid4
+
+from patchqueue import Capture, diagnose
+from patchqueue.history import validate_snapshot
+from patchqueue.inputs import AWS_TYPES, MAX_JSON_BYTES, complete_rows, read_json, regular_file, time
+from patchqueue.output import render
+from .collect_inspector import CollectionError, collect_selected, single_account_filters
+from .connections import ScopeParser, field, load_config, make_policy, targets, ticket_draft
+from .issue_api import DeliveryError
+from .private_files import private_directory, staged_run
+from .tickets import make_plan, validate_plan
+
+
+FORMAT = "patch-raccoon/weekly-preview/v1"
+ERRORS = (OSError, sqlite3.Error, ValueError, TypeError, KeyError, OverflowError, RecursionError,
+          CollectionError, DeliveryError)
+
+
+def now():
+    return datetime.now(UTC)
+
+
+def utc_slot(value):
+    # A scheduler supplies the intended slot, never the retry time or a local clock.
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value):
+        raise ValueError
+    stamp = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+    return stamp.replace(tzinfo=UTC).isoformat()
+
+
+def state_directory(name, create=False):
+    root = private_directory(create=False)
+    state = root / ("weekly-" + field("name", name))
+    if create:
+        state.mkdir(mode=0o700, exist_ok=True)
+    if state.is_symlink():
+        raise ValueError
+    info = state.stat()
+    if not state.is_dir():
+        raise ValueError
+    if os.name == "posix" and (info.st_uid != os.geteuid() or info.st_mode & 0o077):
+        raise ValueError
+    for child in ("writer.lock", "history.sqlite3"):
+        path = state / child
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError
+    return state
+
+
+def record(db, health):
+    # Commit phase transitions independently of the process-lifetime writer lock.
+    # One atomic transition both finishes the run and selects the next baseline.
+    with db:
+        db.execute("""INSERT INTO runs(id, slot, complete, receipt) VALUES (?,?,?,?)
+                      ON CONFLICT(id) DO UPDATE SET complete=excluded.complete,
+                                                    receipt=excluded.receipt""",
+                   (health["run_id"], health.get("slot_id"), health["status"] == "complete", json.dumps(health)))
+
+
+def latest(db, *, completed=False, slot=None):
+    criteria = ["complete=1"] if completed else []
+    if slot is not None:
+        criteria.append("slot=?")
+    where = " WHERE " + " AND ".join(criteria) if criteria else ""
+    row = db.execute("SELECT receipt FROM runs" + where + " ORDER BY rowid DESC LIMIT 1",
+                     () if slot is None else (slot,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def fingerprint(config):
+    return sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+
+
+def checksum(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def verify_output(receipt):
+    if (receipt["format"] != FORMAT or receipt["status"] != "complete" or receipt["exit_code"] != 0
+            or receipt["stage"] != "done" or receipt["failure"] is not None
+            or receipt["accounts"] != {"expected": 1, "verified": 1}
+            or not re.fullmatch(r"run-[a-zA-Z0-9_-]+", receipt["output"])):
+        raise ValueError
+    directory = private_directory(create=False) / receipt["output"]
+    names = {"snapshot.json", "queue.json", "brief.txt"}
+    if receipt["tickets"]["destinations"]:
+        names.update(("draft.md", "tickets.json"))
+    hashes = receipt["sha256"]
+    if directory.is_symlink() or set(hashes) != names:
+        raise ValueError
+    if any(checksum(directory / name) != hashes[name] for name in names):
+        raise ValueError
+    path = directory / "snapshot.json"
+    validate_snapshot(read_json(path, expected_sha256=hashes["snapshot.json"]))
+    return path
+
+
+def inventory_health(report):
+    if "inventory_matching" not in report:
+        return "not_supplied"
+    states = {item["context_state"] for action in report["queue"] for item in action["evidence"]
+              if item["workload"] is not None}
+    states.update(item["context_state"] for item in report["inventory_matching"]["unmatched_workloads"])
+    if not states:
+        return "empty"
+    return "fresh" if states == {"fresh"} else "stale_or_future"
+
+
+def validate_input(report, source, health, phase):
+    snapshot = report["finding_snapshot"]
+    info, = report["sources"]["finding_freshness"]["inputs"]
+    health["inputs"].update(capture=info, inventory=inventory_health(report))
+    started, _, ranked = validate_snapshot(snapshot)
+    if (snapshot["region"] != source["region"]
+            or snapshot["filter_criteria"] != single_account_filters(source["account"])
+            or any(row["status"] != "ACTIVE" for row in snapshot["findings"].values())
+            or report["diagnostics"].get("excluded_finding_type")):
+        raise ValueError
+    health["accounts"]["verified"] = 1
+    health["inputs"].update(started_at=snapshot["started_at"], findings=snapshot["expected_total"],
+                            excluded_resources=report["diagnostics"].get("excluded_resource_type", 0))
+    phase("freshness")
+    if (info["collection_state"] != "fresh" or info["update_state"] == "future"
+            or ranked - started > timedelta(hours=health["inputs"]["max_age_hours"])
+            or (health.get("scheduled_at") and started < time(health["scheduled_at"], "slot"))
+            or health["inputs"]["inventory"] not in {"fresh", "not_supplied"}):
+        raise ValueError
+
+
+def preview(run, report, destinations, health):
+    plan = make_plan(destinations, report)
+    validate_plan(plan)
+    health["tickets"].update(planned=len(plan["actions"]), held_back=len(plan["actions"]),
+                             destinations=len(destinations))
+    for filename, kind in (("brief.txt", "brief"), ("queue.json", "json"), ("snapshot.json", "snapshot-json")):
+        with (run / filename).open("w", encoding="utf-8") as out:
+            render(report, kind, out)
+    # Reject an oversized or unreadable baseline now, not on the next scheduled run.
+    validate_snapshot(read_json(run / "snapshot.json"))
+    names = ["brief.txt", "queue.json", "snapshot.json"]
+    if destinations:
+        with (run / "draft.md").open("w", encoding="utf-8") as out:
+            ticket_draft(report, destinations, out)
+        (run / "tickets.json").write_text(json.dumps(plan), encoding="utf-8")
+        validate_plan(read_json(run / "tickets.json"))
+        names.extend(("draft.md", "tickets.json"))
+    return {name: checksum(run / name) for name in names}
+
+
+def verify_auxiliary_scope(config, source, hashes):
+    # Freshness is not coverage. Never admit inventory or platform mapping from
+    # an unrelated scope, even when native ranking would harmlessly ignore it.
+    for field, array in (("workloads", "workloads"), ("digest_map", "images")):
+        if field not in config:
+            continue
+        path = Path(config[field])
+        rows = complete_rows(read_json(path, expected_sha256=hashes[field]), array, field)
+        for row in rows:
+            if (row.get("account") != source["account"] or row.get("region") != source["region"]
+                    or (field == "workloads" and row.get("resource_type") not in AWS_TYPES)):
+                raise ValueError
+
+
+def prepare(args, db, health):
+    def phase(stage):
+        if health["phases"]:
+            health["phases"][health["stage"]] = "passed"
+        health["stage"] = stage
+        health["phases"][stage] = "running"
+        record(db, health)
+
+    phase("setup")
+    if args.scheduled_at and time(args.scheduled_at, "slot") > time(health["started_at"], "start"):
+        raise ValueError
+    config = load_config(args.name)
+    source = config["source"]
+    if (source["type"] != "aws" or set(config) - {"format", "source", "destination", "destinations",
+                                                  "policy", "workloads", "digest_map"}):
+        raise ValueError  # Never silently drop an optional input.
+    health["setup_sha256"] = fingerprint(config)
+    health["inputs"]["digest_map"] = "supplied" if "digest_map" in config else "not_supplied"
+    if (args.collect != (args.expect_total is not None) or (args.collect and args.expect_total < 0)
+            or not 1 <= args.max_age_hours < 168):
+        raise ValueError
+    phase("baseline")
+    previous = latest(db, completed=True)
+    if args.bootstrap != (previous is None):
+        raise ValueError
+    prior_path = None
+    if previous:
+        if previous["setup_sha256"] != health["setup_sha256"]:
+            raise ValueError
+        health["previous_run_id"] = previous["run_id"]
+        prior_path = verify_output(previous)
+    with staged_run() as (run, destination):
+        capture = args.capture
+        if args.collect:
+            phase("collect")
+            capture = run / "capture"
+            collect_selected(capture, source["profile"], source["region"], source["account"], args.expect_total)
+        phase("inputs")
+        if capture.is_symlink() or not capture.is_dir():
+            raise ValueError
+        files = {"manifest": capture / "manifest.json"}
+        files.update({key: Path(config[key]) for key in ("workloads", "digest_map") if key in config})
+        for path in files.values():
+            regular_file(path, MAX_JSON_BYTES)
+        hashes = {key: checksum(path) for key, path in files.items()}
+        health["inputs"]["sha256"] = hashes
+        phase("inventory_scope")
+        verify_auxiliary_scope(config, source, hashes)
+        phase("rank_compare")
+        report = diagnose(Capture(capture, args.expect_total), policy=make_policy(config),
+                          workloads=config.get("workloads"), digest_map=config.get("digest_map"),
+                          previous=prior_path, max_finding_age_hours=args.max_age_hours)
+        phase("scope")
+        if any(checksum(path) != hashes[key] for key, path in files.items()):
+            raise ValueError
+        validate_input(report, source, health, phase)
+        health["comparison"] = report["delta"]["actions"]["state"] if previous else "baseline"
+        phase("preview")
+        hashes = preview(run, report, targets(config), health)
+        phase("publish")
+    health.update(output=destination.name, sha256=hashes)
+
+
+def run_locked(args, db, health):
+    db.execute("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, slot TEXT, complete INTEGER, receipt TEXT)")
+    if args.scheduled_at:
+        # Serialized by the writer lock. A failed or interrupted run never claims a slot.
+        found = db.execute("SELECT id FROM runs WHERE slot=? AND complete=1", (health["slot_id"],)).fetchone()
+        if found:
+            health.update(status="skipped", stage="duplicate", completed_run_id=found[0],
+                          exit_code=4, finished_at=now().isoformat())
+            return
+    try:
+        prepare(args, db, health)
+    except ERRORS:
+        health["phases"][health["stage"]] = "failed"
+        health.update(status="failed", failure=health["stage"], exit_code=2)
+    else:
+        health["phases"][health["stage"]] = "passed"
+        health.update(status="complete", stage="done", exit_code=0)
+    health["finished_at"] = now().isoformat()
+    record(db, health)
+
+
+def execute(args):
+    health = {
+        "format": FORMAT, "run_id": uuid4().hex, "started_at": now().isoformat(), "finished_at": None,
+        "stage": "storage", "status": "running", "phases": {}, "exit_code": None, "failure": None,
+        "inputs": {"source": "collect" if args.collect else "capture", "max_age_hours": args.max_age_hours},
+        "accounts": {"expected": 1, "verified": 0},
+        "assessment": {"scanner_coverage": "not_checked", "remediation": "not_checked"},
+        "tickets": {"mode": "preview", "created": 0, "updated": 0, "planned": None, "held_back": None},
+    }
+    if args.scheduled_at:
+        health.update(scheduled_at=args.scheduled_at, slot_id=fingerprint([args.name, args.scheduled_at]))
+    try:
+        state = state_directory(args.name, create=True)
+        with closing(sqlite3.connect(state / "writer.lock", timeout=0)) as guard:
+            health["stage"] = "lock"
+            guard.execute("BEGIN IMMEDIATE")
+            health["stage"] = "storage"
+            with closing(sqlite3.connect(state / "history.sqlite3")) as db:
+                run_locked(args, db, health)
+    except ERRORS:
+        reason = "lock" if health["stage"] == "lock" else "storage"
+        health.update(status="failed", failure=reason, exit_code=2, finished_at=now().isoformat())
+    return health
+
+
+def verdict(args, receipt):
+    if receipt["status"] != "complete":
+        return "incomplete"
+    current = now()
+    start = time(receipt["started_at"], "start")
+    end = time(receipt["finished_at"], "end")
+    capture = time(receipt["inputs"]["started_at"], "capture")
+    if (not 1 <= args.within_hours < 168 or not start <= end <= current or capture > end
+            or receipt["setup_sha256"] != fingerprint(load_config(args.name))):
+        return "invalid"
+    if args.scheduled_at and receipt.get("slot_id") != fingerprint([args.name, args.scheduled_at]):
+        return "missed"
+    due = time(args.scheduled_at, "slot") if args.scheduled_at else start
+    if due > start or current - due > timedelta(hours=args.within_hours):
+        return "missed"
+    if current - capture > timedelta(hours=receipt["inputs"]["max_age_hours"]):
+        return "stale"
+    verify_output(receipt)
+    return "ok"
+
+
+def check(args):
+    """An independent deadline check: never fall back to an earlier success."""
+    try:
+        path = state_directory(args.name) / "history.sqlite3"
+        if not path.is_file():
+            return {"check": "missing", "exit_code": 3}
+        slot = fingerprint([args.name, args.scheduled_at]) if args.scheduled_at else None
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            receipt = latest(db, slot=slot)
+        if receipt is None:
+            return {"check": "missed" if slot else "missing", "exit_code": 3}
+        reason = verdict(args, receipt)
+        return {"check": reason, "exit_code": 0 if reason == "ok" else 3, "latest": receipt}
+    except FileNotFoundError:
+        return {"check": "missing", "exit_code": 3}
+    except ERRORS:
+        return {"check": "invalid", "exit_code": 3}
+
+
+def main(argv=None):
+    parser = ScopeParser(prog="python3 -m contrib.weekly", description=__doc__, allow_abbrev=False)
+    sub = parser.add_subparsers(required=True)
+    run = sub.add_parser("run", allow_abbrev=False, help="prepare local evidence and a private preview")
+    run.add_argument("name")
+    mode = run.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--capture", type=Path, help="local count-verified capture directory")
+    mode.add_argument("--collect", action="store_true", help="explicitly use the saved read-only SSO profile")
+    run.add_argument("--expect-total", type=int, help="fresh independent count, required only with --collect")
+    run.add_argument("--bootstrap", action="store_true", help="explicit first baseline only")
+    run.add_argument("--max-age-hours", type=int, default=24)
+    run.set_defaults(handler=execute)
+    verify = sub.add_parser("check", allow_abbrev=False, help="read-only independent deadline check")
+    verify.add_argument("name")
+    verify.add_argument("--within-hours", type=int, required=True)
+    verify.set_defaults(handler=check)
+    for command in (run, verify):
+        command.add_argument("--scheduled-at", type=utc_slot, metavar="UTC",
+                             help="intended UTC schedule slot, YYYY-MM-DDTHH:MM:SSZ")
+    mask = os.umask(0o077)
+    try:
+        args = parser.parse_args(argv)
+        result = args.handler(args)
+        print(json.dumps(result, allow_nan=False))
+        return result["exit_code"]
+    finally:
+        os.umask(mask)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
