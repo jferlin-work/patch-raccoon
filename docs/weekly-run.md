@@ -197,3 +197,7 @@ enable that delivery adapter.
   preserve the ledger, and [reconcile the exact receipt](ticket-delivery.md#retries-and-ambiguous-outcomes)
   before retrying. Never resend blindly, advance a failed delivery fingerprint,
   auto-close a ticket or infer that no findings exist from a missed run.
+
+Completed run receipts include private aggregate `run_metrics` and `trend` values.
+See [history metrics](history.md#track-workload-coverage-and-how-much-grouping-helps)
+for denominators and why an unknown share is not zero.

@@ -78,12 +78,18 @@ class WeeklyTests(unittest.TestCase):
         self.assertEqual(before["tickets"], {"mode": "preview", "destinations": 1, "created": 0,
                                              "updated": 0, "planned": 1, "held_back": 1})
         self.assertEqual(before["comparison"], "baseline")
+        self.assertEqual(before["run_metrics"]["findings_per_distinct_change"], 1)
+        self.assertIsNone(before["run_metrics"]["unmatched_image_share"])
+        self.assertEqual(before["trend"], {"state": "baseline"})
         self.assertEqual(self.check()["latest"], before)
         self.assertEqual(before["accounts"], {"expected": 1, "verified": 1})
         later = self.cli("run", "--capture", self.capture(count=0))
         self.assertNotEqual(later["run_id"], before["run_id"])
         self.assertEqual(later["previous_run_id"], before["run_id"])
         self.assertEqual(later["comparison"], "compared")
+        self.assertEqual(later["trend"]["state"], "compared")
+        self.assertEqual(later["trend"]["previous"]["distinct_findings"], 1)
+        self.assertIsNone(later["trend"]["change"]["findings_per_distinct_change"])
         self.assertEqual(later["tickets"]["planned"], 0)
         directory = self.root / later["output"]
         queue = json.loads((directory / "queue.json").read_text())
