@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from contrib.group_ticket_apply import apply, make_approval, state
 from contrib.issue_api import DeliveryError, IssueAPI
-from contrib.tickets import ledger
+from contrib.tickets import bind_project, ledger
 from test_group_ticket_apply import GroupApplyTests
 
 GITLAB = {"type": "gitlab", "repo": "group/review"}
@@ -128,5 +128,18 @@ class GroupEnterpriseTests(TestCase):
             with self.assertRaisesRegex(DeliveryError, "publicly readable"):
                 api.preflight()
             request.assert_not_called()
+
+    def test_project_rename_holds_but_equal_id_on_other_host_is_distinct(self):
+        def bind(dest):
+            api = IssueAPI(dest, grouped=True)
+            api.project_id = "101"
+            with ledger(dest) as db, patch.object(api, "preflight"):
+                bind_project(db, api, expected="101")
+
+        with chdir(self.root):
+            bind(GITLAB)
+            with self.assertRaisesRegex(DeliveryError, "bound to another locator"):
+                bind(GITLAB | {"repo": "group/moved"})
+            bind(GITLAB | {"host": "gitlab.example.com"})
 
 del GroupApplyTests
