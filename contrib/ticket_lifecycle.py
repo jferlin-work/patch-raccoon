@@ -8,6 +8,7 @@ from patchqueue import Capture
 from patchqueue.history import STATUSES, validate_snapshot
 from patchqueue.inputs import InputError, rows, time
 from .issue_api import IssueAPI, integer_id
+from .ticket_remediation import HASH, NOTE, corroborate, matches
 
 REVIEW = "patch-raccoon/ticket-review/v1"
 RECEIPTS = "patch-raccoon/ticket-receipts/v1"
@@ -21,12 +22,12 @@ def fingerprint(value):
     return digest.hexdigest()
 
 
-def checked_snapshot(report, directory):
+def checked_snapshot(report, directory, manifest_sha256=None):
     """Replay the page and count checks, then bind the queue to that exact observation."""
     snapshot = report.get("finding_snapshot")
     start, end, ranked = validate_snapshot(snapshot)
     actual = {}
-    for _ in Capture(directory).pages(snapshot=actual):
+    for _ in Capture(directory).pages(snapshot=actual, manifest_sha256=manifest_sha256):
         pass
     raw = {k: snapshot[k] for k in actual}
     raw["findings"] = {ref: dict(row, priority=None, reason=None)
@@ -48,10 +49,16 @@ def checked_snapshot(report, directory):
 
 
 def verified_notes(report, destination, *, previous, prior_plan, receipts, project_id,
-                   previous_capture, capture, current_ids):
+                   previous_capture, capture, current_ids, remediation=None, remediation_at=None):
     """Correlate confirmed issue receipts; no status alone verifies remediation."""
-    old, _, end, ranked = checked_snapshot(previous, previous_capture)
-    new, start, _, current_ranked = checked_snapshot(report, capture)
+    proof_approval = remediation[0]["approval"] if remediation is not None else {}
+    earlier = proof_approval.get("previous_manifest_sha256")
+    later = proof_approval.get("current_manifest_sha256")
+    proof_issue = proof_approval.get("issue_id")
+    if remediation is not None and not (matches(HASH, earlier) and matches(HASH, later)):
+        raise InputError("Approved proof needs both exact native capture manifests.")
+    old, _, end, ranked = checked_snapshot(previous, previous_capture, earlier)
+    new, start, _, current_ranked = checked_snapshot(report, capture, later)
     if (start <= end or current_ranked < ranked or old["region"] != new["region"]
             or fingerprint(old["filter_criteria"]) != fingerprint(new["filter_criteria"])
             or fingerprint(old["ranking_policy"]) != fingerprint(new["ranking_policy"])):
@@ -67,7 +74,7 @@ def verified_notes(report, destination, *, previous, prior_plan, receipts, proje
         raise InputError("Duplicate ticket identity.")
     api = IssueAPI(destination)
     seen_issues, seen_remote, seen_deliveries = set(), set(), set()
-    skipped = []
+    notes, skipped = [], []
     for row in rows(receipts.get("tickets"), "tickets"):
         key, remote = row["id"], api.issue_id(row["remote"])
         if (set(row) != {"id", "remote", "delivery", "state", "accepted_at", "note"}
@@ -97,8 +104,22 @@ def verified_notes(report, destination, *, previous, prior_plan, receipts, proje
             reason = "still_proposed"
         elif any(new["findings"].get(ref, {}).get("status") != "CLOSED" for ref in refs):
             reason = "not_all_explicitly_closed"
+        elif remediation is not None and proof_issue == key:
+            approval = {"issue_id": key, "project_id": receipts["project_id"], "remote": remote,
+                        "prior_plan_sha256": receipts["plan_sha256"], "delivery": row["delivery"],
+                        "accepted_at": time(row["accepted_at"], "accepted_at").isoformat(),
+                        "previous_queue_sha256": fingerprint(previous), "current_queue_sha256": fingerprint(report),
+                        "previous_manifest_sha256": earlier, "current_manifest_sha256": later}
+            checksum = corroborate(remediation, approval=approval, issue=issue, receipt=row, previous=previous,
+                                  old=old, new=new, old_capture=previous_capture, capture=capture, now=current_ranked,
+                                  emitted=time(remediation_at, "remediation emission"))
+            notes.append({"id": note_id, "issue_id": key, "remote": remote, "operation": "comment", "text": NOTE,
+                          "remediation_proof_sha256": checksum, "evidence_as_of": current_ranked.isoformat()})
+            continue
         else:
             # Inspector can close findings when an image loses scan eligibility.
             reason = "scanner_closed_needs_remediation_proof"
         skipped.append({"issue_id": key, "reason": reason})
-    return [], skipped
+    if remediation is not None and proof_issue not in seen_issues:
+        raise InputError("Proof must name one confirmed prior issue.")
+    return notes, skipped

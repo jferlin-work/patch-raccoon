@@ -63,3 +63,5 @@ because Inspector can close findings after scan eligibility expires. This comman
 writes issues, comments, or closures.
 
 A scoped, resolved group can enter [explicit private GitHub approval and delivery](group-ticket-apply.md). No unrouted, default-owner or non-GitHub group can be sent through that command.
+
+A narrowly scoped, [independently reviewed remediation bundle](ticket-remediation-proof.md) can permit a local note proposal. The proposal is not sent and never closes an issue.
