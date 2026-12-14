@@ -125,7 +125,7 @@ def ledger(dest):
             yield db
 
 
-def check_prior_github_ledger(root, locator, project_id, kind="github"):
+def check_prior_github_ledger(root, locator, project_id, kind="github", origin=None):
     # Older databases only stored a numeric ID. A matching ID in ANY other
     # locator's ledger is ambiguous; never adopt it or create a second ledger.
     present = digest(locator) + ".sqlite3"
@@ -142,6 +142,10 @@ def check_prior_github_ledger(root, locator, project_id, kind="github"):
                 explicit = old.execute("SELECT kind FROM provider_identity").fetchall()
                 if len(explicit) == 1 and explicit[0][0] in {"github", "gitlab", "jira"} - {kind}:
                     continue  # Explicit upgraded non-GitHub IDs are in a different namespace.
+            if origin and old.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='provider_origin'").fetchone():
+                prior_origins = old.execute("SELECT host FROM provider_origin").fetchall()
+                if len(prior_origins) == 1 and prior_origins[0][0] != origin:
+                    continue
             has_project = old.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project'").fetchone()
             if has_project and old.execute("SELECT 1 FROM project WHERE id=?", (project_id,)).fetchone():
                 raise DeliveryError("An older ledger uses this immutable project ID at another locator. Review state first.")
@@ -167,26 +171,30 @@ def pin_github_locator(api):
         guard.commit()
 
 
+def enterprise_origin(api):
+    return api.dest.get("host", "gitlab.com") if api.dest["type"] == "gitlab" else api.dest["site"]
+
+
 def pin_enterprise_locator(api):
-    # Numeric IDs may collide across hosts. Until older ledgers carry origin data,
-    # treat a same-provider ID at another locator as ambiguous, not a new target.
+    # IDs belong to a specific origin; older receipts without origin proof may
+    # instead be a renamed project and require manual reconciliation.
     root = private_directory(create=False) / "ticket-state"
     index = root / "enterprise-locators.sqlite3"
     if index.is_symlink() or (index.exists() and not index.is_file()):
         raise DeliveryError("Enterprise project identity state must be a local regular file.")
     locator = target_name(api.dest).casefold()
-    kind = api.dest["type"]
+    kind, origin = api.dest["type"], enterprise_origin(api)
     with closing(sqlite3.connect(index, timeout=0)) as guard:
         guard.execute("BEGIN IMMEDIATE")
         guard.execute("""CREATE TABLE IF NOT EXISTS enterprise_locator (
-            provider TEXT, project_id TEXT, locator TEXT NOT NULL, PRIMARY KEY (provider, project_id))""")
-        row = guard.execute("SELECT locator FROM enterprise_locator WHERE provider=? AND project_id=?",
-                            (kind, api.project_id)).fetchone()
+            provider TEXT, host TEXT, project_id TEXT, locator TEXT NOT NULL, PRIMARY KEY (provider, host, project_id))""")
+        row = guard.execute("SELECT locator FROM enterprise_locator WHERE provider=? AND host=? AND project_id=?",
+                            (kind, origin, api.project_id)).fetchone()
         if row and row[0] != locator:
             raise DeliveryError("The immutable project ID is bound to another locator. Review its private state first.")
         if not row:
-            check_prior_github_ledger(root, locator, api.project_id, kind)
-            guard.execute("INSERT INTO enterprise_locator VALUES (?, ?, ?)", (kind, api.project_id, locator))
+            check_prior_github_ledger(root, locator, api.project_id, kind, origin)
+            guard.execute("INSERT INTO enterprise_locator VALUES (?, ?, ?, ?)", (kind, origin, api.project_id, locator))
         guard.commit()
 
 
@@ -208,6 +216,13 @@ def bind_project(db, api, *, expected=None):
     with db:
         db.execute("INSERT OR IGNORE INTO project VALUES (?)", (api.project_id,))
         db.execute("INSERT OR IGNORE INTO provider_identity VALUES (?)", (kind,))
+        if kind in {"gitlab", "jira"}:
+            origin = enterprise_origin(api)
+            db.execute("CREATE TABLE IF NOT EXISTS provider_origin (host TEXT PRIMARY KEY)")
+            old = db.execute("SELECT host FROM provider_origin").fetchall()
+            if old and (len(old) != 1 or old[0][0] != origin):
+                raise DeliveryError("Destination origin changed. Review its private ledger before proceeding.")
+            db.execute("INSERT OR IGNORE INTO provider_origin VALUES (?)", (origin,))
 
 
 def deliver_action(db, api, a, stamp):
