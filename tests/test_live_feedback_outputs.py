@@ -67,10 +67,10 @@ class ReaderOutputTests(unittest.TestCase):
 
             brief = export("brief")
             self.assertEqual(brief.count("No matching workload inventory."), 1)
-            self.assertIn("image usage without inventory (2 changes)", brief)
+            self.assertIn("image usage without inventory (2 cards)", brief)
             self.assertIn("Image usage alone cannot identify the running workload.", brief)
             self.assertEqual(brief.count("Find the build that supplies this copy"), 1)
-            self.assertIn("image rebuild (2 changes)", brief)
+            self.assertIn("image rebuild (2 cards)", brief)
             intro, first, second = brief.strip().split("\n\n")
             self.assertIn("/tmp/pkg-1", first)
             self.assertNotIn("/tmp/pkg-2", first)

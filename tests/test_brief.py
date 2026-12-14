@@ -26,7 +26,7 @@ class BriefTests(unittest.TestCase):
         for count in (1, 2):
             intro, *blocks = cli("--demo", "--top", count).stdout.strip().split("\n\n")
             if count == 2:
-                self.assertIn("package execution (2 changes): Package execution is unconfirmed.", intro)
+                self.assertIn("package execution (2 cards): Package execution is unconfirmed.", intro)
             self.assertEqual(len(blocks), count)
             for block, group in zip(blocks, groups[:count], strict=True):
                 self.assertIn(f"Act now (P0) | {group['package']} ", block)
@@ -38,7 +38,7 @@ class BriefTests(unittest.TestCase):
                 if count == 1:
                     self.assertIn("Package execution is unconfirmed.", block)
                 else:
-                    self.assertIn("Shared scope checks: package execution.", block)
+                    self.assertNotIn("Shared scope checks:", block)
                     self.assertNotIn("Package execution is unconfirmed.", block)
                 self.assertEqual([s.removeprefix("  Verify: ") for s in block.splitlines() if s.startswith("  Verify: ")],
                                  group["verification_steps"])
@@ -238,7 +238,8 @@ class BriefTests(unittest.TestCase):
                             self.assertIn(row["asset"]["id"][:-52], card)
                             self.assertIn(f"Capture: {expected[digest]} running task", card)
                             self.assertEqual("demo/seedling-base" in card, bound)
-                            self.assertEqual("see shared base lineage check" in card, not bound)
+                            self.assertEqual("Unconfirmed base copies" in card, not bound)
+                            self.assertNotIn("see shared base lineage check", card)
             cli("--findings", inputs / "findings.json", "--workloads", inventory, "--as-of",
                 AS_OF.replace(year=AS_OF.year + 1).isoformat(), "--format", "brief", "--output", root / "stale")
             stale = (root / "stale").read_text()
