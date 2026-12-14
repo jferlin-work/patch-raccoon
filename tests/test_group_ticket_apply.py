@@ -1,0 +1,215 @@
+"""Reconstructed offline CLI write and recovery controls; fake GitHub only."""
+from datetime import timedelta
+from hashlib import sha256
+import json
+import sqlite3
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from contrib.connections import FORMAT, target_name
+from contrib.ticket_lifecycle import fingerprint
+from contrib.ticket_plan import build_plan
+from make_demo import AS_OF, HOST_1, HOST_2, finding
+from patchqueue import Policy, diagnose
+from test_ticket_plan import route
+
+ROOT = Path(__file__).resolve().parents[1]
+DEST = {"type": "github", "repo": "sample-org/review"}
+
+
+class GroupApplyTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.private = self.root / "private"
+        self.private.mkdir(mode=0o700)
+        bin_ = self.root / "bin"
+        bin_.mkdir()
+        self.remote = self.root / "remote"
+        self.remote.mkdir()
+        gh = bin_ / "gh"
+        gh.write_text("#!" + sys.executable + "\n" + (ROOT / "tests/fake_issue_client.py").read_text())
+        gh.chmod(0o700)
+        self.env = {"PATH": str(bin_), "HOME": str(self.root), "FAKE_REMOTE": str(self.remote), "PYTHONPATH": str(ROOT)}
+        self.config(DEST)
+        self.plan = self.fixture("first")
+        self.id = self.plan["issues"][0]["id"]
+
+    def write(self, filename, doc):
+        path = self.private / filename
+        path.write_text(json.dumps(doc))
+        path.chmod(0o600)
+        return path
+
+    def config(self, dest):
+        self.write("team.json", {"format": FORMAT, "source": {"type": "file", "file": "private/source.json"},
+                                 "destinations": [dest]})
+
+    def fixture(self, name, dest=DEST, hours=0, labels=False, owner_source="tag", routing_enabled=True):
+        report = diagnose(self.write("source.json", {"findings": [finding(1, HOST_1), finding(2, HOST_2)]}),
+                          policy=Policy(AS_OF + timedelta(hours=hours)))
+        routing = None
+        if routing_enabled:
+            packed = []
+            for index, item in enumerate(report["queue"]):
+                if labels and index:
+                    continue  # Test one grouped claim alongside an unrelated legacy change.
+                row = route(report, item["id"], [(item["evidence"][0]["asset"], None)])
+                selected = row["items"][0]
+                selected["owner_source"] = owner_source
+                info = selected["route"]
+                info["destination"] = target_name(dest)
+                info["labels"] = ["review"] if labels else []
+                selected["scopes"][0]["owner_source"] = owner_source
+                packed.append(selected)
+            routing = row | {"items": packed}
+        plan = build_plan(report, dest, routing=routing, cap=1)
+        self.write(name + ".json", plan)
+        return plan
+
+    def call(self, op, *args, name="first", dest=DEST, digest=None, expected=0):
+        stem = name + "-approval"
+        if digest is None:
+            file = name + ".json" if op == "prepare" else "group-approval-" + stem + ".json"
+            digest = fingerprint(json.loads((self.private / file).read_bytes()))
+        result = subprocess.run([sys.executable, "-S", "-m", "contrib.group_ticket_apply", op, "team",
+                                 "--only", target_name(dest), "--plan", "private/" + name + ".json",
+                                 "--approval", stem, "--sha256", digest, *args],
+                                cwd=self.root, env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        return result
+
+    def prepare(self, name="first", project="101", dest=DEST, flags=(), expected=0):
+        plan = json.loads((self.private / (name + ".json")).read_bytes())
+        return self.call("prepare", "--issue", plan["issues"][0]["id"], "--project-id", project, *flags,
+                         name=name, dest=dest, expected=expected)
+
+    def posts(self):
+        calls = self.remote / "calls"
+        return [row for line in calls.read_text().splitlines() if (row := json.loads(line))[1] == "POST"] if calls.exists() else []
+
+    def test_exact_approval_and_idempotent_apply_with_minimal_detail(self):
+        self.prepare()
+        self.assertFalse((self.remote / "calls").exists())
+        self.call("apply", digest="0" * 64, expected=2)
+        self.assertFalse((self.remote / "calls").exists())
+        self.assertEqual(json.loads(self.call("apply").stdout), {"created": 1})
+        self.assertEqual(json.loads(self.call("apply").stdout), {"unchanged": 1})
+        post, = self.posts()
+        self.assertNotIn("demo-lib", post[3]["body"])
+        self.assertNotIn(HOST_1, post[3]["body"])
+        self.call("receipts", "--out", "result")
+        accepted = json.loads((self.private / "group-receipts-result.json").read_bytes())["tickets"]
+        self.assertEqual(accepted[0]["id"], self.id)
+
+    def test_public_and_non_github_destinations_are_preview_only(self):
+        for dest in (DEST | {"visibility": "public"}, {"type": "gitlab", "repo": "group/review"},
+                     {"type": "jira", "site": "example.atlassian.net", "key": "DEMO", "issue_type_id": "10001"}):
+            self.config(dest)
+            self.fixture("blocked", dest)
+            self.prepare("blocked", dest=dest, expected=2)
+            self.assertFalse((self.remote / "calls").exists())
+
+    def test_mismatching_provider_project_or_privacy_refuses_all_posts(self):
+        self.prepare(project="987")
+        self.call("apply", expected=2)
+        self.assertFalse(self.posts())
+        self.fixture("privacy")
+        self.prepare("privacy")
+        (self.remote / "fault").write_text("gh-public")
+        self.call("apply", name="privacy", expected=2)
+        self.assertFalse(self.posts())
+
+    def test_unknown_create_reconciles_exact_receipt_without_retrying(self):
+        self.prepare()
+        fault = self.remote / "fault"
+        fault.write_text("gh-lost")
+        self.call("apply", expected=2)
+        fault.unlink()
+        self.call("apply", expected=2)
+        self.assertEqual(len(self.posts()), 1)
+        self.call("reconcile", "--item", self.id, "--remote", "1")
+        self.call("apply")
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_unknown_comment_and_stale_reopen_and_approved_detail(self):
+        self.prepare()
+        self.call("apply")
+        dest = dict(DEST, detail="package-and-fix")
+        self.config(dest)
+        for i, name in enumerate(("old", "closed", "new"), 1):
+            self.assertEqual(self.fixture(name, dest, i)["issues"][0]["id"], self.id)
+            self.prepare(name, dest=dest)
+        fault = self.remote / "fault"
+        fault.write_text("gh-closed")
+        self.assertEqual(json.loads(self.call("apply", name="closed", dest=dest).stdout), {"closed": 1})
+        fault.unlink()
+        self.assertEqual(json.loads(self.call("apply", name="old", dest=dest).stdout), {"older": 1})
+        fault.write_text("gh-lost")
+        self.call("apply", name="new", dest=dest, expected=2)
+        fault.unlink()
+        self.call("apply", name="new", dest=dest, expected=2)
+        self.assertEqual(len(self.posts()), 2)
+        self.call("reconcile", "--item", self.id, "--remote", "1", "--comment", "1", name="new", dest=dest)
+        self.assertEqual(json.loads(self.call("apply", name="new", dest=dest).stdout), {"unchanged": 1})
+
+    def test_no_route_or_default_owner_remains_preview_only_before_any_provider_call(self):
+        self.fixture("unrouted", routing_enabled=False)
+        self.prepare("unrouted", expected=2)
+        self.fixture("default", owner_source="default")
+        self.prepare("default", expected=2)
+        self.assertFalse((self.remote / "calls").exists())
+
+    def test_same_immutable_repo_with_renamed_locator_never_posts_a_duplicate(self):
+        self.prepare()
+        self.call("apply")
+        # Fictional GitHub now reports the same immutable ID at a different exact locator.
+        dest = dict(DEST, repo="sample-org/renamed")
+        client = Path(self.env["PATH"]) / "gh"
+        client.write_text(client.read_text().replace("sample-org/review", "sample-org/renamed"))
+        self.config(dest)
+        self.fixture("renamed", dest=dest)
+        self.prepare("renamed", dest=dest)
+        denied = self.call("apply", name="renamed", dest=dest, expected=2)
+        self.assertIn("Immutable GitHub repository is bound to another locator", denied.stderr)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_old_unindexed_ledger_from_other_locator_holds_before_first_post(self):
+        state = self.private / "ticket-state"
+        state.mkdir(mode=0o700)
+        old_name = sha256(b"github:sample-org/old-name").hexdigest() + ".sqlite3"
+        with sqlite3.connect(state / old_name) as legacy:
+            legacy.execute("CREATE TABLE project (id TEXT PRIMARY KEY)")
+            legacy.execute("INSERT INTO project VALUES ('101')")
+        self.prepare()
+        denied = self.call("apply", expected=2)
+        self.assertIn("older ledger uses this immutable project ID", denied.stderr)
+        self.assertFalse(self.posts())
+        self.assertFalse((state/"github-locators.sqlite3-journal").exists())
+
+    def test_current_non_github_ledgers_have_separate_numeric_project_namespaces(self):
+        state = self.private / "ticket-state"
+        state.mkdir(mode=0o700)
+        for provider in ("gitlab", "jira"):
+            path = state / (sha256((provider + ":other").encode()).hexdigest() + ".sqlite3")
+            with sqlite3.connect(path) as prior:
+                prior.execute("CREATE TABLE project (id TEXT PRIMARY KEY)")
+                prior.execute("INSERT INTO project VALUES ('101')")
+                prior.execute("CREATE TABLE provider_identity (kind TEXT PRIMARY KEY)")
+                prior.execute("INSERT INTO provider_identity VALUES (?)", (provider,))
+        self.prepare()
+        self.assertEqual(json.loads(self.call("apply").stdout), {"created": 1})
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_labels_have_explicit_approval_and_group_claim_blocks_legacy(self):
+        self.fixture("labels", labels=True)
+        self.prepare("labels", expected=2)
+        self.prepare("labels", flags=["--allow-label", "review"])
+        self.call("apply", name="labels")
+        self.assertEqual(self.posts()[0][3]["labels"], ["review"])
+        result = subprocess.run([sys.executable, "-S", str(ROOT / "start.py"), "run", "team", "--sync-tickets"],
+                                cwd=self.root, env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(len(self.posts()), 1)

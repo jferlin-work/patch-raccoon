@@ -199,7 +199,9 @@ class IssueAPI:
             raise DeliveryError("Jira issue key is outside the configured project.")
         return raw
 
-    def create(self, title, body):
+    def create(self, title, body, *, labels=()):
+        if labels and (self.kind != "github" or not self.confidential):
+            raise DeliveryError("Label writes are enabled only for private GitHub delivery.")
         self.check_outbound(body, title)
         if self.kind == "jira":
             fields = {
@@ -211,6 +213,8 @@ class IssueAPI:
             return self.issue_id(result.get("key"))
         path = self.project if self.kind == "github" else "projects/" + self.project_id
         fields = {"title": title, ("body" if self.kind == "github" else "description"): body}
+        if labels:
+            fields["labels"] = list(labels)
         if self.kind == "gitlab":
             fields["confidential"] = self.confidential
         result = self.request("POST", path + "/issues", fields)
@@ -260,9 +264,10 @@ class IssueAPI:
         path = self.issue_path(remote)
         suffix = {"github": "/comments", "gitlab": "/notes", "jira": "/comment"}[self.kind]
         result = self.request("POST", path + suffix, {"body": self.body_value(body)})
-        integer_id(result.get("id"))
+        comment_id = integer_id(result.get("id"))
         if not set(body.splitlines()) <= set(lines(result.get("body"))):
             raise DeliveryError("Comment receipt did not match the submitted observation.")
+        return comment_id
 
     def confirm_comment(self, remote, comment_id, marker, revision, receipt):
         comment_id = integer_id(comment_id)
