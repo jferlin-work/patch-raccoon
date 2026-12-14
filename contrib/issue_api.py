@@ -35,14 +35,17 @@ def lines(body):
 
 
 class IssueAPI:
-    def __init__(self, dest):
+    def __init__(self, dest, *, grouped=False):
         self.dest = dest
+        self.grouped = grouped
         self.kind = dest["type"]
         visibility, detail = dest.get("visibility", "confidential"), dest.get("detail", "reference-only")
         if (visibility not in tuple(VISIBILITIES) or detail not in tuple(DETAILS)
                 or (visibility == "public" and detail != "reference-only")):
             raise DeliveryError("Unsupported destination visibility or disclosure level.")
         self.confidential = visibility == "confidential"
+        if grouped and not self.confidential:
+            raise DeliveryError("Grouped delivery requires confidential visibility.")
         self.jira_local = self.kind == "jira" and dest.get("edition") == "self-managed"
         if self.kind == "github":
             self.project = "repos/" + dest["repo"]
@@ -52,8 +55,8 @@ class IssueAPI:
             self.project = "project/" + dest["key"]
 
     def request(self, method, path, payload=None):
-        if self.kind == "gitlab" and "host" in self.dest:
-            return https(self.dest["host"], "api/v4/" + path, method, payload, provider="gitlab")
+        if self.kind == "gitlab" and ("host" in self.dest or self.grouped):
+            return https(self.dest.get("host", "gitlab.com"), "api/v4/" + path, method, payload, provider="gitlab")
         if self.jira_local:
             return https(self.dest["site"], "rest/api/2/" + path, method, payload, provider="jira")
         if self.kind == "jira":
@@ -71,6 +74,8 @@ class IssueAPI:
             argv = ["curl", "--disable", "--netrc-file", str(credential), "--silent", "--fail", "--no-location", "--max-time", "20",
                     "--proto", "=https", "--request", method, "--header", "Accept: application/json",
                     f"https://{self.dest['site']}/rest/api/3/{path}"]
+            if self.grouped:
+                argv.extend(["--noproxy", "*", "--write-out", "\n%{http_code}"])
             if payload is not None:
                 argv.extend(["--header", "Content-Type: application/json", "--data-binary", "@-"])
         else:
@@ -86,7 +91,12 @@ class IssueAPI:
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=25, env=env)
             if len(proc.stdout) > 4 * 1024 * 1024:
                 raise DeliveryError("Provider response exceeded the issue response limit.")
-            result = json.loads(proc.stdout)
+            raw = proc.stdout
+            if self.kind == "jira" and not self.jira_local and self.grouped:
+                raw, _, status = raw.rpartition(b"\n")
+                if not re.fullmatch(rb"2[0-9]{2}", status):
+                    raise DeliveryError("Unexpected Jira status; redirects are not followed.")
+            result = json.loads(raw)
             if not isinstance(result, dict):
                 raise DeliveryError("Unrecognized provider response.")
             return result
@@ -180,6 +190,14 @@ class IssueAPI:
             if not isinstance(levels, list) or not any(
                     isinstance(item, dict) and item.get("id") == self.dest["security_level_id"] for item in levels):
                 raise DeliveryError("Could not verify the approved Jira issue security level in the selected project.")
+            if self.grouped:
+                permissions = self.request("GET", "mypermissions?projectId=" + self.project_id
+                                           + "&permissions=CREATE_ISSUES,SET_ISSUE_SECURITY").get("permissions")
+                if not isinstance(permissions, dict) or any(
+                    not isinstance(permissions.get(key), dict) or permissions[key].get("havePermission") is not True
+                    for key in ("CREATE_ISSUES", "SET_ISSUE_SECURITY")
+                ):
+                    raise DeliveryError("Jira credentials cannot create issues with the approved security level.")
 
     def check_delivery_level(self):
         if self.kind in OPAQUE_PROVIDERS and self.dest.get("detail", "reference-only") != "reference-only":

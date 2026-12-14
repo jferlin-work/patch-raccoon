@@ -104,8 +104,8 @@ class GroupApplyTests(unittest.TestCase):
         accepted = json.loads((self.private / "group-receipts-result.json").read_bytes())["tickets"]
         self.assertEqual(accepted[0]["id"], self.id)
 
-    def test_public_and_non_github_destinations_are_preview_only(self):
-        for dest in (DEST | {"visibility": "public"}, {"type": "gitlab", "repo": "group/review"},
+    def test_public_elevated_and_unconfigured_jira_destinations_are_preview_only(self):
+        for dest in (DEST | {"visibility": "public"}, {"type": "gitlab", "repo": "group/review", "detail": "full-evidence"},
                      {"type": "jira", "site": "example.atlassian.net", "key": "DEMO", "issue_type_id": "10001"}):
             self.config(dest)
             self.fixture("blocked", dest)

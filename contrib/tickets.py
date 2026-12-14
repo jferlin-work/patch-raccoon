@@ -125,7 +125,7 @@ def ledger(dest):
             yield db
 
 
-def check_prior_github_ledger(root, locator, project_id):
+def check_prior_github_ledger(root, locator, project_id, kind="github"):
     # Older databases only stored a numeric ID. A matching ID in ANY other
     # locator's ledger is ambiguous; never adopt it or create a second ledger.
     present = digest(locator) + ".sqlite3"
@@ -140,7 +140,7 @@ def check_prior_github_ledger(root, locator, project_id):
             has_provider = old.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='provider_identity'").fetchone()
             if has_provider:
                 explicit = old.execute("SELECT kind FROM provider_identity").fetchall()
-                if len(explicit) == 1 and explicit[0][0] in {"gitlab", "jira"}:
+                if len(explicit) == 1 and explicit[0][0] in {"github", "gitlab", "jira"} - {kind}:
                     continue  # Explicit upgraded non-GitHub IDs are in a different namespace.
             has_project = old.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project'").fetchone()
             if has_project and old.execute("SELECT 1 FROM project WHERE id=?", (project_id,)).fetchone():
@@ -167,6 +167,29 @@ def pin_github_locator(api):
         guard.commit()
 
 
+def pin_enterprise_locator(api):
+    # Numeric IDs may collide across hosts. Until older ledgers carry origin data,
+    # treat a same-provider ID at another locator as ambiguous, not a new target.
+    root = private_directory(create=False) / "ticket-state"
+    index = root / "enterprise-locators.sqlite3"
+    if index.is_symlink() or (index.exists() and not index.is_file()):
+        raise DeliveryError("Enterprise project identity state must be a local regular file.")
+    locator = target_name(api.dest).casefold()
+    kind = api.dest["type"]
+    with closing(sqlite3.connect(index, timeout=0)) as guard:
+        guard.execute("BEGIN IMMEDIATE")
+        guard.execute("""CREATE TABLE IF NOT EXISTS enterprise_locator (
+            provider TEXT, project_id TEXT, locator TEXT NOT NULL, PRIMARY KEY (provider, project_id))""")
+        row = guard.execute("SELECT locator FROM enterprise_locator WHERE provider=? AND project_id=?",
+                            (kind, api.project_id)).fetchone()
+        if row and row[0] != locator:
+            raise DeliveryError("The immutable project ID is bound to another locator. Review its private state first.")
+        if not row:
+            check_prior_github_ledger(root, locator, api.project_id, kind)
+            guard.execute("INSERT INTO enterprise_locator VALUES (?, ?, ?)", (kind, api.project_id, locator))
+        guard.commit()
+
+
 def bind_project(db, api, *, expected=None):
     api.preflight()
     if expected is not None and expected != api.project_id:
@@ -180,6 +203,8 @@ def bind_project(db, api, *, expected=None):
         raise DeliveryError("Destination provider changed. Review its private ledger before proceeding.")
     if kind == "github":
         pin_github_locator(api)
+    elif kind in {"gitlab", "jira"}:
+        pin_enterprise_locator(api)
     with db:
         db.execute("INSERT OR IGNORE INTO project VALUES (?)", (api.project_id,))
         db.execute("INSERT OR IGNORE INTO provider_identity VALUES (?)", (kind,))
