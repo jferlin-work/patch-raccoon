@@ -2,9 +2,10 @@
 
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field, replace
+from datetime import timedelta
 
 from .inputs import (
-    ECR, Asset, InputError, complete_rows, digest_id, inventory_asset, obj,
+    ECR, Asset, InputError, complete_rows, digest_id, fresh, inventory_asset, obj,
     optional_string, read_json, rows, string, time, workload_entries,
 )
 
@@ -148,6 +149,16 @@ class DigestMap:
         return requested, None, "platform_child_ambiguous", tuple(possible)
 
 
+def context_evidence(workload, policy):
+    if workload is None:
+        return "missing", None
+    if workload.observed_at > policy.as_of:
+        return "future", None
+    if not fresh(workload.observed_at, policy.as_of, timedelta(hours=policy.max_context_age_hours)):
+        return "stale", None
+    return "fresh", workload
+
+
 @dataclass
 class Inventory:
     by_asset: dict
@@ -176,13 +187,10 @@ class Inventory:
                 if reason != "exact":
                     workload = replace(workload, identity_basis=reason, image_reference=requested.id)
                 by_asset[target].append(workload)
-            if mapping is not None:
-                bindings.append((requested, workload.name, target, reason, candidates))
+            bindings.append((requested, workload, target, reason, candidates))
         return cls(by_asset, bindings, mapping.indexes.keys() | mapping.artifacts if mapping else set())
 
     def requested_counts(self, matched):
-        if not self.bindings:
-            return len(matched), len(self.by_asset) - len(matched)
         requested_assets = set()
         matched_requests = set()
         for requested, _, target, _, _ in self.bindings:
@@ -191,15 +199,20 @@ class Inventory:
                 matched_requests.add(requested)
         return len(matched_requests), len(requested_assets - matched_requests)
 
-    def report(self, matched, finding_assets, inexact):
+    def report(self, matched, finding_assets, inexact, policy):
         pending, possibilities = [], set()
         for requested, workload, target, reason, candidates in self.bindings:
             if target in matched:
                 continue
             possibilities.update(candidates)
+            # Preserve the selector failure if identity is unresolved, even for a future row.
+            state, _ = context_evidence(workload, policy)
+            if target is not None:
+                reason = ("inventory_observed_after_evaluation_time" if state == "future"
+                          else "no_ranked_finding_for_asset")
             pending.append({
-                "requested_asset": asdict(requested), "workload": workload,
-                "reason": "no_ranked_finding_for_asset" if target is not None else reason,
+                "requested_asset": asdict(requested), "workload": workload.name,
+                "reason": reason, "context_state": state, "observed_at": workload.observed_at.isoformat(),
                 "possible_children": sorted(asset.id for asset in candidates),
             })
         without_match = []

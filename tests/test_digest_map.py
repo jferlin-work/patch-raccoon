@@ -8,7 +8,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from make_demo import ECR, STALE, T, finding, target
+from make_demo import ECR, HOST_1, HOST_2, STALE, T, cve, finding, target
+from patchqueue import Policy, diagnose
 from patchqueue.__main__ import main
 from patchqueue.inputs import InputError, time
 from patchqueue.inventory import DigestMap
@@ -207,3 +208,51 @@ class DigestMapTest(unittest.TestCase):
         result = self.run_cli([dict(self.workload, resource_id=f"{REPO}@{NEXT}")])
         self.assertEqual(result["inventory_matching"]["unmatched_workloads"][0]["reason"],
                          "no_ranked_finding_for_asset")
+
+    def test_future_unmatched_row_reports_time_without_masking_a_selector_failure(self):
+        self.findings = self.findings[1:]  # ARM is ranked, AMD is not.
+        resolved = dict(self.workload, platform=AMD64)
+        rows = [
+            dict(resolved, workload="later", observed_at=LATER),
+            dict(resolved, workload="equal", observed_at="2026-12-09T12:00:00-07:00"),
+            dict(resolved, workload="old", observed_at=STALE),
+            dict(self.workload, workload="ambiguous", observed_at=LATER),
+            dict(self.workload, workload="joined", running_digest=ARM, observed_at=LATER),
+        ]
+        result = self.run_cli(rows)
+        pending = result["inventory_matching"]["unmatched_workloads"]
+        self.assertEqual({row["workload"]: row["reason"] for row in pending}, {
+            "later": "inventory_observed_after_evaluation_time",
+            "equal": "no_ranked_finding_for_asset",
+            "old": "no_ranked_finding_for_asset",
+            "ambiguous": "workload_platform_unresolved",
+        })
+        self.assertEqual({row["workload"]: row["context_state"] for row in pending}, {
+            "later": "future", "equal": "fresh", "old": "stale", "ambiguous": "future",
+        })
+        # One requested index counted once; only the identity joined, not live evidence.
+        diagnostics = result["diagnostics"]
+        self.assertEqual(diagnostics["workload_inventory_assets_matched"], 1)
+        self.assertEqual(diagnostics["workload_inventory_assets_unmatched"], 0)
+        evidence, = result["queue"][0]["evidence"]
+        self.assertEqual(evidence["context_state"], "future")
+        self.assertFalse(evidence["workload_live_confirmed"])
+        self.assertIsNone(evidence["owner"])
+
+    def test_plain_inventory_diagnoses_future_images_and_hosts_without_changing_queue(self):
+        self.findings.append(finding(3, HOST_1, advisory=cve(1)))
+        current = [target(HOST_1, "running-host")]
+        baseline = self.run_cli(current, with_map=False)
+        rows = current + [target(HOST_2, "later-host", observed_at=LATER),
+                          target(f"{REPO}@{NEXT}", "later-image", kind=ECR, observed_at=LATER)]
+        result = self.run_cli(rows, with_map=False)
+        self.assertEqual(result["queue"], baseline["queue"])
+        self.assertEqual(result["diagnostics"]["workload_inventory_assets_unmatched"], 2)
+        self.assertEqual({r["workload"]: r["reason"] for r in result["inventory_matching"]["unmatched_workloads"]},
+                         {key: "inventory_observed_after_evaluation_time" for key in ("later-host", "later-image")})
+        api = diagnose(self.root / "findings.json", workloads=self.root / "work.json",
+                       policy=Policy(time(T, "as_of")))
+        self.assertEqual(api["inventory_matching"], result["inventory_matching"])
+        metrics = self.run_cli(rows, fmt="metrics-jsonl", with_map=False)
+        self.assertNotIn("inventory_matching", metrics)
+        self.assertNotIn("later-host", json.dumps(metrics))

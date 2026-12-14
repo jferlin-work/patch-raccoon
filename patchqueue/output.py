@@ -11,7 +11,8 @@ from .adapters import UNKNOWN_VALUE, file_locator_parts
 from .age import age_summary
 from .diagnostics import GUIDANCE, SURFACE_CHECKS, verification_steps
 from .ecr import registry_host
-from .inputs import ECR
+from .impact import BOUND_BASES, IMAGE_KINDS, PATCH_LIMIT, SCOPE_LIMIT, impact, observed
+from .inputs import EC2, ECR
 from .inventory import scoped_image
 from .triage import P0, P1, P2, P3, REVIEW_SEVERITIES, p2_action_reasons
 
@@ -53,27 +54,36 @@ def print_suppression_review(report, stream):
           f"{counts['not_matched']} sidecar entries did not match a supplied suppressed finding.", file=stream)
 
 
-def print_protected_image_findings(report, stream):
-    diagnostics = report.get("ecr_image_evidence", {}).get("diagnostics", ())
+def protected_findings(report, groups):
+    """Only associate exact Inspector findings and KEV IDs in the selected handoff."""
     matches = defaultdict(set)
-    for row in diagnostics:
+    for row in report["ecr_image_evidence"]["diagnostics"]:
         if row["code"] != "known_exploited_on_protected_ecr_image":
             continue
         asset = asset_key(asdict(scoped_image(row, row["repository"], row["digest"])))
         for finding in row["findings"]:
             matches[asset, finding["finding_ref"]].add(finding["cve"])
-    if not matches:
+    by_action = defaultdict(set)
+    for group in groups:
+        for row in group["evidence"]:
+            if (row["scanner"] == "inspector" and
+                    row["remediation_evidence"]["basis"] == "inspector_repository_digest" and
+                    any(cve in matches.get((asset_key(row["asset"]), row["finding_ref"]), ())
+                        for cve in row["kev_cves"])):
+                by_action[group["id"]].add(row["finding_ref"])
+    return by_action
+
+
+def print_protected_image_findings(report, stream, groups=None):
+    if "ecr_image_evidence" not in report:
         return
-    refs = {ref for _, ref in matches}
-    action_ids = [group["id"] for group in report["queue"] if any(
-        member["scanner"] == "inspector" and member["remediation_evidence"]["basis"] == "inspector_repository_digest"
-        and any(cve in matches.get((asset_key(member["asset"]), member["finding_ref"]), ())
-                for cve in member["kev_cves"])
-        for member in group["evidence"]
-    )]
-    ids = f" Action IDs: {sample_labels(action_ids)}." if action_ids else ""
+    selected = protected_findings(report, report["queue"] if groups is None else groups)
+    if not selected:
+        return
+    refs = set().union(*selected.values())
     noun = "finding" if len(refs) == 1 else "findings"
-    print(f"{len(refs)} known-exploited {noun} on protected images.{ids} See private JSON for details.", file=stream)
+    print(f"{len(refs)} known-exploited {noun} on protected images. "
+          f"Action IDs: {sample_labels(selected)}. See private JSON for details.", file=stream)
 
 
 COVERAGE_REASONS = {
@@ -228,9 +238,9 @@ FINDING_OVERLAP_NOTE = (
 )
 
 
-def coverage_label(group):
+def coverage_label(group, unit="asset"):
     findings, assets = group["findings"], group["assets"]
-    return f"{findings} finding{'s' if findings != 1 else ''} across {assets} asset{'s' if assets != 1 else ''}"
+    return f"{findings} finding{'s' if findings != 1 else ''} across {assets} {unit}{'s' if assets != 1 else ''}"
 
 
 def counted_groups(groups):
@@ -347,16 +357,82 @@ def spreadsheet_cell(value):
     return value
 
 
-def flat_csv(groups, stream):
+SCOPE_NAMES = {ECR: "ECR", "CONTAINER_IMAGE": "Images", EC2: "EC2 hosts", "HOST": "Hosts",
+               "APPLICATION": "Apps", "FILESYSTEM": "Filesystems"}
+
+
+def scope_label(row):
+    name = SCOPE_NAMES[row["asset_kind"]]
+    repo = row["repository"]
+    registry, separator, path = repo.partition("/")
+    if separator and registry_host(registry):
+        repo = path
+    if row["identity"] == "unverified":
+        name += " (unverified)"
+    return " / ".join(terminal(s, limit=44) + ("..." if len(s) > 44 else "")
+                      for s in (name, row["region"], repo) if s)
+
+
+def print_impact(report, stream):
+    if not report["queue"]:
+        return
+    scopes, patches = impact(report["queue"], report["sources"]["inventory"] == "provided")
+    shown = min(len(scopes), SCOPE_LIMIT)
+    print(f"Impact in ranked inputs ({shown} of {len(scopes)} scopes; ? = unknown): "
+          "assets | observed / inferred-only workload matches | Critical | known-exploited", file=stream)
+    collisions = Counter(scope_label(row) for row in scopes)
+    used = Counter()
+    for row in scopes[:shown]:
+        name = scope_label(row)
+        if collisions[name] > 1:
+            used[name] += 1
+            name += f" [scope {used[name]} of {collisions[name]}]"
+        assets = row["assets"] if row["assets"] is not None else "?"
+        workloads = ("? / ?" if row["observed_workloads"] is None else
+                     f"{row['observed_workloads']} / {row['inferred_only_workloads']}")
+        critical = str(row["critical"])
+        if row["untriaged"]:
+            critical += f" (+{row['untriaged']} untriaged)"
+        kev = "?" if row["known_exploited"] is None else str(row["known_exploited"])
+        if row["kev_unknown"] and row["known_exploited"] is not None:
+            kev += f" (+{row['kev_unknown']} unknown)"
+        print(f"  {name}: {assets} | {workloads} | {critical} | {kev}", file=stream)
+    if shown < len(scopes):
+        print(f"  {len(scopes) - shown} more scopes. Use --format summary-csv for all scopes.", file=stream)
+    print(f"Largest grouped patches on observed workloads ({min(len(patches), PATCH_LIMIT)} of {len(patches)}, "
+          "by distinct findings covered):", file=stream)
+    if not patches:
+        print("  No grouped patches supported by observed deployments in these inputs.", file=stream)
+    for patch in patches[:PATCH_LIMIT]:
+        package = terminal(patch["package"]) if len(patch["package"]) <= 72 else "[long name in JSON]"
+        version = terminal(patch["fixed_version"]) if len(patch["fixed_version"]) <= 72 else "[see JSON]"
+        print(f"  {package} -> {version}: {coverage_label(patch)} | queue #{patch['queue_position']}", file=stream)
+
+
+def summary_csv(groups, has_inventory, stream):
+    scopes, patches = impact(groups, has_inventory)
+    columns = ("row_type", "asset_kind", "account", "region", "repository", "identity", "assets",
+               "observed_workloads", "inferred_only_workloads", "findings", "critical", "untriaged",
+               "known_exploited", "kev_unknown", "queue_position", "action_id", "package", "fixed_version")
+    writer = csv.writer(stream, quoting=csv.QUOTE_ALL, lineterminator="\n")
+    writer.writerow(columns)
+    for kind, rows in (("scope", scopes), ("observed_patch", patches[:PATCH_LIMIT])):
+        for row in rows:
+            writer.writerow([kind, *(spreadsheet_cell(row.get(key)) for key in columns[1:])])
+
+
+def flat_csv(groups, stream, protected=None):
     """One filterable row per action and scoped workload/asset; refer to JSON for nested evidence."""
     writer = csv.writer(stream, quoting=csv.QUOTE_ALL, lineterminator="\n")
+    optional = ("protected_kev_findings_in_export", "protected_kev_findings_in_action") if protected is not None else ()
+    protected_total = len(set().union(*protected.values())) if protected else None
     writer.writerow(("action_id", "action_priority", "action", "package", "reported_version", "fixed_version",
                      "owner", "change_target", "evidence_kind", "scope_row", "findings", "assets",
                      "grouped_changes_in_export", "asset_kind", "repository", "short_digest",
                      "digest", "asset_id", "account", "region", "display_asset", "workload", "workload_status",
                      "workload_verification", "remediation_surfaces", "remediation_evidence",
                      "action_reasons", "scope_priority", "scope_reasons", "scope_diagnostic_codes",
-                     "paths", "verification_steps", "scope_advisories"))
+                     "paths", "verification_steps", "scope_advisories", *optional))
     grouped, locations = counted_groups(groups), asset_locations(groups)
     for group in groups:
         for index, (scope, members) in enumerate(workload_evidence(group)):
@@ -379,6 +455,9 @@ def flat_csv(groups, stream):
                       ", ".join(action_diagnostics(local)),
                       " | ".join(sorted({row["path"] for row in members if row["path"]})),
                       " | ".join(verification_steps(members)), scope_advisories(members))
+            if protected is not None:
+                matched = protected.get(group["id"])
+                values += (protected_total, len(matched) if primary and matched else None)
             writer.writerow(spreadsheet_cell(value) for value in values)
 
 
@@ -388,7 +467,11 @@ def handoff(report, format_, stream, route_filter=None):
         field, value = route_filter
         groups = [group for group in groups if group[field] == value]
     if format_ == "csv":
-        flat_csv(groups, stream)
+        protected = protected_findings(report, groups) if "ecr_image_evidence" in report else None
+        flat_csv(groups, stream, protected)
+        return
+    if format_ == "summary-csv":
+        summary_csv(groups, report["sources"]["inventory"] == "provided", stream)
         return
     by_component = rebuild_index(report)
     locations = asset_locations(groups) if format_ == "markdown" else {}
@@ -400,6 +483,7 @@ def handoff(report, format_, stream, route_filter=None):
         writer.writerow(columns)
     else:
         print("# Patch queue\n", file=stream)
+        print_protected_image_findings(report, stream, groups)
         if groups:
             grouped = counted_groups(groups)
             noun = "change" if grouped == 1 else "changes"
@@ -507,6 +591,7 @@ def summary(report, out):
     print(f"KEV snapshot: {report['sources']['kev']['state']}; "
           f"EPSS snapshot: {report['sources']['epss']['state']}; "
           f"coverage: {report['sources']['coverage']['state']}.", file=out)
+    print_impact(report, out)
     print_coverage_gaps(report, out)
     print_suppression_review(report, out)
     print_protected_image_findings(report, out)
@@ -901,6 +986,22 @@ def no_fix_card_key(group, history_state):
             history_state, tuple(group["verification_steps"]), evidence)
 
 
+def image_copy(row):
+    """Comparable copy coordinates, without conflating different scanner or path evidence."""
+    if (row["remediation_surface"] not in {"container_image_build", "ecr_image_build"}
+            or row["remediation_evidence"]["basis"] not in BOUND_BASES or "unverified_resource" in row):
+        return None
+    if any(not value or value.lower() in UNKNOWN_VALUE for value in
+           (row["package"], row["manager"], row["arch"], row["reported_version"], row["advisory"])):
+        return None
+    if (row["path"] is not None and not file_locator_parts(row["path"])
+            or row["epoch"] is not None and type(row["epoch"]) is not int
+            or row["release"] is not None and not isinstance(row["release"], str)):
+        return None
+    return (row["scanner"], row["package"], row["manager"], row["arch"], row["epoch"], row["reported_version"],
+            row["release"], row["path"], row["evidence_kind"], row.get("source_layer_hash"), row.get("affected_cpe"))
+
+
 def patch_card_key(group, history_state):
     """Only compare reports for one OS package on one digest, never a whole build target."""
     separate = ("action", group["id"])
@@ -909,24 +1010,35 @@ def patch_card_key(group, history_state):
     copies = set()
     workloads = set()
     for row in group["evidence"]:
-        if row["remediation_surface"] not in {"container_image_build", "ecr_image_build"} or "unverified_resource" in row:
+        copy = image_copy(row)
+        if not copy or (row["evidence_kind"] != "os_database"
+                        and not (row["scanner"] == "inspector" and row["manager"] == "OS")):
             return separate
-        if row["evidence_kind"] != "os_database" and not (row["scanner"] == "inspector" and row["manager"] == "OS"):
-            return separate
-        if any(not value or value.lower() in UNKNOWN_VALUE for value in
-               (row["package"], row["manager"], row["arch"], row["reported_version"], row["advisory"])):
-            return separate
-        if (row["path"] is not None and not file_locator_parts(row["path"])
-                or row["epoch"] is not None and type(row["epoch"]) is not int
-                or row["release"] is not None and not isinstance(row["release"], str)):
-            return separate
-        copies.add((row["scanner"], asset_key(row["asset"]), row["package"], row["manager"], row["arch"],
-                    row["epoch"], row["reported_version"], row["release"], row["path"], row["evidence_kind"],
-                    row.get("source_layer_hash"), row.get("affected_cpe")))
+        copies.add((asset_key(row["asset"]), copy))
         workloads.add((row["workload"], row["owner"], row["change_target"], row.get("image_identity_basis")))
     if len(copies) != 1:
         return separate
     return ("image_package", copies.pop(), frozenset(workloads), history_state)
+
+
+def unmatched_patch_key(group, history_state):
+    """Match a candidate, not a build. A stale, inferred or inactive mapping is not a missing mapping."""
+    if group["assets"] != 1 or group["owner"] or group["change_target"]:
+        return None
+    evidence = set()
+    for row in group["evidence"]:
+        if (row["context_state"] != "missing" or row["workload"] or row["workload_live_confirmed"]
+                or row.get("image_identity_basis") or "fix_observation" in row):
+            return None
+        copy = image_copy(row)
+        if not copy:
+            return None
+        asset = row["asset"]
+        evidence.add((asset["kind"], asset["account"], asset["region"], copy, row["remediation_evidence"]["basis"],
+                      row["severity"], row["priority"], row["kev"], tuple(row["reasons"]), row["asset_live_positive"],
+                      tuple(package_guidance(row))))
+    return (group["fixed_version"], group["priority"], history_state, group["overdue_findings"],
+            group["sla_unknown_age_findings"], tuple(group["verification_steps"]), frozenset(evidence))
 
 
 def brief_card(siblings):
@@ -939,7 +1051,10 @@ def brief_card(siblings):
     findings = {row["finding_ref"]: row for row in rows}
     age = age_summary(findings.values(), first["overdue_findings"] is not None)
     sla = age.get("sla", {})
-    return dict(first, fixed_version=None, multiple_fixes=True, evidence=rows, findings=len(findings),
+    assets = {asset_key(row["asset"]) for row in rows}
+    multiple_fixes = len(assets) == 1
+    return dict(first, fixed_version=None if multiple_fixes else first["fixed_version"],
+                multiple_fixes=multiple_fixes, evidence=rows, findings=len(findings), assets=len(assets),
                 overdue_findings=sla.get("overdue_findings"), sla_unknown_age_findings=sla.get("unknown_age_findings"),
                 verification_steps=verification_steps(rows))
 
@@ -982,7 +1097,19 @@ def brief_card_sets(queue, history):
         state = history.get(group["id"], {}).get("state")
         key = patch_card_key(group, state) if group["action"] == "PATCH" else no_fix_card_key(group, state)
         cards.setdefault(key, []).append(group)
-    return list(cards.values())
+    # Keep a multi-fix card intact. Only pool single candidates after that first pass.
+    combined, result = {}, []
+    for siblings in cards.values():
+        group = siblings[0]
+        if len(siblings) == 1 and group["action"] == "PATCH":
+            key = unmatched_patch_key(group, history.get(group["id"], {}).get("state"))
+            if key is not None:
+                if key in combined:
+                    combined[key].append(group)
+                    continue
+                combined[key] = siblings
+        result.append(siblings)
+    return result
 
 
 def action_scope_keys(group):
@@ -991,27 +1118,35 @@ def action_scope_keys(group):
 
 
 def brief_sections(card_sets, inventory):
-    """Stable partition of display cards only. Never change a priority or drop an action."""
-    primary, inferred, unconfirmed = [], [], []
-    if inventory != "provided":
-        return [(None, card_sets)]
+    """Urgency wins before either the deployment partition or the card limit."""
+    now, next_up, primary, inferred, unconfirmed = [], [], [], [], []
     for siblings in card_sets:
-        # Card keys preserve workload evidence. Mixed groups stay with their strongest match.
-        rows = siblings[0]["evidence"]
-        if any(row["asset"]["kind"] not in {ECR, "CONTAINER_IMAGE"} or
-               (row["workload_live_confirmed"] and row.get("image_identity_basis") != "platform_child")
-               for row in rows):
+        first = siblings[0]
+        if first["priority"] == P0:
+            now.append(siblings)
+        elif first["priority"] == P1:
+            next_up.append(siblings)
+        elif inventory != "provided" or any(
+            row["asset"]["kind"] not in IMAGE_KINDS or observed(row) for row in first["evidence"]
+        ):
             primary.append(siblings)
-        elif any(row["workload_live_confirmed"] for row in rows):
+        elif any(row["workload_live_confirmed"] for row in first["evidence"]):
             inferred.append(siblings)
         else:
             unconfirmed.append(siblings)
-    return [(None, primary), ("Images with only platform-inferred matches", inferred),
+    return [(None, now + next_up), (None, primary), ("Images with only platform-inferred matches", inferred),
             ("Images without a confirmed workload", unconfirmed)]
 
 
 def print_image_summary(sections, limit, stream):
-    """Count changes, not cards. Flag urgent items even if none of their cards fit."""
+    """Count changes separately from cards, including urgent cards outside the cutoff."""
+    omitted = sections[0][1][limit:]
+    if omitted:
+        urgent = [group for siblings in omitted for group in siblings if group["priority"] in {P0, P1}]
+        tiers = Counter(group["priority"] for group in urgent)
+        ids = sample_labels(group["id"] for group in urgent)
+        print(f"Urgent changes beyond the card limit: {tiers[P0]} P0, {tiers[P1]} P1. "
+              f"Check these action IDs in private JSON: {ids}.", file=stream)
     for title, section in sections:
         shown = min(limit, len(section))
         limit -= shown
@@ -1020,11 +1155,7 @@ def print_image_summary(sections, limit, stream):
         changes = sum(map(len, section))
         noun = "change" if changes == 1 else "changes"
         unit = "card" if len(section) == 1 else "cards"
-        print(f"{title}: {changes} proposed {noun}. Showing {shown} of {len(section)} {unit}.", file=stream)
-        urgent = [group["id"] for siblings in section for group in siblings if group["priority"] in {P0, P1}]
-        if urgent:
-            print(f"  Urgent (P0/P1): {len(urgent)}. Check these action IDs in private JSON: "
-                  f"{sample_labels(urgent)}.", file=stream)
+        print(f"{title} (P2/P3): {changes} proposed {noun}. Showing {shown} of {len(section)} {unit}.", file=stream)
 
 
 def brief(report, stream):
@@ -1055,6 +1186,7 @@ def brief(report, stream):
           f"Findings per proposed change: {ratio}.", file=stream)
     if actions > 1:
         print(FINDING_OVERLAP_NOTE, file=stream)
+    print_impact(report, stream)
     suppressed = report["diagnostics"].get("excluded_suppressed", 0)
     print(f"Suppressed finding records excluded from these inputs: {suppressed}.", file=stream)
     if suppressed:
@@ -1097,7 +1229,12 @@ def brief(report, stream):
         else:
             action = "Verify whether a fixed version applies"
         print(f"\n{TIMING[group['priority']]} | {package} (reported {version})", file=stream)
-        print(f"  {coverage_label(group)}", file=stream)
+        pooled = group["action"] == "PATCH" and len(siblings) > 1 and not multiple_fixes
+        if pooled:
+            print(f"  {coverage_label(group, 'image')}. Same candidate, separate changes. "
+                  "No shared change target was established.", file=stream)
+        else:
+            print(f"  {coverage_label(group)}", file=stream)
         if change := activity.get(group["id"]):
             print("  Since prior capture: " + change["state"].replace("_", " ") + ".", file=stream)
         print(f"  Next step: {action}.", file=stream)
@@ -1107,7 +1244,7 @@ def brief(report, stream):
         elif group["action"] != "PATCH":
             print(f"  Advisory: {terminal(group['advisories'][0], limit=None)}", file=stream)
         if group.get("overdue_findings"):
-            unit = "card" if multiple_fixes else "change"
+            unit = "card" if multiple_fixes or pooled else "change"
             print(f"  Findings past your SLA in this {unit}: {group['overdue_findings']}", file=stream)
         if unknown := group.get("sla_unknown_age_findings"):
             noun = "finding" if unknown == 1 else "findings"
@@ -1126,6 +1263,12 @@ def brief(report, stream):
                 print(f"  Verify: {step}", file=stream)
         if multiple_fixes:
             continue  # Each fixed version above carries its own action ID.
+        if pooled:
+            ids = ", ".join(item["id"] for item in siblings[:BRIEF_FIX_LIMIT])
+            more = len(siblings) - BRIEF_FIX_LIMIT
+            suffix = f" (+{more} more in private JSON)" if more > 0 else ""
+            print(f"  Action IDs: {ids}{suffix}", file=stream)
+            continue
         if len(siblings) > 1:
             shown_scopes = action_scope_keys(group)
             other_scopes = set().union(*(action_scope_keys(sibling) for sibling in siblings[1:]))
@@ -1144,7 +1287,7 @@ def render(report, format_, stream, *, route_filter=None):
     elif format_ == "snapshot-json":
         json.dump(report["finding_snapshot"], stream, separators=(",", ":"), allow_nan=False)
         stream.write("\n")
-    elif format_ in {"markdown", "csv", "csv-detail"}:
+    elif format_ in {"markdown", "csv", "csv-detail", "summary-csv"}:
         handoff(report, format_, stream, route_filter)
     else:
         payload = report if format_ == "json" else metrics(report)

@@ -132,9 +132,10 @@ class EcrEvidenceTests(unittest.TestCase):
                 self.assertNotIn("keep-prod", out.read_text())
                 self.assertEqual(result.stdout, "")
                 self.assertEqual(out.stat().st_mode & 0o777, 0o600)
-        for fmt in ("brief", "text", "metrics-jsonl", "csv"):
+        for fmt in ("brief", "text", "markdown", "csv", "metrics-jsonl", "csv-detail", "summary-csv"):
             with self.subTest(rejected_format=fmt):
-                suffix = ["--output", str(self.path.with_name("rejected"))] if fmt in ("metrics-jsonl", "csv") else []
+                suffix = ["--output", str(self.path.with_name("rejected"))] if fmt in (
+                    "metrics-jsonl", "csv-detail", "summary-csv") else []
                 result = subprocess.run(command + ["--format", fmt, *suffix], cwd=ROOT,
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 2)

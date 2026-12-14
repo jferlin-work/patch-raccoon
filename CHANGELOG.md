@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+- Put P0 and P1 first in the private brief, report urgent overflow and show identical unrouted patch candidates across unmatched images on one card without merging actions.
+- Summarize impact by repository or host group and the largest grouped patches on observed workloads in brief, text and a separate [summary CSV](docs/outputs.md#what-is-affected-and-which-patches-cover-the-most).
+- Allow protected-image KEV counts in private Markdown and flat CSV, restricted to selected actions. Without ECR evidence the CSV header is unchanged.
+
 - Refuse oversized [Inspector and workload expansions](docs/inputs.md#processing-limits) instead of producing a partial queue. Keep private command-line errors on one printable line and preserve generic gate and metrics input errors.
 
-- Give confirmed deployments room in the [private brief](docs/outputs.md#first-view). Separate inferred and unconfirmed images before the card limit and flag urgent changes even when their cards do not fit. Count repeated checks, including image kernel checks, once in the header.
+- Give confirmed deployments room in the [private brief](docs/outputs.md#first-view). Separate inferred and unconfirmed P2/P3 images before the card limit. Count repeated checks, including image kernel checks, once in the header.
 - Show compatible OS package copies with several scanner-reported fixes on one card. Keep advisory-specific versions and separate machine-readable actions; do not assume one version fixes every advisory.
 
 - Surface protected-image known-exploited findings in private brief and text reports with counts and bounded action IDs. Keep full metadata in JSON.

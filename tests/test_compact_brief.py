@@ -23,7 +23,7 @@ class CompactBriefTests(unittest.TestCase):
             report = json.loads(cli(*args, *suffix, "--format", "json").stdout)
             return path.read_text(), report
 
-    def test_inventory_gives_live_work_cards_first_but_keeps_unmatched_urgency_visible(self):
+    def test_urgent_unmatched_card_precedes_nonurgent_live_work_before_cutoff(self):
         rows = [finding(i, ARCHIVE, kind=ECR, package="unmatched", advisory=cve(i))
                 for i in (20, 21, 22, 23)]
         rows.append(finding(1, WEB, kind=ECR, package="live", severity="HIGH"))
@@ -35,18 +35,17 @@ class CompactBriefTests(unittest.TestCase):
         self.assertEqual((unmatched["priority"], unmatched["findings"]), ("P1_NEXT", 4))
         self.assertEqual(live["priority"], "P2_VERIFY")
         intro, card = brief.strip().split("\n\n")
-        self.assertIn("Images without a confirmed workload: 1 proposed change. Showing 0 of 1 card.", intro)
-        self.assertIn("Urgent (P0/P1): 1.", intro)
-        self.assertIn(unmatched["id"], intro)
-        self.assertIn(live["id"], card)
-        self.assertNotIn("| unmatched ", card)
+        self.assertNotIn("Urgent changes beyond", intro)
+        self.assertIn(unmatched["id"], card)
+        self.assertNotIn(live["id"], card)
+        self.assertIn("| unmatched ", card)
         complete, full_report = self.run_files(inputs, args)
         self.assertEqual(report["queue"], full_report["queue"])
         _, first, second = complete.strip().split("\n\n")
-        self.assertIn("Review (P2) | live ", first)
-        self.assertIn("Images without a confirmed workload:", second)
-        self.assertIn("Next (P1) | unmatched ", second)
-        self.assertIn("[inventory missing]", second)
+        self.assertIn("Next (P1) | unmatched ", first)
+        self.assertIn("[inventory missing]", first)
+        self.assertIn("Review (P2) | live ", second)
+        self.assertIn("demo-service", second)
         self.assertNotIn("retired", complete.lower())
 
     def test_empty_inventory_is_not_an_absent_inventory(self):
@@ -63,7 +62,7 @@ class CompactBriefTests(unittest.TestCase):
         inventory = [target(WEB, "former", kind=ECR, observed_at=STALE),
                      target(ARCHIVE, "inactive", kind=ECR, deployed=False)]
         brief, _ = self.run_files({"findings": {"findings": rows}, "workloads": {"workloads": inventory}})
-        self.assertIn("Images without a confirmed workload: 3 proposed changes.", brief)
+        self.assertIn("Images without a confirmed workload (P2/P3): 3 proposed changes.", brief)
         for reason in ("inventory missing", "inventory stale", "deployment inactive"):
             self.assertIn(f"[{reason}]", brief)
 
@@ -228,7 +227,7 @@ class CompactBriefTests(unittest.TestCase):
         })
         self.assertEqual(brief.count("The child digest was inferred"), 1)
         self.assertEqual(brief.count("Package execution is unconfirmed."), 1)
-        self.assertIn("Images with only platform-inferred matches: 2 proposed changes.", brief)
+        self.assertIn("Images with only platform-inferred matches (P2/P3): 2 proposed changes.", brief)
         self.assertNotIn("Images without a confirmed workload:", brief)
         self.assertIn("platform-inferred digest (2 cards)", brief)
         self.assertIn("package execution (2 cards)", brief)
@@ -239,8 +238,8 @@ class CompactBriefTests(unittest.TestCase):
         self.assertTrue(all(row["image_identity_basis"] == "platform_child"
                             for group in report["queue"] for row in group["evidence"]))
 
-        # A low-severity observed image gets the first slot, but the other two sections
-        # still report urgent changes. An inferred digest is different from no match.
+        # Inferred and unmatched urgent changes both precede a lower tier observed deployment.
+        # Even a one-card limit must surface an omitted urgent ID.
         missing = "unknown@sha256:" + "e" * 64
         three = [finding(1, ARCHIVE, kind=ECR, package="observed", severity="LOW"),
                  finding(20, WEB, kind=ECR, package="possible"),
@@ -252,14 +251,17 @@ class CompactBriefTests(unittest.TestCase):
         body, report = self.run_files(inputs, args)
         self.assertEqual([g["priority"] for g in report["queue"]], ["P1_NEXT", "P1_NEXT", "P3_PLAN"])
         intro, first, second, third = body.strip().split("\n\n")
-        self.assertIn("Plan (P3) | observed", first)
-        self.assertIn("Next (P1) | possible", second)
-        self.assertIn("Next (P1) | unknown", third)
-        self.assertEqual(intro.count("Urgent (P0/P1): 1."), 2)
+        self.assertIn("Next (P1) | possible", first)
+        self.assertIn("[platform-inferred digest]", first)
+        self.assertIn("Next (P1) | unknown", second)
+        self.assertIn("[inventory missing]", second)
+        self.assertIn("Plan (P3) | observed", third)
+        self.assertNotIn("Urgent changes beyond", intro)
         limited, _ = self.run_files(inputs, (*args, "--top", "1"))
-        self.assertEqual(limited.count("Showing 0 of 1 card."), 2)
-        self.assertEqual(limited.count("Urgent (P0/P1): 1."), 2)
-        self.assertIn("Plan (P3) | observed", limited)
+        self.assertIn("Urgent changes beyond the card limit: 0 P0, 1 P1.", limited)
+        self.assertIn(report["queue"][1]["id"], limited)
+        self.assertIn("Next (P1) | possible", limited)
+        self.assertNotIn("Plan (P3) | observed", limited)
 
     def test_no_fix_duplicate_cards_preserve_sla_and_action_history_differences(self):
         from copy import deepcopy
