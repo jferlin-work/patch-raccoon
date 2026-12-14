@@ -61,3 +61,5 @@ receipt. Capture filters and scope must be identical, and both must permit ACTIV
 A missing or suppressed finding never implies remediation. Explicit CLOSED alone is held
 because Inspector can close findings after scan eligibility expires. This command never
 writes issues, comments, or closures.
+
+A scoped, resolved group can enter [explicit private GitHub approval and delivery](group-ticket-apply.md). No unrouted, default-owner or non-GitHub group can be sent through that command.

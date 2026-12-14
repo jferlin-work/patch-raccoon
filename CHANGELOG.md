@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add [explicitly approved grouped private GitHub delivery](docs/group-ticket-apply.md), including verified repository identity, per-request receipts, and manual reconciliation. Unrouted drafts and all grouped GitLab/Jira destinations remain preview-only.
+
 - Add an [offline grouped ticket review](docs/ticket-planning.md) with exact routing, priority and issue limits, dated exception reviews, and opt-in retirement drafts. This does not send tickets or infer closure from a scanner lifecycle status.
 
 - Add read-only connection checks for self-managed GitLab and Jira Server/Data Center. Keep Jira and GitLab elevated detail in preview unless audience authorization can be verified; keep exact decision fingerprints private.

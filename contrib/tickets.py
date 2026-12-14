@@ -117,21 +117,77 @@ def ledger(dest):
         with closing(sqlite3.connect(root / (stem + ".sqlite3"))) as db:
             db.row_factory = sqlite3.Row
             db.execute("CREATE TABLE IF NOT EXISTS project (id TEXT PRIMARY KEY)")
+            db.execute("CREATE TABLE IF NOT EXISTS provider_identity (kind TEXT PRIMARY KEY)")
             db.execute("""CREATE TABLE IF NOT EXISTS actions (
                 action TEXT PRIMARY KEY, remote TEXT, sent TEXT, pending TEXT, receipt TEXT, observed TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS grouped_members (
+                action TEXT PRIMARY KEY, group_id TEXT NOT NULL)""")
             yield db
 
 
-def bind_project(db, api):
+def check_prior_github_ledger(root, locator, project_id):
+    # Older databases only stored a numeric ID. A matching ID in ANY other
+    # locator's ledger is ambiguous; never adopt it or create a second ledger.
+    present = digest(locator) + ".sqlite3"
+    candidates = [path for path in root.glob("*.sqlite3") if re.fullmatch(r"[a-f0-9]{64}\.sqlite3", path.name)
+                  and path.name != present]
+    if len(candidates) > 128:
+        raise DeliveryError("Too many prior ticket ledgers to reconcile automatically.")
+    for path in candidates:
+        if path.is_symlink() or not path.is_file():
+            raise DeliveryError("A prior ticket ledger is not a verified regular file.")
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=0)) as old:
+            has_provider = old.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='provider_identity'").fetchone()
+            if has_provider:
+                explicit = old.execute("SELECT kind FROM provider_identity").fetchall()
+                if len(explicit) == 1 and explicit[0][0] in {"gitlab", "jira"}:
+                    continue  # Explicit upgraded non-GitHub IDs are in a different namespace.
+            has_project = old.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project'").fetchone()
+            if has_project and old.execute("SELECT 1 FROM project WHERE id=?", (project_id,)).fetchone():
+                raise DeliveryError("An older ledger uses this immutable project ID at another locator. Review state first.")
+
+
+def pin_github_locator(api):
+    # The locator-specific lock alone cannot serialize a repository rename. This
+    # registry serializes by immutable host/project ID before either writer can send.
+    index = private_directory(create=False) / "ticket-state" / "github-locators.sqlite3"
+    if index.is_symlink():
+        raise DeliveryError("GitHub repository identity state must be a local regular file.")
+    with closing(sqlite3.connect(index, timeout=0)) as guard:
+        guard.execute("BEGIN IMMEDIATE")
+        guard.execute("""CREATE TABLE IF NOT EXISTS github_locator (
+            project_id TEXT PRIMARY KEY, locator TEXT NOT NULL)""")
+        locator = target_name(api.dest).casefold()
+        current = guard.execute("SELECT locator FROM github_locator WHERE project_id=?", (api.project_id,)).fetchone()
+        if current and current[0] != locator:
+            raise DeliveryError("Immutable GitHub repository is bound to another locator. Review its private state first.")
+        if not current:
+            check_prior_github_ledger(index.parent, locator, api.project_id)
+        guard.execute("INSERT OR IGNORE INTO github_locator VALUES (?,?)", (api.project_id, locator))
+        guard.commit()
+
+
+def bind_project(db, api, *, expected=None):
     api.preflight()
+    if expected is not None and expected != api.project_id:
+        raise DeliveryError("The approved immutable destination identity does not match.")
     previous = db.execute("SELECT id FROM project").fetchone()
     if previous and previous["id"] != api.project_id:
         raise DeliveryError("Destination identity changed. Review its private ledger before proceeding.")
+    kind = api.dest["type"]
+    providers = db.execute("SELECT kind FROM provider_identity").fetchall()
+    if providers and (len(providers) != 1 or providers[0]["kind"] != kind):
+        raise DeliveryError("Destination provider changed. Review its private ledger before proceeding.")
+    if kind == "github":
+        pin_github_locator(api)
     with db:
         db.execute("INSERT OR IGNORE INTO project VALUES (?)", (api.project_id,))
+        db.execute("INSERT OR IGNORE INTO provider_identity VALUES (?)", (kind,))
 
 
 def deliver_action(db, api, a, stamp):
+    if db.execute("SELECT 1 FROM grouped_members WHERE action=?", (a["id"],)).fetchone():
+        raise DeliveryError("Action already belongs to a grouped issue; use its approved group workflow.")
     title, body, marker, version = observation(api.dest, a)
     row = db.execute("SELECT * FROM actions WHERE action=?", (a["id"],)).fetchone()
     if row and row["pending"]:
