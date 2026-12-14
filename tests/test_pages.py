@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from make_demo import HOST_1, REGION, T, finding
 from patchqueue.__main__ import main
@@ -61,6 +62,18 @@ class CaptureTests(unittest.TestCase):
         d = json.loads(out)["diagnostics"]
         self.assertEqual([d[k] for k in ("capture_pages_verified", "capture_distinct_findings",
                                          "distinct_findings_ranked", "evidence_rows")], [2, 2, 1, 2])
+
+    def test_pair_budget_does_not_reset_between_verified_pages(self):
+        self.write([{"findings": [finding(1, HOST_1)], "nextToken": "opaque"},
+                    {"findings": [finding(2, HOST_1)]}])
+        self.output.write_text("previous")
+        with patch("patchqueue.adapters.MAX_INSPECTOR_PAIRS", 1):
+            code, out, err = self.capture("--output", str(self.output))
+        self.assertEqual((code, out, self.output.read_text()), (2, "", "previous"))
+        self.assertIn("resource-package pairs", err)
+        with patch("patchqueue.adapters.MAX_INSPECTOR_PAIRS", 2):
+            code, out, err = self.capture("--expect-total", "2")
+        self.assertEqual((code, err, json.loads(out)["diagnostics"]["evidence_rows"]), (0, "", 2))
 
     def test_count_mismatch_keeps_last_good_queue_and_metrics_channel_clean(self):
         self.write([{"findings": [finding(1, HOST_1)]}])

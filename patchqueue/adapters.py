@@ -17,6 +17,8 @@ from .inputs import (
 )
 
 SEVERITIES = {"UNTRIAGED": 0, "INFORMATIONAL": 1, "LOW": 2, "MEDIUM": 3, "HIGH": 4, "CRITICAL": 5}
+MAX_PAIRS_PER_FINDING = 4_096
+MAX_INSPECTOR_PAIRS = 150_000
 PORTABLE_FORMAT = "patch-raccoon/v1"
 GCP_SOURCE = "google-artifact-analysis"
 UNAVAILABLE_FIX = {"notavailable", "not_available", "not available"}
@@ -277,7 +279,8 @@ def build_copy_architectures(asset, image, resource, finding, raw):
     return None
 
 
-def inspector_records(exports, diagnostics, now, max_age, retirement=None, suppressed=None):
+def inspector_records(exports, diagnostics, now, max_age, retirement=None, suppressed=None, *, prior_pairs=0):
+    pairs = prior_pairs
     for item in inspector_snapshot(exports, diagnostics):
         ref = item["findingArn"]
         status = enum(item.get("status"), {"ACTIVE", "CLOSED", "SUPPRESSED"}, f"{ref}: status")
@@ -298,16 +301,41 @@ def inspector_records(exports, diagnostics, now, max_age, retirement=None, suppr
             else:
                 diagnostics["excluded_other_finding_type"] += 1
             continue
-        resources = list(rows(item.get("resources"), f"{ref}: resources"))
-        if not resources:
+        if item.get("resources") == []:
             raise InputError(f"{ref}: no impacted resources")
-        for resource in resources:
+        resources = []
+        for resource in rows(item.get("resources"), f"{ref}: resources"):
             if not isinstance(resource.get("type"), str) or resource["type"] not in AWS_TYPES:
                 diagnostics["excluded_resource_type"] += 1
                 key = ("excluded_lambda_package_resource" if resource.get("type") == "AWS_LAMBDA_FUNCTION"
                        else "excluded_other_package_resource")
                 diagnostics[key] += 1
                 continue
+            if len(resources) >= MAX_PAIRS_PER_FINDING:
+                raise InputError(f"Inspector finding exceeds {MAX_PAIRS_PER_FINDING} supported resources")
+            resources.append(resource)
+        if not resources:
+            continue
+
+        # Check the entire Cartesian product before copying packages or yielding a record.
+        vuln = obj(item.get("packageVulnerabilityDetails"), f"{ref}: vulnerability details")
+        packages = vuln.get("vulnerablePackages")
+        if not isinstance(packages, list):
+            raise InputError(f"{ref}: vulnerablePackages: expected an array")
+        if not packages:
+            raise InputError(f"{ref}: no vulnerable package records")
+        size = len(resources) * len(packages)
+        if size > MAX_PAIRS_PER_FINDING:
+            raise InputError(f"Inspector finding exceeds {MAX_PAIRS_PER_FINDING} resource-package pairs")
+        pairs += size
+        if pairs > MAX_INSPECTOR_PAIRS:
+            raise InputError(f"Inspector run exceeds {MAX_INSPECTOR_PAIRS} resource-package pairs; narrow the scope")
+        severity = enum(item.get("severity"), SEVERITIES, f"{ref}: severity")
+        score = number(item.get("inspectorScore"), 0, 10, "finding.inspectorScore")
+        epss = number(obj(item.get("epss") or {}, "finding.epss").get("score"), 0, 1, "finding.epss")
+        advisory = string(vuln.get("vulnerabilityId"), f"{ref}: vulnerabilityId").upper()
+        first_observed = optional_time(item.get("firstObservedAt"), "finding.firstObservedAt")
+        for resource in resources:
             asset, image, exact = resource_asset(item, resource)
             unverified = None
             if not exact:
@@ -320,16 +348,7 @@ def inspector_records(exports, diagnostics, now, max_age, retirement=None, suppr
                 image_id = details.get("imageId") if isinstance(details, dict) else None
                 if isinstance(image_id, str) and re.fullmatch(r"ami-(?:[0-9a-f]{8}|[0-9a-f]{17})", image_id):
                     launch_ami = image_id
-            severity = enum(item.get("severity"), SEVERITIES, f"{ref}: severity")
-            score = number(item.get("inspectorScore"), 0, 10, "finding.inspectorScore")
-            epss = number(obj(item.get("epss") or {}, "finding.epss").get("score"), 0, 1, "finding.epss")
-            vuln = obj(item.get("packageVulnerabilityDetails"), f"{ref}: vulnerability details")
-            advisory = string(vuln.get("vulnerabilityId"), f"{ref}: vulnerabilityId").upper()
-            first_observed = optional_time(item.get("firstObservedAt"), "finding.firstObservedAt")
-            packages = list(rows(vuln.get("vulnerablePackages"), f"{ref}: vulnerablePackages"))
-            if not packages:
-                raise InputError(f"{ref}: no vulnerable package records")
-            for raw in packages:
+            for raw in rows(packages, f"{ref}: vulnerablePackages"):
                 fixed = raw.get("fixedInVersion")
                 reported_fix = fix(fixed)
                 unavailable = no_fix_hint(fixed, item.get("fixAvailable"))
@@ -598,6 +617,7 @@ def read_records(paths, now, runtime_hours, timings=None, snapshot=None, retirem
             page_count += 1
             records.extend(inspector_records(
                 [(path, {"findings": findings})], diagnostics, now, timedelta(hours=runtime_hours), retirement, suppressed,
+                prior_pairs=len(records),
             ))
         diagnostics["capture_pages_verified"] = page_count
         diagnostics["capture_distinct_findings"] = diagnostics["input_findings"]
