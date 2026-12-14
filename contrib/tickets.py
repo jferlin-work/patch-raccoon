@@ -3,7 +3,6 @@
 from contextlib import closing, contextmanager
 from datetime import datetime, UTC
 from hashlib import sha256
-import json
 import os
 from pathlib import Path
 import re

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reuse each action’s reason text across flat CSV scope rows without changing the export. Clarify the checkout and installed-wheel commands and what `--top` limits.
+
 - Put P0 and P1 first in the private brief, report urgent overflow and show identical unrouted patch candidates across unmatched images on one card without merging actions.
 - Summarize impact by repository or host group and the largest grouped patches on observed workloads in brief, text and a separate [summary CSV](docs/outputs.md#what-is-affected-and-which-patches-cover-the-most).
 - Allow protected-image KEV counts in private Markdown and flat CSV, restricted to selected actions. Without ECR evidence the CSV header is unchanged.
