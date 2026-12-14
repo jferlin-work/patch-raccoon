@@ -110,7 +110,8 @@ class IssueAPI:
             # A named project can still allow anonymous browsing. Establish that this route denies it.
             try:
                 probe = subprocess.run(
-                    ["curl", "--disable", "--silent", "--no-location", "--max-time", "20", "--proto", "=https",
+                    ["curl", "--disable", *(["--noproxy", "*"] if self.grouped else []),
+                     "--silent", "--no-location", "--max-time", "20", "--proto", "=https",
                      "--output", os.devnull, "--write-out", "%{http_code}",
                      f"https://{self.dest['site']}/rest/api/3/project/{self.dest['key']}"],
                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=25)
@@ -128,7 +129,8 @@ class IssueAPI:
         else:
             try:
                 probe = subprocess.run(
-                    ["curl", "--disable", "--silent", "--no-location", "--max-time", "20", "--proto", "=https",
+                    ["curl", "--disable", *(["--noproxy", "*"] if self.grouped else []),
+                     "--silent", "--no-location", "--max-time", "20", "--proto", "=https",
                      "--header", "Accept: application/json", "--write-out", "\n%{http_code}",
                      f"https://{host}/rest/api/2/serverInfo"],
                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=25)

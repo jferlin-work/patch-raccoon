@@ -57,7 +57,9 @@ current confirmed private group mappings for the matching plan, excluding retire
 
 Use the configured destination selector in place of `github:example/review` in both
 commands. Verify the immutable numeric project ID and, for Jira, the configured
-issue type and security level with the destination administrator. Jira requires
+issue type and security level with the destination administrator. Jira route
+`issue_type` text is advisory; the configured `issue_type_id` controls the issue
+actually created, independently of the route text. Jira requires
 `CREATE_ISSUES` and `SET_ISSUE_SECURITY` on the bound project; a listed level
 alone is insufficient. Creation sends the configured level explicitly and checks
 it on the returned issue before recording acceptance. If a server deployment

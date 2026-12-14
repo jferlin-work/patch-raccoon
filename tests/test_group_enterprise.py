@@ -129,6 +129,23 @@ class GroupEnterpriseTests(TestCase):
                 api.preflight()
             request.assert_not_called()
 
+    def test_jira_cloud_group_probes_disable_proxies_and_redirects(self):
+        from subprocess import CompletedProcess
+
+        api = IssueAPI(JIRA, grouped=True)
+        origin = b'{"deploymentType":"Cloud","baseUrl":"https://example.atlassian.net"}\n200'
+        with patch("contrib.issue_api.subprocess.run", side_effect=[
+            CompletedProcess([], 0, origin), CompletedProcess([], 0, b"404"),
+        ]) as run:
+            api.jira_origin()
+            api.jira_visibility()
+        self.assertEqual(run.call_count, 2)
+        for call in run.call_args_list:
+            argv = call.args[0]
+            self.assertEqual(argv[:4], ["curl", "--disable", "--noproxy", "*"])
+            self.assertIn("--no-location", argv)
+            self.assertNotIn("--netrc-file", argv)
+
     def test_project_rename_holds_but_equal_id_on_other_host_is_distinct(self):
         def bind(dest):
             api = IssueAPI(dest, grouped=True)
