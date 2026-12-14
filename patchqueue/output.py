@@ -255,6 +255,11 @@ def workload_scope(group):
     return [scope for scope, _ in workload_evidence(group)]
 
 
+def scope_advisories(members):
+    # A shared patch can cover different advisories on each workload.
+    return ", ".join(sorted({row["advisory"] for row in members}))
+
+
 def component_key(row, layer):
     # One finding may contain more than one installed copy, only some of which are covered.
     fields = ("asset", "finding_ref", "advisory", "package", "reported_version", "arch",
@@ -322,7 +327,7 @@ def flat_csv(groups, stream):
                      "digest", "asset_id", "account", "region", "display_asset", "workload", "workload_status",
                      "workload_verification", "remediation_surfaces", "remediation_evidence",
                      "action_reasons", "scope_priority", "scope_reasons", "scope_diagnostic_codes",
-                     "paths", "verification_steps"))
+                     "paths", "verification_steps", "scope_advisories"))
     grouped, locations = counted_groups(groups), asset_locations(groups)
     for group in groups:
         for index, (scope, members) in enumerate(workload_evidence(group)):
@@ -344,7 +349,7 @@ def flat_csv(groups, stream):
                       surfaces, basis, ", ".join(action_reasons(group)), priority, ", ".join(action_reasons(local)),
                       ", ".join(action_diagnostics(local)),
                       " | ".join(sorted({row["path"] for row in members if row["path"]})),
-                      " | ".join(verification_steps(members)))
+                      " | ".join(verification_steps(members)), scope_advisories(members))
             writer.writerow(spreadsheet_cell(value) for value in values)
 
 
@@ -383,14 +388,13 @@ def handoff(report, format_, stream, route_filter=None):
         diagnostics = action_diagnostics(group)
         surfaces, surface_basis = action_surfaces(group)
         paths = sorted({row["path"] for row in group["evidence"] if row["path"]})
-        scope = workload_scope(group)
         rebuilds = rebuild_scope(group["evidence"], by_component)
         reported = group["evidence"][0]["reported_version"]
         if format_ == "csv-detail":
             values = (group["id"], group["priority"], group["action"], group["package"], reported,
                       group["fixed_version"], group["owner"], group["change_target"], group["evidence_kind"],
                       ", ".join(reasons), ", ".join(diagnostics), json.dumps(paths), json.dumps(scoped_assets(group)),
-                      surfaces, surface_basis, json.dumps(group["verification_steps"]), json.dumps(scope),
+                      surfaces, surface_basis, json.dumps(group["verification_steps"]), json.dumps(workload_scope(group)),
                       json.dumps(rebuilds))
             writer.writerow(spreadsheet_cell(value) for value in values)
         else:
@@ -408,7 +412,7 @@ def handoff(report, format_, stream, route_filter=None):
                 print(f"    Findings past your SLA in this change: {group['overdue_findings']}", file=stream)
             if diagnostics:
                 print(f"    Diagnostics: {', '.join(diagnostics)}", file=stream)
-            for entry in scope:
+            for entry, members in workload_evidence(group):
                 print(f"    Asset: {locations[asset_key(entry['asset'])]}", file=stream)
                 if entry["workload"] is None:
                     print(f"    Workload unconfirmed: {entry['verification']}", file=stream)
@@ -416,6 +420,8 @@ def handoff(report, format_, stream, route_filter=None):
                     print(f"    Confirmed workload: {terminal(entry['workload'], limit=None)}", file=stream)
                     if entry["verification"]:
                         print(f"    Verify: {entry['verification']}", file=stream)
+                print(f"    Scope priority: {min(row['priority'] for row in members)}", file=stream)
+                print(f"    Advisories: {terminal(scope_advisories(members), limit=None)}", file=stream)
             print_rebuilds(rebuilds, locations, stream)
             for step in group["verification_steps"]:
                 print(f"    Verify: {step}", file=stream)
@@ -533,7 +539,8 @@ def summary(report, out):
             asset = scope["asset"]
             locator = f" | {asset['kind']} {labels[asset_key(asset)]}"
             reason = brief_why(group["priority"], members)
-            print(f"  workload={name} | {scope['status']}{locator} | {reason}", file=out)
+            print(f"  workload={name} | {scope['status']}{locator} | {reason}"
+                  f" | advisories={terminal(scope_advisories(members), limit=None)}", file=out)
             if scope["verification"]:
                 print("    " + scope["verification"], file=out)
             if note := image_deployment_note(scope, members):
@@ -890,6 +897,10 @@ def brief(report, stream):
             print(f"  Advisory: {terminal(group['advisories'][0], limit=None)}", file=stream)
         if group.get("overdue_findings"):
             print(f"  Findings past your SLA in this change: {group['overdue_findings']}", file=stream)
+        if unknown := group.get("sla_unknown_age_findings"):
+            noun = "finding" if unknown == 1 else "findings"
+            print(f"  Cannot check the SLA for {unknown} {noun} with unknown age. "
+                  "Verify the scanner's first observation time.", file=stream)
         if group["change_target"]:
             print(f"  Change target: {terminal(group['change_target'], limit=None)}", file=stream)
         brief_locations(group, scopes, shared, labels_by_asset, stream)

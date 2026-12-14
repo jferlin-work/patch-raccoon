@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Preserve spaces in Trivy package paths and path-like targets. Placeholder manager or architecture values no longer support shared patches where those fields are required. [Reconcile Trivy action IDs](docs/outputs.md#reconcile-trivy-action-ids) before syncing tickets.
+
+- Show the advisory IDs for each asset and workload in developer text and Markdown. Flat CSV adds a trailing `scope_advisories` column. The legacy `csv-detail` layout is unchanged.
+
+- With an SLA policy, show each action’s count of findings with unknown age separately from confirmed overdue findings. Missing dates do not establish compliance or change priority.
+
+- Add a ranked queue and a separate workload CSV exercise to the optional blind reader trial. These are test materials, not reader results.
+
+- Withhold disputed Artifact Analysis fixes, including case variants of `PYTHON`, `GO`, `MAVEN` and `PYPI`. Preserve platform and fix evidence, and keep uncertain copies separate for verification. Reconvert old exports and check [action ID changes](docs/outputs.md#conflicting-fix-reports) before syncing tickets.
+
 - Identify the advisory on private mitigation and fix-verification cards so separate checks on the same package copy can be distinguished without opening JSON.
 
 - Keep native Trivy `os-pkgs` display banners out of package file paths when `PkgPath` is absent so OS updates preserve `change_target` and group across shared builds; unify AWS region/partition (`aws-eusc`) and GCP Artifact Registry image validation across setup, collectors and converters; support `--kev`, `--epss`, `--digest-map` and `--coverage` in saved `start.py` setups; and remove duplicate deployment-gap sentences in the private brief.

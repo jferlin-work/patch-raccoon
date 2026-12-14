@@ -35,6 +35,22 @@ Record the agreed time budget and comparable display conditions privately before
 
 Start the timer when each packet is first displayed. Record the time spent on each action until the reader gives a supported answer, identifies a missing fact, or reaches the agreed time limit. Preserve unanswered items. After recording the first pass, offer the developer report and record any revised answers separately.
 
+## Add the queue and spreadsheet exercises
+
+Use `--handoff` for the [issue 35](https://github.com/jferlin-work/patch-raccoon/issues/35) follow-up. It appends a ranked text case and a separate CSV case to the usual pair. To replay the designated candidate, run the current generator against a trusted clean checkout of the earlier CLI. The following commands use an existing local commit and leave the two checkouts separate.
+
+```sh
+mkdir -p private
+candidate=$(mktemp -d)
+git worktree add --detach "$candidate" 03b14edce2c676f3f6d1aa577b83b8a3df5fe9d8
+python3 -B -S tests/make_reader_trial.py private/handoff-pair --handoff --candidate "$candidate"
+git worktree remove "$candidate"
+```
+
+Omit `--candidate` to test the current checkout in a separate session. The generator executes the selected checkout’s CLI, including its quick start. Only run code you trust. In `assignment.json`, verify `revision` for the tested CLI and `generator_revision` for the fixtures and protocol. Preserve both with the output hashes. Check that the key matches this version before inviting a reader.
+
+Record first-pass answers for cases 01–03 before opening case 04. Both readers receive the same filtered spreadsheet for an independent case. Score it separately from the text comparison. The scorecard has one row per reader and action. Record any wrong workload, incorrect urgency or missed scope in that row. The expanded pair has 18 unscored rows and zero observations until readers respond.
+
 ## Facilitator key
 
 Before inviting a reader, compare the following expectations against the detailed report at the recorded commit. Match the text and JSON by action ID. A missing answer in the first view is a presentation finding. Preserve it in the score even when the JSON makes the answer obvious.
@@ -46,6 +62,12 @@ Before inviting a reader, compare the following expectations against the detaile
 | `amber-wheel` | Review. Installed metadata identifies the affected copy in the image used by `sample-1`. High scanner severity warrants review. Inventory is fresh, private and nonproduction, with a low EPSS score and no KEV match. High severity alone explains this review. Score identification of that reason. The feed scores and inventory fields are facilitator context. Check the candidate update and replacement digest. |
 | `fern-wheel` | Review. Installed metadata identifies the copy used by `sample-2`. With an elevated EPSS score, the missing production/nonproduction classification can change urgency. Holding everything else constant, production gives Next and nonproduction gives Plan. Credit the reader for identifying the missing production status and checking it for this workload. The forecast and alternative priorities are facilitator checks. |
 | `maple-wheel` | Put this next in line. The supplied catalog marks the advisory as known exploited. The requirements file declares a version in the image used by `sample-3`. Verify the installed copy and version before committing to a runtime patch. Deployment alone cannot establish installation or execution. |
+
+### Handoff case key
+
+- In case 03, `spruce-lib` on `river` comes first at P0. The catalog and public deployment establish urgency. No fix is reported. Check the installed copy, vendor guidance and any approved temporary protection before claiming mitigation.
+- `cedar-lib` covers two findings on two confirmed images for `lake` and `hill`. One shared change to `sample/cedar` can address both. Verify the candidate version, replacement scans and both workloads’ running digests. Confirmed deployment places it ahead of the unmatched `pine-lib` in the same P2 tier. That Critical finding still needs inventory and review. Image deployment alone leaves package execution unknown.
+- In case 04, `linden-lib` has one proposed update to 1.2.4 for `sample/grove`. The two rows share an action ID. The action is P1 because `north` is P1. The local priority for `south` is P2. Verify both replacements independently. Count the two findings and assets once from the primary row. `west` belongs to a different target and is absent from the handoff. Read the listed scope reasons as evidence. Do not require a reader to infer attributes absent from the CSV.
 
 On baseline `11a6cd0e`, the quick-start text prints each action ID and its verification steps but omits the confirmed workload name. Both Check-first cases print a combined gap-or-severity reason, and only the second adds `environment_unknown`. These are observations about the CLI output. Whether a first-time reader can explain the decisions remains open.
 

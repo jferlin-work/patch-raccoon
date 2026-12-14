@@ -8,8 +8,8 @@ import json
 
 from .package_graph import attach_graphs
 from .adapters import (
-    EVIDENCE_KINDS, INSPECTOR_MANAGER_ALIASES, SEVERITIES, UNAVAILABLE_FIX, fix_scope,
-    inspector_language_label, read_records, reconcile_fix_reports,
+    EVIDENCE_KINDS, GCP_SOURCE, INSPECTOR_MANAGER_ALIASES, SEVERITIES, UNAVAILABLE_FIX,
+    fix_scope, gcp_claim_manager, inspector_language_label, read_records, reconcile_fix_reports,
 )
 from .age import age_summary, finding_age, validate_sla
 from .inputs import EC2, ECR, InputError, coverage_snapshot, epss_snapshot, fresh, kev_snapshot, number
@@ -207,6 +207,7 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
         "declared_version": package.version if declared else None,
         "installed_version": package.version if package.evidence_kind in {"installed", "os_database"} else None,
         "fixed_version": package.fixed,
+        **({"affected_cpe": package.affected_cpe} if package.affected_cpe else {}),
         **({"fix_observation": {"reported_fixed_version": package.reported_fix,
                                 "reported_unavailable": bool(package.no_fix_hint)}}
            if package.fix_disputed else {}),
@@ -244,10 +245,14 @@ def group_key(item, manager=None):
         scope.append(item["scanner"])  # The portable adapter defines this package namespace.
     if item["evidence_kind"] != "unknown":
         scope.extend(["evidence_kind", item["evidence_kind"]])
+    if "affected_cpe" in item:
+        scope.extend(["affected_cpe", item["affected_cpe"]])
     if "fix_observation" in item:
         scope.extend(["conflicting_fix_reports", item["scanner"]])
         if "fix_scope_unverified" in item["reasons"]:
             scope.append(item["finding_ref"])
+        elif item["scanner"] == GCP_SOURCE:
+            manager = gcp_claim_manager(item["manager"])
     key = [*scope, item["action"], manager or item["manager"], *(item[field] for field in (
         "arch", "package", "epoch", "reported_version", "release", "fixed_version",
     ))]
@@ -287,6 +292,7 @@ def group_actions(items, baseline, ages, sla_enabled):
             "findings": len(arns),
             "oldest_age_days": age["oldest_age_days"],
             "overdue_findings": age["sla"]["overdue_findings"] if sla_enabled else None,
+            "sla_unknown_age_findings": age["sla"]["unknown_age_findings"] if sla_enabled else None,
             "assets": len({tuple(i["asset"].values()) for i in members}),
             "advisories": sorted({i["advisory"] for i in members}),
             "max_epss": max((i["epss"] for i in members if i["epss"] is not None), default=None),

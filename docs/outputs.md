@@ -58,6 +58,10 @@ Cross-record matching requires the same scanner, exact scoped asset, advisory, p
 
 A layer hash records build provenance. A missing layer hash on one finding does not erase a disagreement at an identified package path. OS packages need a known architecture. Recognized language managers can identify a copy by path when both omit architecture. An unverified asset or package copy cannot corroborate another finding. An internally inconsistent finding with `fix_scope_unverified` stays tied to its own reference. An omitted version or multiple candidate releases alone do not establish an availability conflict.
 
+For GCP Artifact Analysis, check the affected platform (`affected_cpe`) and any reported destination (`package_context.fixed_cpe` and `package_context.fixed_package`) in private JSON. A different platform or package cannot supply a direct version upgrade. The converter preserves a concrete but explicitly denied target as `disputed_version` alongside the no-fix marker. Review the two claims in `fix_observation`.
+
+If GCP reports opposing claims on the same image, advisory, package and version, the queue compares the available package type, architecture, CPE and path. When comparing opposing GCP claims, case differences within `PYTHON`, `GO`, `MAVEN` or `PYPI` do not separate copies. These four labels remain distinct from one another and from labels such as `PIP`. Evidence retains the original spelling. Other package types are case-sensitive. Different known values keep the decisions independent. Missing details can leave both claims plausible. Missing version labels such as `unknown`, `UNKNOWN` and `N/A` overlap one another, not concrete versions. They cannot establish an exact copy. In that case each gets its own `VERIFY_FIX` action with `fix_scope_unverified`. The raw converter supplies no architecture. Only matching, complete evidence can combine the claims into one verification. Reconvert old exports to recover platform details. The affected CPE now distinguishes action IDs, so reconcile old ticket mappings before syncing.
+
 ## Remediation surface
 
 Each private evidence row identifies the artifact or host to investigate in `remediation_surface`. The row’s `remediation_evidence.basis` records how the scanner identified it. Use the action and package evidence to decide whether to patch, mitigate, or verify a candidate fix. A surface alone never changes priority.
@@ -95,7 +99,9 @@ The private `p2_review_reasons` object counts distinct P2 actions for each reaso
 
 Each evidence row includes `first_observed_at` in UTC and `age_days` in completed 24-hour periods at the run's `--as-of` time. A missing or future first observation gives a null age. For example, run `python3 -m patchqueue --findings private/findings.json --sla critical=15,high=30 --format text` to count findings past your own limits. A finding becomes overdue strictly after its deadline, including a fraction of a day. At exactly 15 elapsed days a 15-day SLA is still within target.
 
-Private JSON reports `finding_age` across distinct ranked finding references. With `--sla`, its `sla` object counts applicable findings, applicable findings with unknown age, and confirmed overdue findings. Each action reports `oldest_age_days` across known member ages and `overdue_findings` across distinct members. One finding can contribute to more than one action. Use the report-level total to avoid double counting. A row's `sla_overdue` is null for an unconfigured severity or unknown age. When a change includes overdue findings, brief and Markdown output show its overdue count. SLA data is diagnostic and leaves priority and action IDs unchanged.
+Private JSON reports `finding_age` across distinct ranked finding references. With `--sla`, its `sla` object counts applicable findings, applicable findings with unknown age, and confirmed overdue findings. Each action reports `oldest_age_days` across known member ages. Its `overdue_findings` and `sla_unknown_age_findings` count distinct findings covered by your policy, once per action even when several workloads share it. Both counts are null without a policy. A row's `sla_overdue` is null for an unconfigured severity or unknown age. One finding can contribute to more than one action. Use the report-level total to avoid double counting.
+
+The brief flags unknown ages separately, even when no finding is confirmed overdue. Check the scanner's first observation on the asset before treating the change as within its deadline. When a change includes overdue findings, brief and Markdown output show its overdue count. SLA data is diagnostic and leaves priority and action IDs unchanged.
 
 ## Package evidence
 
@@ -117,6 +123,15 @@ A manifest can warrant a source patch. Its version may differ from the installed
 
 **Migrating private consumers from v2.** Read `reported_version` wherever you need the original scanner value. Read `installed_version` only when your consumer requires evidence of installation. Distinct kinds now form separate change groups, and recognized kinds can change action IDs and Trivy finding references. Replay the same snapshot in both versions and reconcile any open Git or Jira work before adopting a new ID. A missing old ID cannot establish that a change shipped. The aggregate JSONL contract retains its v1 fields.
 
+### Reconcile Trivy action IDs
+
+Trivy now preserves significant spaces in `PkgPath` and in `Target` when used as a file path. Placeholder manager or architecture values cannot justify grouping where those fields are required. An old action can acquire a new ID or split even if the source scan has not changed.
+
+1. Save the old action-to-ticket mapping. Run the old and new versions offline against the **same saved snapshot**, inventory, policy, reference data and as-of time. Keep both private JSON outputs and record both tool revisions.
+2. Compare evidence membership by full asset identity, advisory, package, version, manager, architecture and exact path. Check the original scan for path distinctions the older output lost. Compare workload membership separately: one finding can appear under several workloads. Count distinct action IDs, not expanded rows. Finding references can change too.
+3. Mark an action **unchanged** only when the ID and membership agree. A **rekey** is the same work under a new ID. A **split** sends an old action’s members to multiple new IDs. For example, serving two workloads from one copy does not by itself prove a split. Flag any changed or ambiguous membership for manual review.
+4. Retain the old ticket references beside the proposed mapping and review each split with the owner. A missing ID is not proof of a fix. Do not close, create or sync live tickets until the mapping has been reviewed.
+
 ## Package-location diagnostics
 
 Private `package_diagnostics` counts package observations before workload joins. Each code includes a next check. Rows with a matching observation carry `diagnostic_codes`.
@@ -132,6 +147,10 @@ These diagnostics preserve the original finding, priority and candidate version.
 ## Private Markdown and CSV handoffs
 
 Use Markdown for one section per proposed change. Use CSV for a spreadsheet: there is one row per action and scoped asset/workload, with filterable columns for asset kind, repository, short digest, full digest, workload and confirmation status. The full asset ID, account and region remain available in CSV. Paths and verification steps are readable text, not JSON in cells. The `action_priority` and `action_reasons` describe the parent change. Scope priority, reasons and verification steps describe that row only. For each action, only the first (`scope_row=primary`) row carries its `findings` and `assets` totals; other rows leave them blank. The `findings` column counts distinct scanner finding references within each action. One finding can cite multiple packages and count in several actions, so adding the column can exceed the report’s distinct finding total. Assets can overlap across actions too. Filtering spreadsheet rows can hide an action’s primary row; do not treat the filtered sum as scope coverage. Count unique action IDs, not rows, to measure changes. `grouped_changes_in_export` is export-wide metadata: read it from any row, do not sum it. Missing fields are empty, and formula-like values are neutralized.
+
+Use the advisory IDs beside each workload to check vendor guidance, especially when two actions refer to the same package and version. Developer text and Markdown show the distinct IDs for that scope. Flat CSV appends them in a comma-separated `scope_advisories` column. Readers that validate the exact header should allow this trailing column. The legacy `csv-detail` layout stays unchanged.
+
+For a shared change, the heading gives the overall priority. Markdown’s scope priority and CSV’s `scope_priority` give the highest urgency among findings on that row’s asset and workload. A single advisory can set that urgency. Use private JSON for the priority of each individual finding.
 
 To send a smaller private handoff, export one exact owner or change target at a time:
 
