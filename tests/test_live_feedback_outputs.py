@@ -6,7 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from make_demo import ACCOUNT, ARCHIVE, AS_OF, ECR, WEB, finding, target
+from make_demo import ACCOUNT, ARCHIVE, AS_OF, ECR, HOST_1, STALE, WEB, cve, finding, target
+from patchqueue import Policy, diagnose
 from test_brief import cli
 
 
@@ -117,3 +118,84 @@ class ReaderOutputTests(unittest.TestCase):
                     self.assertEqual(rows[second_account]["action_priority"], "P1_NEXT")
                     self.assertNotIn("critical_on_live_priority_workload", rows[second_account]["scope_reasons"])
                     self.assertIn("critical_on_live_priority_workload", rows[second_account]["action_reasons"])
+
+    def test_advisory_follows_the_action_even_when_no_fix_is_known(self):
+        # Two otherwise identical mitigation rows and an unverified fix on the same copy.
+        findings = [finding(i, WEB, kind=ECR, fixed="NotAvailable") for i in (1, 2)]
+        findings.append(finding(3, WEB, kind=ECR, fixed=None))
+        findings.append(finding(4, HOST_1, advisory=cve(1), fixed="NotAvailable"))
+        workloads = [target(WEB, "web", kind=ECR), target(HOST_1, "stale-host", observed_at=STALE)]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            scan, inventory, output = (root / name for name in ("scan", "inventory", "out"))
+            scan.write_text(json.dumps({"findings": findings}))
+            inventory.write_text(json.dumps({"workloads": workloads}))
+            groups = diagnose(scan, workloads=inventory, policy=Policy(AS_OF))["queue"]
+            self.assertEqual(len(groups), 4)
+            self.assertEqual({g["action"] for g in groups}, {"MITIGATE", "VERIFY_FIX"})
+
+            def export(format_):
+                cli("--findings", scan, "--workloads", inventory, "--as-of", AS_OF.isoformat(),
+                    "--format", format_, "--output", output)
+                return output.read_text()
+
+            markdown = export("markdown").split("\n## ")[1:]
+            text = [line for line in export("text").splitlines() if line.startswith("  workload=")]
+            rows = list(csv.DictReader(StringIO(export("csv"))))
+            for group, section, line, row in zip(groups, markdown, text, rows, strict=True):
+                advisory, = group["advisories"]
+                self.assertIn(group["id"], section)
+                self.assertEqual(row["action_id"], group["id"])
+                self.assertEqual(row["scope_advisories"], advisory)
+                for view in (section, line):
+                    self.assertEqual([cve(i) for i in (1, 2, 3) if cve(i) in view], [advisory])
+                    self.assertNotIn("stale-host", view)
+                if row["asset_id"] == HOST_1:
+                    self.assertEqual((row["workload_status"], row["workload"]), ("inventory_stale", ""))
+            self.assertNotIn("scope_advisories", next(csv.DictReader(StringIO(export("csv-detail")))))
+            self.assertNotIn("CVE-", export("metrics-jsonl"))
+
+    def test_shared_patch_keeps_advisories_scoped_and_deduplicated(self):
+        findings = [finding(i, WEB, kind=ECR, advisory=cve(n)) for i, n in enumerate((20, 1, 20), 1)]
+        findings.append(finding(4, ARCHIVE, kind=ECR))
+        workloads = [target(WEB, "front", kind=ECR, exposure="public", change_target="sample/base"),
+                     target(ARCHIVE, "back", kind=ECR, env="nonprod", change_target="sample/base")]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            scan, inventory, output = (root / name for name in ("scan", "inventory", "out"))
+            scan.write_text(json.dumps({"findings": findings}))
+            inventory.write_text(json.dumps({"workloads": workloads}))
+            args = ("--findings", scan, "--workloads", inventory, "--as-of", AS_OF.isoformat(),
+                    "--kev", "examples/kev.json", "--output", output)
+            cli(*args, "--format", "csv", "--handoff-target", "sample/base")
+            rows = list(csv.DictReader(StringIO(output.read_text())))
+            self.assertEqual(len({row["action_id"] for row in rows}), 1)
+            self.assertEqual({row["action_priority"] for row in rows}, {"P0_NOW"})
+            expected = {"front": ("P0_NOW", f"{cve(1)}, {cve(20)}"), "back": ("P2_VERIFY", cve(4))}
+            self.assertEqual({r["workload"]: (r["scope_priority"], r["scope_advisories"]) for r in rows}, expected)
+            cli(*args, "--format", "markdown", "--handoff-owner", "platform")
+            scopes = output.read_text().split("    Asset: ")[1:]
+            cli(*args, "--format", "text")
+            lines = [line for line in output.read_text().splitlines() if line.startswith("  workload=")]
+            for name, (tier, ids) in expected.items():
+                section, = [s for s in scopes if f"Confirmed workload: {name}" in s]
+                line, = [s for s in lines if f"workload={name}" in s]
+                self.assertIn(f"Scope priority: {tier}", section)
+                self.assertIn(f"Advisories: {ids}\n", section)
+                self.assertTrue(line.endswith(f"advisories={ids}"))
+
+    def test_advisory_values_remain_data_in_the_handoff(self):
+        advisory = '=1+1,"SAMPLE"\n## EXTRA\x1b'
+        with TemporaryDirectory() as directory:
+            scan, out = Path(directory) / "scan", Path(directory) / "out"
+            scan.write_text(json.dumps({"findings": [finding(1, WEB, kind=ECR, advisory=advisory)]}))
+            args = ("--findings", scan, "--as-of", AS_OF.isoformat(), "--output", out)
+            cli(*args, "--format", "csv")
+            row, = csv.DictReader(StringIO(out.read_text()))
+            self.assertEqual(row["scope_advisories"], "'" + advisory)
+            for format_ in ("text", "markdown"):
+                cli(*args, "--format", format_)
+                content = out.read_text()
+                self.assertIn(json.dumps(advisory)[1:-1], content)
+                self.assertNotIn("\n## EXTRA", content)
+                self.assertNotIn("\x1b", content)

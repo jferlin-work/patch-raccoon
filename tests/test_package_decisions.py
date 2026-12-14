@@ -107,6 +107,20 @@ class PackageDecisionsTest(unittest.TestCase):
                     local_two, = self.queue(rows[:1], [], source="another-sample")
                     self.assertNotEqual(local_one["id"], local_two["id"])
 
+    def test_portable_shared_target_requires_known_manager_and_architecture(self):
+        assets = [{"resource_type": "HOST", "resource_id": name} for name in ("node-a", "node-b")]
+        workloads = [{**asset, "workload": "demo", "observed_at": T,
+                      "owner": "sample", "change_target": "sample/build"} for asset in assets]
+        for manager, arch, expected in (("deb", "amd64", 1), ("deb", "unknown", 2), ("N/A", "amd64", 2)):
+            with self.subTest(manager=manager, arch=arch):
+                package = {"name": "sample", "reported_version": "1", "fixed_version": "2",
+                           "manager": manager, "arch": arch}
+                rows = [{"id": asset["resource_id"], "asset": asset, "advisory": "example",
+                         "severity": "HIGH", "package": package} for asset in assets]
+                groups = self.queue(rows, workloads, source="sample")
+                self.assertEqual(len(groups), expected)
+                self.assertEqual({g["change_target"] for g in groups}, {"sample/build" if expected == 1 else None})
+
     def test_partial_siblings_distinguish_unavailable_from_unreported(self):
         for severity, tier in (("HIGH", "P2_VERIFY"), ("LOW", "P3_PLAN")):
             for sentinel in ("NotAvailable", "NOT_AVAILABLE", "not available"):
