@@ -1,0 +1,63 @@
+# Grouped issue reviews
+
+Produce a private draft without calling a provider:
+
+```sh
+umask 077
+python3 start.py connect --source file --file examples/portable.json \
+  --target github:sample-org/review --save review-demo
+python3 start.py run review-demo
+# Use the private/run-* path from that command.
+python3 -m contrib.ticket_plan review-demo --only github:sample-org/review \
+  --queue "$RUN/queue.json" --minimum-priority P2 --cap 10 --out first
+```
+
+Read `private/ticket-review-first.json` in private storage. The draft identifies the exact
+saved destination, original action IDs, finding memberships, exception state and held counts.
+Do not publish the output. `--minimum-priority P2` permits P0 through P2, and `--cap` limits
+**draft issues**, not underlying actions. It reports all action IDs held by cap, priority or
+routing. A fresh verified change target with consistent owner, resource kind, remediation surface and action can share an issue. Otherwise,
+exact patch package, fix version, scanner/package namespace, remediation surface and evidence
+type must match. Provider scope, owner, route metadata and account/region boundaries remain
+separate. Destination casing and presentation options do not produce new group IDs.
+
+Use `--routing private/routes.json` for a matching routing preview. Unmatched, ambiguous,
+conflicting or different-destination routes are held. Tags are never treated as URLs.
+No routing file means drafts are prepared locally for the one explicitly chosen destination.
+The existing scheduled delivery workflow uses its own plan and ignores these limits;
+do not use that workflow expecting these grouped limits to apply.
+
+## Exceptions and unused artifacts
+
+For an explicitly unavailable, undisputed fix, use this operator-owned file with
+`--exceptions private/exceptions.json`:
+
+```json
+{"schema":"patch-raccoon/ticket-exceptions/v1","exceptions":[
+  {"action_id":"0123456789abcdef0123","owner":"platform","review_by":"2027-01-12T18:00:00Z"}
+]}
+```
+
+The draft reports overdue reviews separately even if held by the cap. Unknown availability
+and patchable actions do not qualify. Unmatched historical records are listed for review,
+not assumed remediated. The planner does not grant exceptions or suppress findings.
+
+`--retirement` requires an exact reviewed retirement candidate, resolved destination, workload
+inventory, and fresh same-image ECR evidence without a protection-tag match. A missing
+workload alone is insufficient. The draft supplies push and recorded pull ages, lifecycle
+state and ownership evidence. It is a review request, not a deletion recommendation.
+
+## Compare verified captures
+
+Use both full private queues and original count-verified native Inspector capture directories
+with `--previous-queue`, `--capture`, `--previous-capture`, `--previous-plan`, `--receipts`
+and `--project-id`. The receipts document uses schema
+`patch-raccoon/ticket-receipts/v1` and includes `project_id`,
+`plan_sha256` (canonical fingerprint of parsed prior plan), and `tickets`. Each
+confirmed ticket has `id`, `remote`, `delivery` (the exact 32-hex receipt),
+`state: "accepted"`, `accepted_at` and `note` (null or a previously bound
+`{id, state}` receipt). Group membership cannot be reconstructed from a legacy action
+receipt. Capture filters and scope must be identical, and both must permit ACTIVE and CLOSED.
+A missing or suppressed finding never implies remediation. Explicit CLOSED alone is held
+because Inspector can close findings after scan eligibility expires. This command never
+writes issues, comments, or closures.
