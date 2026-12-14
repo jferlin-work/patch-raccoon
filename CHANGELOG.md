@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Give confirmed deployments room in the [private brief](docs/outputs.md#first-view). Separate inferred and unconfirmed images before the card limit and flag urgent changes even when their cards do not fit. Count repeated checks, including image kernel checks, once in the header.
+- Show compatible OS package copies with several scanner-reported fixes on one card. Keep advisory-specific versions and separate machine-readable actions; do not assume one version fixes every advisory.
+
 - Surface protected-image known-exploited findings in private brief and text reports with counts and bounded action IDs. Keep full metadata in JSON.
 - Group no-fix checks only for a compatible shared inventory target and advisory. Visually combine repeated unrouted no-fix cards before the brief cutoff and pool repeated workload-evidence checks. Reconcile no-fix action IDs before ticket sync.
 

@@ -23,6 +23,72 @@ class CompactBriefTests(unittest.TestCase):
             report = json.loads(cli(*args, *suffix, "--format", "json").stdout)
             return path.read_text(), report
 
+    def test_inventory_gives_live_work_cards_first_but_keeps_unmatched_urgency_visible(self):
+        rows = [finding(i, ARCHIVE, kind=ECR, package="unmatched", advisory=cve(i))
+                for i in (20, 21, 22, 23)]
+        rows.append(finding(1, WEB, kind=ECR, package="live", severity="HIGH"))
+        inputs = {"findings": {"findings": rows},
+                  "workloads": {"workloads": [target(WEB, "demo-service", kind=ECR)]}}
+        args = ("--kev", "examples/kev.json")
+        brief, report = self.run_files(inputs, (*args, "--top", "1"))
+        unmatched, live = report["queue"]
+        self.assertEqual((unmatched["priority"], unmatched["findings"]), ("P1_NEXT", 4))
+        self.assertEqual(live["priority"], "P2_VERIFY")
+        intro, card = brief.strip().split("\n\n")
+        self.assertIn("Images without a confirmed workload: 1 proposed change. Showing 0 of 1 card.", intro)
+        self.assertIn("Urgent (P0/P1): 1.", intro)
+        self.assertIn(unmatched["id"], intro)
+        self.assertIn(live["id"], card)
+        self.assertNotIn("| unmatched ", card)
+        complete, full_report = self.run_files(inputs, args)
+        self.assertEqual(report["queue"], full_report["queue"])
+        _, first, second = complete.strip().split("\n\n")
+        self.assertIn("Review (P2) | live ", first)
+        self.assertIn("Images without a confirmed workload:", second)
+        self.assertIn("Next (P1) | unmatched ", second)
+        self.assertIn("[inventory missing]", second)
+        self.assertNotIn("retired", complete.lower())
+
+    def test_empty_inventory_is_not_an_absent_inventory(self):
+        inputs = {"findings": {"findings": [finding(1, WEB, kind=ECR)]}}
+        absent, original = self.run_files(inputs)
+        supplied, report = self.run_files({**inputs, "workloads": {"workloads": []}})
+        self.assertNotIn("Images without a confirmed workload:", absent)
+        self.assertIn("Images without a confirmed workload:", supplied)
+        self.assertEqual(original["queue"], report["queue"])
+
+    def test_unconfirmed_section_preserves_stale_inactive_and_missing_reasons(self):
+        extra = "third@sha256:" + "d" * 64
+        rows = [finding(i, image, kind=ECR) for i, image in enumerate((WEB, ARCHIVE, extra), 1)]
+        inventory = [target(WEB, "former", kind=ECR, observed_at=STALE),
+                     target(ARCHIVE, "inactive", kind=ECR, deployed=False)]
+        brief, _ = self.run_files({"findings": {"findings": rows}, "workloads": {"workloads": inventory}})
+        self.assertIn("Images without a confirmed workload: 3 proposed changes.", brief)
+        for reason in ("inventory missing", "inventory stale", "deployment inactive"):
+            self.assertIn(f"[{reason}]", brief)
+
+    def test_kernel_checks_are_counted_per_displayed_card_not_suppressed(self):
+        rows = [finding(i, WEB, kind=ECR, package=name, severity="CRITICAL")
+                for i, name in enumerate(("kernel-headers", "linux", "unrelated"), 1)]
+        inputs = {"findings": {"findings": rows},
+                  "workloads": {"workloads": [target(WEB, "demo-service", kind=ECR)]}}
+        brief, report = self.run_files(inputs)
+        intro, *cards = brief.strip().split("\n\n")
+        self.assertEqual(brief.count("image headers or a shipped package"), 1)
+        self.assertIn("image kernel packages (2 cards)", intro)
+        self.assertIn("check the host kernel separately", intro)
+        self.assertIn("image rebuild (3 cards)", intro)
+        self.assertEqual(len(cards), 3)
+        for card, group in zip(cards, report["queue"], strict=True):
+            self.assertIn(group["id"], card)
+            self.assertIn("Next (P1)", card)
+            self.assertNotIn("Shared checks:", card)
+            self.assertNotIn("image headers", card)
+            self.assertEqual(any("image headers" in step for step in group["verification_steps"]),
+                             group["package"] != "unrelated")
+        single, _ = self.run_files({"findings": {"findings": rows[:1]}})
+        self.assertIn("Verify: Verify whether this finding concerns image headers", single)
+
     def test_sixty_workloads_one_image_one_card_and_each_warning_once(self):
         repo, child = WEB.split("@")
         index = "sha256:" + "c" * 64
@@ -69,7 +135,7 @@ class CompactBriefTests(unittest.TestCase):
         self.assertFalse(any(row["workload_live_confirmed"] for g in report["queue"] for row in g["evidence"]))
         self.assertEqual(brief.count("Image usage alone cannot identify the running workload."), 1)
         self.assertEqual(brief.count("Check build lineage for copies without a verified base build."), 1)
-        self.assertIn("base lineage (2 changes)", brief)
+        self.assertIn("base lineage (2 cards)", brief)
         self.assertNotIn("Base build for ", brief)
         self.assertNotIn("Deployed on ", brief)
         self.assertEqual(brief.count("Workload unconfirmed"), 2)
@@ -131,6 +197,8 @@ class CompactBriefTests(unittest.TestCase):
         self.assertEqual(len({g["id"] for g in report["queue"]}), 14)
         self.assertEqual(brief.count("Action ID:"), 3)
         self.assertIn("11 more scopes in private JSON; 12 separate action IDs", brief)
+        self.assertIn("Some checks share a card. The JSON keeps each change separately.", brief)
+        self.assertNotIn("unrouted", brief)
         self.assertIn(cve(2), brief)
         self.assertIn("| other ", brief)
 
@@ -160,12 +228,38 @@ class CompactBriefTests(unittest.TestCase):
         })
         self.assertEqual(brief.count("The child digest was inferred"), 1)
         self.assertEqual(brief.count("Package execution is unconfirmed."), 1)
-        self.assertIn("platform-inferred digest (2 changes)", brief)
-        self.assertIn("package execution (2 changes)", brief)
-        self.assertEqual(brief.count("Shared scope checks: platform-inferred digest, package execution."), 2)
+        self.assertIn("Images with only platform-inferred matches: 2 proposed changes.", brief)
+        self.assertNotIn("Images without a confirmed workload:", brief)
+        self.assertIn("platform-inferred digest (2 cards)", brief)
+        self.assertIn("package execution (2 cards)", brief)
+        self.assertNotIn("Shared scope checks:", brief)
+        self.assertNotIn("[shared:", brief)
+        self.assertEqual(brief.count("[platform-inferred digest]"), 2)
         self.assertNotIn("Deployed on", brief)
         self.assertTrue(all(row["image_identity_basis"] == "platform_child"
                             for group in report["queue"] for row in group["evidence"]))
+
+        # A low-severity observed image gets the first slot, but the other two sections
+        # still report urgent changes. An inferred digest is different from no match.
+        missing = "unknown@sha256:" + "e" * 64
+        three = [finding(1, ARCHIVE, kind=ECR, package="observed", severity="LOW"),
+                 finding(20, WEB, kind=ECR, package="possible"),
+                 finding(23, missing, kind=ECR, package="unknown")]
+        direct = target(ARCHIVE, "known-service", kind=ECR)
+        inputs = {"findings": {"findings": three}, "workloads": {"workloads": [*inventory, direct]},
+                  "digest-map": mapping}
+        args = ("--kev", "examples/kev.json", "--epss", "examples/epss.csv")
+        body, report = self.run_files(inputs, args)
+        self.assertEqual([g["priority"] for g in report["queue"]], ["P1_NEXT", "P1_NEXT", "P3_PLAN"])
+        intro, first, second, third = body.strip().split("\n\n")
+        self.assertIn("Plan (P3) | observed", first)
+        self.assertIn("Next (P1) | possible", second)
+        self.assertIn("Next (P1) | unknown", third)
+        self.assertEqual(intro.count("Urgent (P0/P1): 1."), 2)
+        limited, _ = self.run_files(inputs, (*args, "--top", "1"))
+        self.assertEqual(limited.count("Showing 0 of 1 card."), 2)
+        self.assertEqual(limited.count("Urgent (P0/P1): 1."), 2)
+        self.assertIn("Plan (P3) | observed", limited)
 
     def test_no_fix_duplicate_cards_preserve_sla_and_action_history_differences(self):
         from copy import deepcopy
