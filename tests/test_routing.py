@@ -268,7 +268,9 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual((item["status"], item["owner"]), ("review_required", "app-team"))
         self.assertFalse(item["lineage_verified"])
         self.assertEqual(item["route"]["destination"], "jira:DEMO")
-        self.assertIsNone(select_route({item["id"]: item}, None, item["id"], set()))
+        held = {}
+        self.assertIsNone(select_route({item["id"]: item}, None, item["id"], set(), held))
+        self.assertEqual(held[item["id"]], "route_not_resolved")
 
     def test_base_build_retirement_and_bundle_are_distinct_existing_decisions(self):
         base = finding(1, BASE, kind=ECR, manager="OS", package="sample-os")
