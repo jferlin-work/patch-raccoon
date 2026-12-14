@@ -141,6 +141,8 @@ def draft(dest, issue, approved_labels, as_of, *, legacy=False):
 
 
 def require_urgent_coverage(plan):
+    if plan.get("schema") != REVIEW:
+        raise InputError("Only a deliverable ticket plan can be applied.")
     if plan.get("urgent_blockers") != {}:
         raise InputError("Regenerate the ticket plan to verify urgent coverage before approving or applying.")
 

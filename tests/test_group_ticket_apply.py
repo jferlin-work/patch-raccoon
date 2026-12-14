@@ -173,6 +173,10 @@ class GroupApplyTests(unittest.TestCase):
             verify_approval(plan, DEST, old, fingerprint(old), "apply")
         with self.assertRaisesRegex(InputError, "Regenerate the ticket plan"):
             apply(None, None, plan, old)
+        from contrib.ticket_plan import DIAGNOSTIC_REVIEW
+        diagnostic = plan | {"schema": DIAGNOSTIC_REVIEW, "urgent_blockers": {}}
+        with self.assertRaisesRegex(InputError, "Only a deliverable ticket plan"):
+            apply(None, None, diagnostic, old)
 
     def test_exact_approval_and_idempotent_apply_with_minimal_detail(self):
         self.prepare()
