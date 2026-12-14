@@ -23,6 +23,10 @@ EXCEPTIONS = "patch-raccoon/ticket-exceptions/v1"
 REVIEWED_OWNER_SOURCES = {"tag", "rule", "inventory", "base_lineage", "mixed"}
 
 
+class PlannerInputError(InputError):
+    """Fixed, operator-facing diagnostic that contains no private values."""
+
+
 def destination_identity(destination):
     # Keep group identity separate from the exact configuration used to approve writes.
     return target_name(destination).casefold()
@@ -45,34 +49,43 @@ def known(value):
 def route_index(routing, report):
     if routing is None:
         return None
-    if (routing.get("schema") != "patch-raccoon/routing-preview/v1"
-            or routing["as_of"] != report["policy"]["as_of"]
-            or routing["queue_sha256"] != fingerprint(report["queue"])):
-        raise InputError("Routing preview does not match this queue.")
+    if routing.get("schema") != "patch-raccoon/routing-preview/v1":
+        raise PlannerInputError("--routing requires the generated routing-json preview, not the routing policy.")
+    if routing.get("as_of") != report["policy"]["as_of"]:
+        raise PlannerInputError("Routing preview evaluation time differs from the queue. Use the same --as-of.")
+    if routing.get("queue_sha256") != fingerprint(report["queue"]):
+        raise PlannerInputError("Routing preview queue fingerprint differs. Regenerate both with identical inputs and options.")
     result = {}
     for item in rows(routing.get("items"), "routing items"):
         if item["id"] in result:
-            raise InputError("Duplicate route.")
+            raise PlannerInputError("Duplicate route.")
         result[item["id"]] = item
     return result
 
 
-def select_route(routes, destination, key, scopes):
+def select_route(routes, destination, key, scopes, held):
     """A routing label may only select the already configured, explicit destination."""
     if routes is None:
         return {}
     item = routes.get(key)
-    if not item or item["status"] != "resolved" or not known(item["owner"]) or not item["route"]:
+    if not item:
+        held[key] = "route_missing"
+        return None
+    if item["status"] != "resolved" or not known(item["owner"]) or not item["route"]:
+        held[key] = "route_not_resolved"
         return None
     route = item["route"]
     if (set(route) != {"destination", "issue_type", "labels"}
             or route["destination"] not in {target_name(destination), target_spec(destination),
                                             target_spec(destination).partition(";")[0]}):
+        held[key] = "route_shape_or_destination_mismatch"
         return None
     if any(s["owner"] != item["owner"] or s["route"] != route or s["status"] != "resolved"
            for s in item["scopes"]):
+        held[key] = "route_scopes_disagree"
         return None
     if {(asset_key(s["asset"]), s["workload"]) for s in item["scopes"]} != scopes:
+        held[key] = "route_scope_mismatch"
         return None
     return item
 
@@ -81,12 +94,12 @@ def exception_index(exceptions, now):
     if exceptions is None:
         return {}
     if exceptions.get("schema") != EXCEPTIONS or set(exceptions) != {"schema", "exceptions"}:
-        raise InputError("Expected an exception sidecar.")
+        raise PlannerInputError("Expected an exception sidecar.")
     index = {}
     for row in rows(exceptions["exceptions"], "exceptions"):
         if (set(row) != {"action_id", "owner", "review_by"} or not known(row["owner"])
                 or row["action_id"] in index or not re.fullmatch(r"[0-9a-f]{20}", row["action_id"])):
-            raise InputError("Provide one exception owner and expiry per action ID.")
+            raise PlannerInputError("Provide one exception owner and expiry per action ID.")
         due = time(string(row["review_by"], "review_by"), "review_by")
         index[row["action_id"]] = {"owner": row["owner"], "review_by": due.isoformat(), "overdue": now > due}
     return index
@@ -118,16 +131,15 @@ def action_drafts(report, destination, routes, exceptions, held):
         if not evidence or any(row["action"] != action["action"] or row["package"] != action["package"]
                                or row["fixed_version"] != action["fixed_version"]
                                or row["change_target"] != action["change_target"] for row in evidence):
-            raise InputError("Inconsistent action evidence.")
+            raise PlannerInputError("Inconsistent action evidence.")
         scopes = {(asset_key(row["asset"]), row["workload"]) for row in evidence}
         exception = exceptions.pop(key, None)
         if exception and (action["action"] == "PATCH" or action["fixed_version"] or not all(
                 "package_fix_reported_unavailable" in row["reasons"]
                 and "conflicting_fix_reports" not in row["reasons"] for row in evidence)):
-            raise InputError("Exceptions need explicit, undisputed no-fix evidence.")
-        mapped = select_route(routes, destination, key, scopes)
+            raise PlannerInputError("Exceptions need explicit, undisputed no-fix evidence.")
+        mapped = select_route(routes, destination, key, scopes, held)
         if mapped is None:
-            held[key] = "route_unresolved_or_different_destination"
             continue
         owners = {e["owner"] for e in evidence if known(e["owner"])}
         owner = mapped.get("owner", action["owner"])
@@ -139,6 +151,8 @@ def action_drafts(report, destination, routes, exceptions, held):
                 held[key] = "exception_owner_conflict"
                 continue
             owner = exception["owner"]
+        if not known(owner):
+            owner = None
         audience = sorted({(row["asset"]["account"], row["asset"]["region"]) for row in evidence}, key=fingerprint)
         kind = "exception" if exception else "change"
         group = change_key(action)
@@ -156,22 +170,35 @@ def retirement_drafts(report, destination, routes, held):
     """Unused is never guessed from an unmatched workload. Require a reviewed candidate."""
     review = report.get("retirement_review")
     evidence = report.get("ecr_image_evidence")
-    if routes is None or not review or not evidence or report["sources"]["inventory"] != "provided":
-        raise InputError("Retirement requires reviewed scope, inventory, routing and ECR evidence.")
+    for present, message in (
+        (routes is not None, "--retirement requires a matching --routing preview."),
+        (report["sources"]["inventory"] == "provided", "--retirement requires a queue generated with --workloads."),
+        (bool(review), "--retirement requires a queue generated with --retirement-scope."),
+        (bool(evidence), "--retirement requires a queue generated with --ecr-image-evidence."),
+    ):
+        if not present:
+            raise PlannerInputError(message)
     images = {(i["account"], i["region"], i["repository"] + "@" + i["digest"]): i
               for i in evidence["images"]}
     excluded = {asset_key(item["asset"]) for item in review["withheld"]}
     for item in review["candidates"]:
         asset = asset_key(item["asset"])
         if asset[0] != ECR or asset in excluded or item["action"] != "RETIRE_CANDIDATE":
-            raise InputError("Invalid retirement candidate.")
+            raise PlannerInputError("Invalid retirement candidate.")
         excluded.add(asset)
         key = "retire:" + fingerprint(asset)[:20]
-        mapped = select_route(routes, destination, key, {(asset, None)})
+        mapped = select_route(routes, destination, key, {(asset, None)}, held)
         image = images.get(asset[1:])
-        if (not mapped or mapped["fix_kind"] != "retirement" or not image
-                or evidence["capture_state"] != "fresh" or image["protection_state"] != "no_match"):
-            held[key] = "retirement_evidence_or_route_incomplete_or_protected"
+        if mapped is None:
+            continue
+        if mapped["fix_kind"] != "retirement":
+            held[key] = "retirement_route_kind_mismatch"
+            continue
+        if not image or evidence["capture_state"] != "fresh":
+            held[key] = "retirement_missing_fresh_image_evidence"
+            continue
+        if image["protection_state"] != "no_match":
+            held[key] = "retirement_image_protection_not_cleared"
             continue
         scope = mapped["scopes"][0]
         yield {"id": fingerprint(["retirement", destination_identity(destination), asset,
@@ -187,11 +214,11 @@ def retirement_drafts(report, destination, routes, held):
 
 
 def build_plan(report, destination, *, routing=None, minimum_priority="P3", cap=20, exceptions=None,
-               retirement=False, history=None):
+               retirement=False, history=None, require_owner=False):
     """Return private review data for one approved destination, never an outbound request."""
     if (type(cap) is not int or cap < 0 or minimum_priority not in PRIORITIES
             or report.get("schema_version") != 3 or type(retirement) is not bool):
-        raise InputError("Expected a v3 queue, priority P0..P3 and a nonnegative issue limit.")
+        raise PlannerInputError("Expected a v3 queue, priority P0..P3 and a nonnegative issue limit.")
     legacy = make_plan([destination], report)
     validate_plan(legacy)
     now = time(legacy["as_of"], "policy.as_of")
@@ -221,6 +248,8 @@ def build_plan(report, destination, *, routing=None, minimum_priority="P3", cap=
                 held[draft["action_ids"][0]] = "below_minimum_priority"
             else:
                 groups[draft["id"]] = draft
+    if require_owner and any(not known(issue["owner"]) for issue in groups.values()):
+        raise PlannerInputError("--require-owner: a proposed issue has no owner. Provide matching routing or owned workload evidence.")
     ordered = sorted(groups.values(), key=lambda item: item["priority"])
     selected = ordered[:cap]
     for item in ordered[cap:]:
@@ -246,6 +275,13 @@ def build_plan(report, destination, *, routing=None, minimum_priority="P3", cap=
                        "exceptions_overdue": len(overdue)}}
 
 
+def read_planner_input(path, flag):
+    try:
+        return read_json(path)
+    except InputError:
+        raise PlannerInputError(f"{flag}: expected a readable, bounded JSON object with unique keys.") from None
+
+
 def main(argv=None):
     parser = ScopeParser(prog="python3 -m contrib.ticket_plan", allow_abbrev=False,
                          description="Build an offline, private ticket review. No network or apply mode.")
@@ -255,7 +291,9 @@ def main(argv=None):
     parser.add_argument("--out", required=True, help="new name for private/ticket-review-NAME.json")
     parser.add_argument("--minimum-priority", choices=PRIORITIES, default="P3")
     parser.add_argument("--cap", type=int, default=20)
-    parser.add_argument("--routing", type=Path)
+    parser.add_argument("--routing", type=Path, help="matching --format routing-json output, not policy")
+    parser.add_argument("--require-owner", action="store_true",
+                        help="refuse the draft if any proposed issue lacks an owner")
     parser.add_argument("--exceptions", type=Path)
     parser.add_argument("--retirement", action="store_true")
     for key in ("previous-queue", "previous-plan", "previous-capture", "capture", "receipts"):
@@ -264,6 +302,7 @@ def main(argv=None):
     parser.add_argument("--remediation-proof", type=Path)
     parser.add_argument("--reviewed-proof-sha256")
     args = parser.parse_args(argv)
+    stage = "saved setup or lifecycle inputs"
     try:
         destination, = choose_targets(targets(load_config(args.name)), [args.only])
         name = "ticket-review-" + field("name", args.out) + ".json"
@@ -273,24 +312,30 @@ def main(argv=None):
         if any(x is not None for x in bundle):
             if not all(bundle):
                 raise SetupError("Lifecycle review needs both queues, both captures, prior plan, receipts and project ID.")
-            history = dict(previous=read_json(args.previous_queue), prior_plan=read_json(args.previous_plan),
+            history = dict(previous=read_planner_input(args.previous_queue, "--previous-queue"), prior_plan=read_planner_input(args.previous_plan, "--previous-plan"),
                            previous_capture=args.previous_capture, capture=args.capture,
-                           receipts=read_json(args.receipts), project_id=args.project_id)
+                           receipts=read_planner_input(args.receipts, "--receipts"), project_id=args.project_id)
         if args.remediation_proof is not None or args.reviewed_proof_sha256 is not None:
             if history is None or not args.remediation_proof or not args.reviewed_proof_sha256:
                 raise SetupError("Remediation proof requires checked history and independent approval.")
             history["remediation"] = read_remediation(args.remediation_proof, args.reviewed_proof_sha256)
             history["remediation_at"] = datetime.now(UTC).isoformat()
-        plan = build_plan(read_json(args.queue), destination, minimum_priority=args.minimum_priority,
-                          cap=args.cap, routing=read_json(args.routing) if args.routing else None,
-                          exceptions=read_json(args.exceptions) if args.exceptions else None,
-                          retirement=args.retirement, history=history)
+        stage = "queue or routing fields"
+        plan = build_plan(read_planner_input(args.queue, "--queue"), destination,
+                          minimum_priority=args.minimum_priority, cap=args.cap,
+                          routing=read_planner_input(args.routing, "--routing") if args.routing else None,
+                          exceptions=read_planner_input(args.exceptions, "--exceptions") if args.exceptions else None,
+                          retirement=args.retirement, history=history, require_owner=args.require_owner)
+        stage = "private output"
         path = save_new(name, lambda stream: json.dump(plan, stream, indent=2, allow_nan=False))
+    except PlannerInputError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     except (SetupError, DeliveryError) as exc:
         print(exc, file=sys.stderr)
         return 2
     except (ValueError, OSError, TypeError, KeyError, AttributeError, OverflowError, RecursionError, IndexError):
-        print("Invalid local ticket evidence, scope, receipts or private output. See docs/ticket-planning.md.",
+        print(f"Invalid {stage}. See docs/ticket-planning.md.",
               file=sys.stderr)
         return 2
     print(f"Private review: {path}. No writes to providers. " + json.dumps(plan["counts"], sort_keys=True))

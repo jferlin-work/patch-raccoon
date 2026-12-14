@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Make grouped planner input failures actionable, support matching routing previews for retirement, and add an opt-in owner requirement plus a worked offline example.
+
 - Add a [private, evidence-gated remediation note preview](docs/ticket-remediation-proof.md) for an exact reviewed ECS Python patch. Neither missing nor CLOSED findings authorize a note by themselves; no command sends this note or closes the issue.
 
 - Add [explicitly approved grouped private GitHub delivery](docs/group-ticket-apply.md), including verified repository identity, per-request receipts, and manual reconciliation. Unrouted drafts and all grouped GitLab/Jira destinations remain preview-only.
