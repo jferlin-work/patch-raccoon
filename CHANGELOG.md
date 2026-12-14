@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a [weekly Inspector preview](docs/weekly-run.md) with a verified previous snapshot, private per-run receipts, and a missed-run check. This does not send tickets or install a schedule.
+
 - Add a [private fleet rollup](docs/fleet-rollup.md) for verified scopes, with owner, team or account totals and evidence-backed environment comparisons.
 
 - Verify multiple explicit Inspector account/region captures offline against pinned manifests and independent counts. Keep failed and unavailable scopes visible; never treat a partial run as a complete account list.

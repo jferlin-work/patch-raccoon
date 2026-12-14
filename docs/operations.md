@@ -1,5 +1,7 @@
 # Operator runbook
 
+For a count-verified Inspector workflow, use the [weekly preview and independent missed-run check](weekly-run.md). Ticket delivery stays separate.
+
 The ranking process is offline. Put optional credentials in the systems that collect inputs or deliver approved outputs, not in Patch Raccoon. The public repo, tests and examples need no secrets or accounts.
 
 For a saved source, destination and team policy, start with the [connection wizard](connections.md). Schedule `python3 start.py run NAME` from the same private working directory for local inputs. The native CLI below supports additional evidence feeds.
