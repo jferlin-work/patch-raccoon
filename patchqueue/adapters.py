@@ -480,6 +480,13 @@ def trivy_records(path, document):
                          package_context=context or None)
 
 
+def gcp_claim_manager(manager):
+    """Compare known spellings without rewriting evidence or merging distinct ecosystems."""
+    if manager and manager.isascii() and manager.upper() in {"PYTHON", "GO", "MAVEN", "PYPI"}:
+        return manager.upper()
+    return manager
+
+
 def fix_scope(record, alias_scopes=()):
     """Identify one scanner's observation of an advisory at a specific package path."""
     pkg = record.package
@@ -495,6 +502,8 @@ def fix_scope(record, alias_scopes=()):
         return None
     copy = (record.source, record.asset, record.advisory, pkg.name, pkg.version,
             pkg.arch, pkg.path, pkg.epoch, pkg.release, pkg.evidence_kind, pkg.affected_cpe)
+    if record.source == GCP_SOURCE:
+        return gcp_claim_manager(pkg.manager), copy
     if alias_scopes and record.source == "inspector":
         label = inspector_language_label(pkg.manager, pkg.evidence_kind)
         if (label, copy) in alias_scopes:
@@ -509,24 +518,27 @@ def uncertain_gcp_claims(records):
         pkg = record.package
         if record.source != GCP_SOURCE or not (pkg.reported_fix or pkg.no_fix_hint):
             continue
-        base = (record.asset, record.advisory, pkg.name, pkg.version, pkg.evidence_kind)
-        fields = (pkg.manager, pkg.arch, pkg.affected_cpe, pkg.path)
+        # Missing-version spellings may overlap each other, never a concrete version.
+        version = None if pkg.version.lower() in UNKNOWN_VALUE else pkg.version
+        base = (record.asset, record.advisory, pkg.name, version, pkg.evidence_kind)
+        fields = (gcp_claim_manager(pkg.manager), pkg.arch, pkg.affected_cpe, pkg.path)
         present = frozenset(i for i, value in enumerate(fields) if value and value.lower() not in UNKNOWN_VALUE)
         if not file_locator_parts(pkg.path):
             present = present.difference({3})
+        # Complete optional coordinates still cannot resolve an unknown reported version.
+        shape = (present, fix_scope(record) is not None)
         if pkg.reported_fix:
-            candidates[present].append((base, fields, record.ref))
+            candidates[shape].append((base, fields, record.ref))
         if pkg.no_fix_hint:
-            denials[present].append((base, fields, record.ref))
+            denials[shape].append((base, fields, record.ref))
 
     uncertain = set()
-    # Four optional fields give at most 16 shapes. Index on their intersection
-    # instead of comparing every candidate to every denial in a large export.
-    for left, fixes in candidates.items():
-        for right, unavailable in denials.items():
+    # Index on shared coordinates instead of comparing every candidate to every denial.
+    for (left, left_resolved), fixes in candidates.items():
+        for (right, right_resolved), unavailable in denials.items():
+            if left_resolved and right_resolved:
+                continue  # The ordinary exact-copy rule handles these reports.
             common = sorted(left & right)
-            if len(common) == 4:
-                continue  # The ordinary exact-copy rule handles fully specified reports.
 
             def index(rows):
                 by_scope = defaultdict(list)

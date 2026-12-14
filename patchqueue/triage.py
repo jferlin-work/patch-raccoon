@@ -8,8 +8,8 @@ import json
 
 from .package_graph import attach_graphs
 from .adapters import (
-    EVIDENCE_KINDS, INSPECTOR_MANAGER_ALIASES, SEVERITIES, UNAVAILABLE_FIX, fix_scope,
-    inspector_language_label, read_records, reconcile_fix_reports,
+    EVIDENCE_KINDS, GCP_SOURCE, INSPECTOR_MANAGER_ALIASES, SEVERITIES, UNAVAILABLE_FIX,
+    fix_scope, gcp_claim_manager, inspector_language_label, read_records, reconcile_fix_reports,
 )
 from .age import age_summary, finding_age, validate_sla
 from .inputs import EC2, ECR, InputError, coverage_snapshot, epss_snapshot, fresh, kev_snapshot, number
@@ -251,6 +251,8 @@ def group_key(item, manager=None):
         scope.extend(["conflicting_fix_reports", item["scanner"]])
         if "fix_scope_unverified" in item["reasons"]:
             scope.append(item["finding_ref"])
+        elif item["scanner"] == GCP_SOURCE:
+            manager = gcp_claim_manager(item["manager"])
     key = [*scope, item["action"], manager or item["manager"], *(item[field] for field in (
         "arch", "package", "epoch", "reported_version", "release", "fixed_version",
     ))]

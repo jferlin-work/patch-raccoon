@@ -88,6 +88,73 @@ class GCPFixClaims(unittest.TestCase):
         for private in (IMAGE, CPE, "sample-lib", "2:1.3-1"):
             self.assertNotIn(private, metrics)
 
+    def test_gcp_manager_aliases_compare_claims_without_losing_labels(self):
+        for left, right in (("PYTHON", "python"), ("GO", "Go"), ("GO", "go"),
+                            ("Maven", "MAVEN"), ("pypi", "PYPI")):
+            for arch in (None, "amd64"):
+                with self.subTest(left=left, right=right, arch=arch):
+                    issue(self.yes)["packageType"] = left
+                    issue(self.no)["packageType"] = right
+                    report = self.report(self.yes, self.no, arch=arch)
+                    self.assertEqual(report, self.report(self.no, self.yes, arch=arch))
+                    groups = report["queue"]
+                    self.assertEqual(len(groups), 1 if arch else 2)
+                    self.assertTrue(all(g["action"] == "VERIFY_FIX" and g["fixed_version"] is None
+                                        for g in groups))
+                    rows = [row for g in groups for row in g["evidence"]]
+                    self.assertCountEqual([row["manager"] for row in rows], [left, right])
+                    for row in rows:
+                        self.assertEqual("fix_scope_unverified" in row["reasons"], arch is None)
+
+    def test_unknown_reported_version_is_not_an_exact_copy_even_with_all_coordinates(self):
+        for row in (self.yes, self.no):
+            issue(row)["affectedVersion"] = {"name": "unknown"}
+        report = self.report(self.yes, self.no, arch="amd64")
+        self.assertEqual(report, self.report(self.no, self.yes, arch="amd64"))
+        self.assertEqual(len(report["queue"]), 2)
+        for group in report["queue"]:
+            self.assertEqual((group["action"], group["fixed_version"]), ("VERIFY_FIX", None))
+            self.assertIn("fix_scope_unverified", group["evidence"][0]["reasons"])
+
+    def test_missing_version_spellings_overlap_only_other_missing_versions(self):
+        issue(self.yes)["affectedVersion"] = {"name": "unknown"}
+        for other in ("UNKNOWN", "N/A", "None", "NotAvailable"):
+            with self.subTest(other=other):
+                issue(self.no)["affectedVersion"] = {"name": other}
+                report = self.report(self.yes, self.no, arch="amd64")
+                self.assertEqual(report, self.report(self.no, self.yes, arch="amd64"))
+                groups = report["queue"]
+                self.assertEqual(len(groups), 2)
+                self.assertTrue(all(g["action"] == "VERIFY_FIX" and g["fixed_version"] is None
+                                    for g in groups))
+                self.assertCountEqual([g["evidence"][0]["reported_version"] for g in groups],
+                                      ["unknown", other])
+        issue(self.no)["affectedVersion"] = {"name": "1.2"}
+        groups = self.report(self.yes, self.no, arch="amd64")["queue"]
+        self.assertEqual({g["action"] for g in groups}, {"PATCH", "MITIGATE"})
+
+    def test_unrelated_manager_spellings_are_not_gcp_aliases(self):
+        for left, right in (("Custom", "CUSTOM"), ("OS", "os"), ("PYTHON", "PYTHONPKG"),
+                            ("GO", "GOMOD"), ("MAVEN", "POM"), ("PYPI", "PYTHON"), ("PYPI", "PIP")):
+            for arch in (None, "amd64"):
+                with self.subTest(left=left, right=right, arch=arch):
+                    issue(self.yes)["packageType"] = left
+                    issue(self.no)["packageType"] = right
+                    groups = self.report(self.yes, self.no, arch=arch)["queue"]
+                    self.assertEqual({g["action"] for g in groups}, {"PATCH", "MITIGATE"})
+
+    def test_gcp_claim_aliases_do_not_apply_to_other_portable_sources(self):
+        issue(self.yes)["packageType"] = "PYTHON"
+        issue(self.no)["packageType"] = "python"
+        data, _ = convert([self.yes, self.no], IMAGE)
+        data["source"] = "another-scanner"
+        for row in data["findings"]:
+            row["package"]["arch"] = "amd64"
+        path = self.root / "another-scanner.json"
+        path.write_text(json.dumps(data))
+        groups = diagnose([path], policy=self.policy, kev=self.kev)["queue"]
+        self.assertEqual({g["action"] for g in groups}, {"PATCH", "MITIGATE"})
+
     def test_one_claim_denies_its_own_concrete_target(self):
         issue(self.yes)["fixAvailable"] = False
         group, = self.report(self.yes)["queue"]

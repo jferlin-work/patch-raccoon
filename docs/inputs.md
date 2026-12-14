@@ -91,6 +91,8 @@ Use this contract to write a small exporter for another scanner. One row describ
 }
 ```
 
+For `google-artifact-analysis`, keep the reported `packageType` in `manager` and preserve exact paths. The converter records `affected_cpe`, `fixed_cpe` and `fixed_package` when supplied. A denied same-package, same-platform version is evidence (`disputed_version`), not an upgrade. See [conflicting fix reports](outputs.md#conflicting-fix-reports).
+
 - `source` is an ASCII adapter name with letters, numbers or hyphens. `inspector` and `trivy` are reserved. Use stable finding IDs, not credentials or personal identifiers.
 - Use `APPLICATION`, `HOST`, `CONTAINER_IMAGE`, or `FILESYSTEM` with an inventory ID you can verify. Qualify non-AWS IDs by your own tenant/environment where needed. `CONTAINER_IMAGE` requires a repository plus digest, not a tag. The same `asset` shape is used for matching the flat workload rows above. Omit `account` and `region` on portable asset types. An adapter that intentionally emits an Inspector asset type must include both.
 - `severity` is one of `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`, `UNTRIAGED`. Optional `cves` lists verified equivalent CVE identifiers when the primary advisory is not a CVE. Do not infer equivalence from a link or advisory description.
