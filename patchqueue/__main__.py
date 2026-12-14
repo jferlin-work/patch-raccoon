@@ -12,7 +12,20 @@ from . import Capture, Policy, __version__, diagnose
 from .age import parse_sla
 from .gate import PRESET, run_gate
 from .inputs import InputError, number, time
-from .output import render
+from .output import render, terminal
+
+
+def error_detail(value):
+    """Keep the start and reason of private diagnostics on one printable line."""
+    text = str(value)
+    if len(text) > 512:
+        text = text[:252] + " ... " + text[-252:]
+    return terminal(text, limit=None)
+
+
+class QueueParser(argparse.ArgumentParser):
+    def error(self, message):
+        super().error(error_detail(message))
 
 
 def positive_int(raw):
@@ -41,7 +54,7 @@ def atomic_output(path, report, format_, route_filter=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Turn local vulnerability reports into a patch queue.")
+    parser = QueueParser(description="Turn local vulnerability reports into a patch queue.")
     parser.add_argument("--version", action="version", version=__version__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--findings", type=Path, action="append",
@@ -178,7 +191,7 @@ def main(argv=None):
             parser.exit(2, "patchqueue: gate input failed; rerun without --gate locally for details.\n")
         if format_ == "metrics-jsonl":
             parser.exit(2, "patchqueue: run failed; rerun locally with --format text for details.\n")
-        parser.exit(2, f"patchqueue: {exc}\n")
+        parser.exit(2, f"patchqueue: {error_detail(exc)}\n")
     return 0
 
 

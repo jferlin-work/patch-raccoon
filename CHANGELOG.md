@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refuse oversized [Inspector and workload expansions](docs/inputs.md#processing-limits) instead of producing a partial queue. Keep private command-line errors on one printable line and preserve generic gate and metrics input errors.
+
 - Give confirmed deployments room in the [private brief](docs/outputs.md#first-view). Separate inferred and unconfirmed images before the card limit and flag urgent changes even when their cards do not fit. Count repeated checks, including image kernel checks, once in the header.
 - Show compatible OS package copies with several scanner-reported fixes on one card. Keep advisory-specific versions and separate machine-readable actions; do not assume one version fixes every advisory.
 

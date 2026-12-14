@@ -23,6 +23,8 @@ from .ecr_evidence import evidence_report
 from .suppressions import suppression_review
 
 P0, P1, P2, P3 = "P0_NOW", "P1_NEXT", "P2_VERIFY", "P3_PLAN"
+MAX_EVIDENCE_ROWS = 200_000
+MAX_TASK_DEFINITION_ENTRIES = 1_000_000
 REVIEW_SEVERITIES = {"CRITICAL", "HIGH", "UNTRIAGED"}
 RESOURCE_SURFACES = {
     ECR: "ecr_image_build", EC2: "ec2_instance_package", "CONTAINER_IMAGE": "container_image_build",
@@ -348,6 +350,24 @@ def p2_review_reasons(queue):
     return dict(sorted(counts.items()))
 
 
+def check_workload_expansion(records, context):
+    """Count the full join before building evidence dictionaries for any scanner."""
+    # An unmatched or inexact record still emits one row. Each matching workload
+    # beyond the first adds a row, and each row copies its ECS revision counts.
+    rows = len(records)
+    revisions = 0
+    if context:
+        matches = Counter(r.asset for r in records if r.identity_exact and r.asset in context)
+        for asset, count in matches.items():
+            workloads = context[asset]
+            rows += count * (len(workloads) - 1)
+            revisions += count * sum(len(w.task_definition_counts) for w in workloads)
+    if rows > MAX_EVIDENCE_ROWS:
+        raise InputError(f"run exceeds {MAX_EVIDENCE_ROWS} evidence rows; narrow the scope")
+    if revisions > MAX_TASK_DEFINITION_ENTRIES:
+        raise InputError(f"run exceeds {MAX_TASK_DEFINITION_ENTRIES} ECS task definition entries; narrow the scope")
+
+
 def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
         max_finding_age_hours=None, digest_map=None, base_lineage=None, previous=None, retirement_scope=None,
         package_graph=None, ecr_image_evidence=None, suppression_review_path=None):
@@ -372,6 +392,7 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
                                expected_sha256=scope.workloads_sha256 if scope else None,
                                expected_map_sha256=scope.digest_map_sha256 if scope else None)
     context = inventory.by_asset
+    check_workload_expansion(records, context)
     kev, kev_meta = kev_snapshot(kev_path)
     epss, epss_meta = epss_snapshot(epss_path, policy.as_of, policy.max_epss_age_days)
     items = []

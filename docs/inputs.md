@@ -104,6 +104,17 @@ For an Artifact Analysis v1 export, use the [offline GCP converter](read-only-se
 
 For a new scanner format, start with the portable contract above rather than renaming an unrelated file to JSON.
 
-For native Inspector pages, use the [capture manifest and collector](collection.md) and `--findings-dir`. Each JSON input has a 64 MiB per-file limit. Daily EPSS CSV accepts plain or gzip input and limits expanded text and line size. Use actual regular files, not URLs or FIFOs. Keep exports as small and scoped as practical. This pilot does not stream its entire working set. Empty or filtered snapshots do not prove that new findings stopped or old ones were fixed.
-
 For optional ECR push/pull ages, lifecycle receipts and protected-tag evidence, see [ECR image observations](ecr-image-evidence.md).
+
+## Processing limits
+
+Use local regular files, not URLs or FIFOs. Each JSON file is limited to 64 MiB. Daily EPSS CSV accepts plain or gzip input and limits expanded text and line size. For native Inspector pages, use the [capture manifest and collector](collection.md) and `--findings-dir`.
+
+The ranker checks two expansions before building the corresponding rows:
+
+- **Inspector:** each active package finding can produce up to 4,096 pairs of supported resources and vulnerable packages. Two supported resources and three packages cost six pairs. The total limit is 150,000 pairs across all files or verified pages in a run, after latest-finding selection and exclusions.
+- **Evidence:** across all scanners, up to 200,000 rows and 1,000,000 copied ECS task-definition entries per run. Each package observation contributes one row per matching workload, including stale observations, or one row if unmatched. Two observations matching three workloads cost six rows.
+
+Limits are inclusive. They bound row counts, not total memory. Exceeding a limit raises `InputError` in Python. The CLI exits 2 without emitting a report or replacing an existing output file. A smaller `--top` only changes presentation. Collect narrower, complete scopes with matching counts and inventories. Do not drop pages, alter findings or treat a subset as a full snapshot. If one finding alone exceeds the limit, this version cannot rank it.
+
+Empty or filtered snapshots do not prove that new findings stopped or old ones were fixed.

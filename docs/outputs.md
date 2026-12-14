@@ -2,6 +2,8 @@
 
 The CLI writes to stdout by default. `--output PATH` atomically replaces a local file after a successful write. On POSIX the new file is owner-readable and owner-writable, not world-readable. It does not append or transmit anything.
 
+The ranker's private command-line diagnostics escape control and non-ASCII characters and shorten long messages, retaining the start and end. They can still contain paths or finding identifiers. Keep stderr private. Gate and metrics input failures emit generic messages; Python exceptions retain the underlying details.
+
 ## First view
 
 For a mitigation or a fix that still needs verification, use the advisory ID on the card to check the vendor guidance. Two advisories can affect the same package copy and need different checks. When the scanner lists several possible releases, the ID appears beside those choices.
