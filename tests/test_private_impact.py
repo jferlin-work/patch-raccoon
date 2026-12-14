@@ -111,13 +111,21 @@ class PrivateImpactTests(unittest.TestCase):
         possible = [dict(target(f"sample@{index}", name, kind=ECR, change_target="build"), platform=platform)
                     for name in ("app", "possible")]
         report = self.report(rows, direct + possible, digest_map=mapping, kev=Path("examples/kev.json"))
-        scopes = parsed(output(report, "summary-csv"))
+        scopes = [row for row in parsed(output(report, "summary-csv")) if row["row_type"] != "work"]
         repo, hosts, patch = scopes
         self.assertEqual((repo["repository"], repo["assets"], repo["findings"], repo["critical"],
                           repo["known_exploited"], repo["observed_workloads"], repo["inferred_only_workloads"]),
                          ("sample", "3", "3", "3", "3", "2", "1"))
         self.assertEqual((hosts["assets"], hosts["critical"], hosts["known_exploited"]), ("2", "1", "0"))
         self.assertEqual((patch["row_type"], patch["findings"], patch["assets"]), ("observed_patch", "2", "2"))
+        work = [r for r in parsed(output(report, "summary-csv")) if r["row_type"] == "work"]
+        self.assertEqual({r["work_category"] for r in work}, {"observed_image_patch", "host_patch"})
+        self.assertEqual(sum(int(r["actions"]) for r in work), len(report["queue"]))
+        for fmt in ("brief", "text", "markdown"):
+            body = output(report, fmt)
+            self.assertLess(body.index("Work to review"), body.index("Impact in ranked inputs"))
+            self.assertIn("Host patches", body)
+            self.assertIn("distinct scanner findings", body.lower())
         self.assertEqual(report["queue"][0]["findings"], 3)
         self.assertEqual(report["queue"][int(patch["queue_position"]) - 1]["id"], patch["action_id"])
         for fmt in ("brief", "text"):
@@ -126,7 +134,7 @@ class PrivateImpactTests(unittest.TestCase):
             self.assertIn("demo-lib -> 1.2.4: 2 findings across 2 assets", body)
             self.assertNotIn("findings removed", body.lower())
         only_possible = self.report(rows, possible, digest_map=mapping)
-        self.assertTrue(all(row["row_type"] == "scope" for row in parsed(output(only_possible, "summary-csv"))))
+        self.assertTrue(all(row["row_type"] in {"scope", "work"} for row in parsed(output(only_possible, "summary-csv"))))
 
     def test_scopes_and_top_five_are_independent_of_card_limit_and_formula_safe(self):
         rows, workloads = [], []
@@ -142,14 +150,14 @@ class PrivateImpactTests(unittest.TestCase):
         self.assertIn("5 of 7, by distinct findings covered", body)
         self.assertIn("2 more scopes", body)
         self.assertIn("Showing 1 of 7 proposed changes", body)
-        data = parsed(output(report, "summary-csv"))
+        data = [row for row in parsed(output(report, "summary-csv")) if row["row_type"] != "work"]
         self.assertEqual(len(data), 12)
         self.assertEqual(data[0]["repository"], "'=example")
         self.assertEqual(data[0]["known_exploited"], "")
         self.assertEqual(data[0]["kev_unknown"], "8")
         self.assertEqual([r["findings"] for r in data[7:]], list("87654"))
         self.assertEqual(data[7]["package"], "'+name-7")
-        self.assertEqual(len(parsed(output(report, "summary-csv", ("change_target", "target-1")))), 2)
+        self.assertEqual(len(parsed(output(report, "summary-csv", ("change_target", "target-1")))), 3)
         self.assertEqual(parsed(output(report, "summary-csv", ("owner", "missing"))), [])
         self.assertEqual(parsed(output(self.report([]), "summary-csv")), [])
 
@@ -165,7 +173,7 @@ class PrivateImpactTests(unittest.TestCase):
         self.assertIn("[scope 1 of 2]", body)
         self.assertIn("[scope 2 of 2]", body)
         self.assertIn("ECR (unverified)", body)
-        scopes = parsed(output(report, "summary-csv"))
+        scopes = [row for row in parsed(output(report, "summary-csv")) if row["row_type"] != "work"]
         self.assertEqual(len(scopes), 3)
         self.assertTrue(all(not r["known_exploited"] and not r["observed_workloads"] for r in scopes))
         unknown, = [r for r in scopes if r["identity"] == "unverified"]

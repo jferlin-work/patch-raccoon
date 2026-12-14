@@ -46,7 +46,8 @@ class ImpactFallbackTests(unittest.TestCase):
         self.write(self.inventory.name, {"workloads": workloads})
 
     def summary(self, *options):
-        return list(csv.DictReader(StringIO(self.export("summary-csv", *options))))
+        return [row for row in csv.DictReader(StringIO(self.export("summary-csv", *options)))
+                if row["row_type"] != "work"]
 
     def test_inferred_fallback_groups_distinct_findings_and_does_not_satisfy_gate(self):
         findings = [finding(i, self.image, kind=ECR, severity="CRITICAL", path="/var/lib/dpkg/status")

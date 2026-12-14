@@ -12,6 +12,7 @@ from .age import age_summary
 from .diagnostics import GUIDANCE, SURFACE_CHECKS, verification_steps
 from .ecr import registry_host
 from .impact import BOUND_BASES, IMAGE_KINDS, PATCH_LIMIT, SCOPE_LIMIT, impact, observed
+from .work_summary import WORK_CATEGORIES, work_summary
 from .inputs import EC2, ECR
 from .inventory import scoped_image
 from .triage import P0, P1, P2, P3, REVIEW_SEVERITIES, p2_action_reasons
@@ -404,11 +405,36 @@ def markdown_table(headers, rows, stream):
     print(line(headers), line(("---",) * len(headers)), *(line(row) for row in rows), "", sep="\n", file=stream)
 
 
+def print_work_summary(groups, has_inventory, stream, *, markdown=False):
+    work = work_summary(groups, has_inventory)
+    if not work["categories"]:
+        return
+    title = "Work to review"
+    rows = [(WORK_CATEGORIES[row["category"]], row["actions"], row["distinct_findings"])
+            for row in work["categories"]]
+    if markdown:
+        print(f"**{title}**\n", file=stream)
+        markdown_table(("Work", "Changes", "Distinct scanner findings"), rows, stream)
+    else:
+        print(title + ": changes | distinct scanner findings", file=stream)
+        for label, actions, findings in rows:
+            print(f"  {label}: {actions} | {findings}", file=stream)
+    print("Each change is counted once. A scanner finding can cover several packages and appear in more than one row. "
+          "A workload match does not prove package execution; a missing match does not prove an image is unused.",
+          file=stream)
+    if not has_inventory:
+        print("No workload inventory supplied; image deployment is unknown.", file=stream)
+    if markdown:
+        print(file=stream)
+
+
 def print_impact(report, stream, *, groups=None, markdown=False, filtered=False):
     selected = report["queue"] if groups is None else groups
     if not selected:
         return
-    scopes, patches = impact(selected, report["sources"]["inventory"] == "provided")
+    has_inventory = report["sources"]["inventory"] == "provided"
+    print_work_summary(selected, has_inventory, stream, markdown=markdown)
+    scopes, patches = impact(selected, has_inventory)
     shown = min(len(scopes), SCOPE_LIMIT)
     title = f"Impact in ranked inputs ({shown} of {len(scopes)} scopes; ? = unknown)"
     headers = ("Assets", "Observed / inferred-only workload matches", "Critical", "Known-exploited")
@@ -456,9 +482,14 @@ def summary_csv(groups, has_inventory, stream):
     scopes, patches = impact(groups, has_inventory)
     columns = ("row_type", "asset_kind", "account", "region", "repository", "identity", "assets",
                "observed_workloads", "inferred_only_workloads", "findings", "critical", "untriaged",
-               "known_exploited", "kev_unknown", "queue_position", "action_id", "package", "fixed_version")
+               "known_exploited", "kev_unknown", "queue_position", "action_id", "package", "fixed_version",
+               "work_category", "actions", "distinct_findings")
     writer = csv.writer(stream, quoting=csv.QUOTE_ALL, lineterminator="\n")
     writer.writerow(columns)
+    for item in work_summary(groups, has_inventory)["categories"]:
+        row = {"row_type": "work", "work_category": item["category"], "actions": item["actions"],
+               "distinct_findings": item["distinct_findings"]}
+        writer.writerow([spreadsheet_cell(row.get(key)) for key in columns])
     for row in scopes:
         writer.writerow(["scope", *(spreadsheet_cell(row.get(key)) for key in columns[1:])])
     for row in patches[:PATCH_LIMIT]:
