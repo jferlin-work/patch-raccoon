@@ -1,6 +1,7 @@
 """Private, offline ticket drafts. This format deliberately cannot be sent by tickets --apply."""
 
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 import json
 import re
@@ -14,6 +15,7 @@ from .issue_api import DeliveryError
 from .private_files import save_new
 from .ticket_lifecycle import REVIEW, fingerprint, verified_notes
 from .tickets import choose_targets, make_plan, validate_plan
+from .ticket_remediation import read_remediation
 
 PRIORITIES = tuple(tier[:2] for tier in TIERS)
 ASSET = ("kind", "account", "region", "id")
@@ -259,6 +261,8 @@ def main(argv=None):
     for key in ("previous-queue", "previous-plan", "previous-capture", "capture", "receipts"):
         parser.add_argument("--" + key, type=Path, help="required with --project-id for lifecycle review")
     parser.add_argument("--project-id", help="independently verified immutable numeric tracker project ID")
+    parser.add_argument("--remediation-proof", type=Path)
+    parser.add_argument("--reviewed-proof-sha256")
     args = parser.parse_args(argv)
     try:
         destination, = choose_targets(targets(load_config(args.name)), [args.only])
@@ -272,6 +276,11 @@ def main(argv=None):
             history = dict(previous=read_json(args.previous_queue), prior_plan=read_json(args.previous_plan),
                            previous_capture=args.previous_capture, capture=args.capture,
                            receipts=read_json(args.receipts), project_id=args.project_id)
+        if args.remediation_proof is not None or args.reviewed_proof_sha256 is not None:
+            if history is None or not args.remediation_proof or not args.reviewed_proof_sha256:
+                raise SetupError("Remediation proof requires checked history and independent approval.")
+            history["remediation"] = read_remediation(args.remediation_proof, args.reviewed_proof_sha256)
+            history["remediation_at"] = datetime.now(UTC).isoformat()
         plan = build_plan(read_json(args.queue), destination, minimum_priority=args.minimum_priority,
                           cap=args.cap, routing=read_json(args.routing) if args.routing else None,
                           exceptions=read_json(args.exceptions) if args.exceptions else None,

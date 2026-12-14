@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a [private, evidence-gated remediation note preview](docs/ticket-remediation-proof.md) for an exact reviewed ECS Python patch. Neither missing nor CLOSED findings authorize a note by themselves; no command sends this note or closes the issue.
+
 - Add [explicitly approved grouped private GitHub delivery](docs/group-ticket-apply.md), including verified repository identity, per-request receipts, and manual reconciliation. Unrouted drafts and all grouped GitLab/Jira destinations remain preview-only.
 
 - Add an [offline grouped ticket review](docs/ticket-planning.md) with exact routing, priority and issue limits, dated exception reviews, and opt-in retirement drafts. This does not send tickets or infer closure from a scanner lifecycle status.
