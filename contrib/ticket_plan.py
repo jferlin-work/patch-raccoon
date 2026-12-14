@@ -363,6 +363,13 @@ def main(argv=None):
         print(f"Invalid {stage}. See docs/ticket-planning.md.",
               file=sys.stderr)
         return 2
+    if args.preview_only:
+        blockers = sorted(plan["urgent_blockers"].items())
+        print(f"Preview only (not deliverable). Urgent actions held: {len(blockers)}.")
+        for key, reason in blockers[:10]:
+            print(f"  {key}: {reason}")
+        if len(blockers) > 10:
+            print(f"  {len(blockers) - 10} more urgent holds are listed in the private review.")
     print(f"Private review: {path}. No writes to providers. " + json.dumps(plan["counts"], sort_keys=True))
     return 0
 

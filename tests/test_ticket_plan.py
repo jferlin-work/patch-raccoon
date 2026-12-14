@@ -271,5 +271,10 @@ class PlannerTests(unittest.TestCase):
         self.assertFalse((private / "ticket-review-urgent.json").exists())
         diagnostic = run("--out", "diagnostic", "--preview-only")
         self.assertEqual(diagnostic.returncode, 0, diagnostic.stderr)
+        first, second, third = diagnostic.stdout.splitlines()
+        self.assertEqual(first, "Preview only (not deliverable). Urgent actions held: 1.")
+        self.assertEqual(second.strip(), action["id"] + ": route_missing")
+        self.assertTrue(third.startswith("Private review:"))
+        self.assertNotIn(ACCOUNT, diagnostic.stdout)
         self.assertEqual(json.loads((private / "ticket-review-diagnostic.json").read_text())["schema"],
                          DIAGNOSTIC_REVIEW)
