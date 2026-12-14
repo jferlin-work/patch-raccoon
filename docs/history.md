@@ -60,3 +60,27 @@ The same option accepts a verified `--findings-dir`. It needs a private output f
 ```
 
 Use one entry per exact ARN. Omit the reason if unknown; an empty or whitespace-only reason explicitly records no reason. Omit `review_by` or set it to null if unknown. Dates must include seconds and end in `Z` or `+00:00`; only dates strictly before the report's evaluation time are past due. An unmatched row may be outside the supplied scope or no longer suppressed; the report does not assign its notes to another finding. Active-only inputs cannot show suppression coverage. AWS does not supply these notes in finding rows; Patch Raccoon does not discover rules, verify the local review, change suppressions, or alter the queue or metrics.
+
+### Track workload coverage and how much grouping helps
+
+`run_metrics` is a private queue and snapshot aggregate. Findings per distinct
+change is the number of distinct ranked scanner finding references divided by
+distinct queue action IDs (not package observations, display cards or tickets).
+An empty denominator returns JSON `null`.
+
+Unmatched image share is distinct unmatched findings divided by distinct assessed
+findings on bound image identities. A fresh associated workload (including an
+inferred mapping) counts as a match, not proof of execution. An unmatched finding
+has only bound image evidence with no workload row, no plausible unresolved
+child, and no positive live-asset signal. Ambiguous or stale evidence does not
+become unmatched; it remains outside the assessed denominator. The bound,
+assessed and unmatched counts remain visible. With no inventory, or with zero
+assessed findings, the share is unknown (`null`), not zero. This is neither a
+retirement rate nor a measure of completed remediation.
+
+After the existing verified capture-scope checks, `delta.run_metrics` compares
+only matching ranking policies and matching inventory/digest-map input modes.
+It includes both aggregate observations and arithmetic changes; changes in the
+share are fractions (0.1 is ten percentage points). Legacy snapshots continue
+to compare findings and actions where supported but do not invent a prior metric.
+Inventory changes can affect these ratios independently of scanner changes.

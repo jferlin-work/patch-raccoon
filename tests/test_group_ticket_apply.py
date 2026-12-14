@@ -109,6 +109,53 @@ class GroupApplyTests(unittest.TestCase):
         self.write("large.json", plan)
         return plan
 
+    def test_thresholds_are_inclusive_use_distinct_refs_and_keep_hard_cap(self):
+        from contrib.group_ticket_apply import make_approval
+
+        dest = DEST | {"detail": "full-evidence"}
+        plan = self.large_fixture(dest)
+        issue, = plan["issues"]
+        args = (plan, dest, "101", [issue["id"]], [])
+        base = make_approval(*args)
+        self.assertEqual(base, make_approval(*args, display={}))
+        self.assertNotIn("group_display", base)
+        high = make_approval(*args, display={"actions": 151, "distinct_findings": 3})
+        self.assertNotIn("Grouped actions:", high["writes"][0]["body"])
+        self.assertEqual(high["writes"][0]["body"].count("Action summary "), 3)
+        for display in ({"actions": 150}, {"actions": 151, "distinct_findings": 2}):
+            custom = make_approval(*args, display=display)
+            self.assertEqual(custom["group_display"], display)
+            self.assertEqual(custom["writes"], base["writes"])
+
+    def test_thresholds_bind_to_approval_and_are_prepare_only(self):
+        dest = DEST | {"detail": "full-evidence"}
+        self.config(dest)
+        self.large_fixture(dest)
+        self.prepare("large", dest=dest, flags=("--large-group-actions", "151", "--large-group-findings", "3"))
+        path = self.private / "group-approval-large-approval.json"
+        approved = json.loads(path.read_bytes())
+        self.assertEqual(approved["group_display"], {"actions": 151, "distinct_findings": 3})
+        self.call("apply", "--large-group-actions", "1", name="large", dest=dest, expected=2)
+        self.call("apply", digest="0" * 64, name="large", dest=dest, expected=2)
+        self.assertFalse(self.posts())
+        self.assertEqual(json.loads(self.call("apply", name="large", dest=dest).stdout), {"created": 1})
+
+    def test_thresholds_refuse_invalid_values_and_opaque_or_reference_modes(self):
+        from contrib.group_ticket_apply import make_approval
+        from patchqueue.inputs import InputError
+
+        elevated = DEST | {"detail": "full-evidence"}
+        for dest, display, error in (
+            (DEST, {"actions": 4}, InputError),
+            ({"type": "gitlab", "repo": "group/review"}, {"actions": 4}, InputError),
+            (elevated, {"distinct_findings": 0}, InputError),
+            (elevated, {"actions": True}, InputError),
+            (elevated, {"assets": 2}, InputError),
+        ):
+            plan = self.large_fixture(dest)
+            with self.assertRaises(error):
+                make_approval(plan, dest, "101", [plan["issues"][0]["id"]], [], display=display)
+
     def test_large_private_group_keeps_complete_membership_and_bounds_body(self):
         dest = DEST | {"detail": "full-evidence"}
         self.config(dest)

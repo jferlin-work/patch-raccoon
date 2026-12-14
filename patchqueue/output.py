@@ -12,6 +12,7 @@ from .age import age_summary
 from .diagnostics import GUIDANCE, SURFACE_CHECKS, verification_steps
 from .ecr import registry_host
 from .impact import BOUND_BASES, IMAGE_KINDS, PATCH_LIMIT, SCOPE_LIMIT, impact, observed
+from .work_summary import WORK_CATEGORIES, asset_key as work_asset_key, work_summary
 from .inputs import EC2, ECR
 from .inventory import scoped_image
 from .triage import P0, P1, P2, P3, REVIEW_SEVERITIES, p2_action_reasons
@@ -404,11 +405,63 @@ def markdown_table(headers, rows, stream):
     print(line(headers), line(("---",) * len(headers)), *(line(row) for row in rows), "", sep="\n", file=stream)
 
 
+def work_closing(report, groups, work):
+    retirement = report.get("retirement_review")
+    scoped_assets = {work_asset_key(row["asset"]) for group in groups for row in group["evidence"]}
+    reviewed = (None if retirement is None else len({
+        work_asset_key(row["asset"]) for row in retirement["candidates"]
+        if work_asset_key(row["asset"]) in scoped_assets
+    }))
+    potential = next((row["actions"] for row in work["categories"]
+                      if row["category"] == "mitigation_no_fix"), 0)
+    return reviewed, potential
+
+
+def print_work_summary(report, groups, has_inventory, patches, stream, *, markdown=False):
+    work = work_summary(groups, has_inventory, report.get("inventory_matching"))
+    if not work["categories"]:
+        return
+    title = "Work to review"
+    rows = [(WORK_CATEGORIES[row["category"]], row["actions"], row["distinct_findings"])
+            for row in work["categories"]]
+    if markdown:
+        print(f"**{title}**\n", file=stream)
+        markdown_table(("Work", "Changes", "Distinct scanner findings"), rows, stream)
+    else:
+        print(title + ": changes | distinct scanner findings", file=stream)
+        for label, actions, findings in rows:
+            print(f"  {label}: {actions} | {findings}", file=stream)
+    print("Each change is counted once. A scanner finding can cover several packages and appear in more than one row. "
+          "A workload match does not prove package execution; a missing match does not prove an image is unused.",
+          file=stream)
+    if not has_inventory:
+        print("No workload inventory supplied; image deployment is unknown.", file=stream)
+    if patches:
+        patch = patches[0]
+        match = "platform-inferred; verify the running digest" if patch["row_type"] == "platform_inferred_patch" else "observed"
+        # Use the stable position here. Package/version evidence is in the following detail table.
+        print(f"Largest grouped patch candidate: queue #{patch['queue_position']}, "
+              f"{coverage_label(patch)} ({match}).", file=stream)
+    else:
+        print("No grouped patch candidate has enough observed or platform-inferred workload evidence.", file=stream)
+    reviewed, potential = work_closing(report, groups, work)
+    retirement_label = str(reviewed) if reviewed is not None else "unknown (no reviewed scope)"
+    host = next((row["actions"] for row in work["categories"] if row["category"] == "host_patch"), 0)
+    print(f"Closing review: {work['distinct_findings']} distinct ranked findings come down to "
+          f"{work['distinct_actions'] - host - potential} other proposed changes or checks, "
+          f"{retirement_label} reviewed retirement candidates, {potential} potential exception reviews, "
+          f"and {host} host patches. Retirement is a separate asset review; exception reviews are not approvals.", file=stream)
+    if markdown:
+        print(file=stream)
+
+
 def print_impact(report, stream, *, groups=None, markdown=False, filtered=False):
     selected = report["queue"] if groups is None else groups
     if not selected:
         return
-    scopes, patches = impact(selected, report["sources"]["inventory"] == "provided")
+    has_inventory = report["sources"]["inventory"] == "provided"
+    scopes, patches = impact(selected, has_inventory)
+    print_work_summary(report, selected, has_inventory, patches, stream, markdown=markdown)
     shown = min(len(scopes), SCOPE_LIMIT)
     title = f"Impact in ranked inputs ({shown} of {len(scopes)} scopes; ? = unknown)"
     headers = ("Assets", "Observed / inferred-only workload matches", "Critical", "Known-exploited")
@@ -452,13 +505,28 @@ def print_impact(report, stream, *, groups=None, markdown=False, filtered=False)
             print(f"  {package} -> {version}: {coverage} | queue #{position}", file=stream)
 
 
-def summary_csv(groups, has_inventory, stream):
+def summary_csv(groups, has_inventory, stream, *, report=None):
     scopes, patches = impact(groups, has_inventory)
     columns = ("row_type", "asset_kind", "account", "region", "repository", "identity", "assets",
                "observed_workloads", "inferred_only_workloads", "findings", "critical", "untriaged",
-               "known_exploited", "kev_unknown", "queue_position", "action_id", "package", "fixed_version")
+               "known_exploited", "kev_unknown", "queue_position", "action_id", "package", "fixed_version",
+               "work_category", "actions", "distinct_findings", "reviewed_retirement_candidates",
+               "mitigations_for_exception_review")
     writer = csv.writer(stream, quoting=csv.QUOTE_ALL, lineterminator="\n")
     writer.writerow(columns)
+    report = report or {}
+    work = work_summary(groups, has_inventory, report.get("inventory_matching"))
+    for item in work["categories"]:
+        row = {"row_type": "work", "work_category": item["category"], "actions": item["actions"],
+               "distinct_findings": item["distinct_findings"]}
+        writer.writerow([spreadsheet_cell(row.get(key)) for key in columns])
+    if groups:
+        reviewed, potential = work_closing(report, groups, work)
+        host = next((row["actions"] for row in work["categories"] if row["category"] == "host_patch"), 0)
+        closing = {"row_type": "work_closing", "reviewed_retirement_candidates": reviewed,
+                   "mitigations_for_exception_review": potential,
+                   "actions": work["distinct_actions"] - host - potential, "distinct_findings": work["distinct_findings"]}
+        writer.writerow([spreadsheet_cell(closing.get(key)) for key in columns])
     for row in scopes:
         writer.writerow(["scope", *(spreadsheet_cell(row.get(key)) for key in columns[1:])])
     for row in patches[:PATCH_LIMIT]:
@@ -520,7 +588,7 @@ def handoff(report, format_, stream, route_filter=None):
         flat_csv(groups, stream, protected)
         return
     if format_ == "summary-csv":
-        summary_csv(groups, report["sources"]["inventory"] == "provided", stream)
+        summary_csv(groups, report["sources"]["inventory"] == "provided", stream, report=report)
         return
     by_component = rebuild_index(report)
     locations = asset_locations(groups) if format_ == "markdown" else {}
@@ -532,8 +600,10 @@ def handoff(report, format_, stream, route_filter=None):
         writer.writerow(columns)
     else:
         print("# Patch queue\n", file=stream)
-        print_protected_image_findings(report, stream, groups)
         print_impact(report, stream, groups=groups, markdown=True, filtered=route_filter is not None)
+        if route_filter is None:
+            print_run_trends(report, stream)
+        print_protected_image_findings(report, stream, groups)
         if groups:
             grouped = counted_groups(groups)
             noun = "change" if grouped == 1 else "changes"
@@ -595,7 +665,35 @@ def handoff(report, format_, stream, route_filter=None):
             print(file=stream)
 
 
+def print_run_trends(report, stream):
+    trend = report.get("delta", {}).get("run_metrics")
+    if trend is None:
+        return
+    if trend["state"] != "compared":
+        print("Work trends not compared: " + trend["state"].replace("_", " ") + ".", file=stream)
+        return
+
+    def value(metrics, key):
+        n = metrics[key]
+        if n is None:
+            return "unknown"
+        return f"{n:.2%}" if key == "unmatched_image_share" else f"{n:.2f}"
+
+    before, after = trend["previous"], trend["current"]
+    print("Findings per distinct change: " +
+          " -> ".join(value(row, "findings_per_distinct_change") for row in (before, after)) + ".",
+          file=stream)
+    counts = " -> ".join("unknown" if row["assessed_image_findings"] is None else
+                         f"{row['assessed_image_findings']} of {row['bound_image_findings']}"
+                         for row in (before, after))
+    print("Unmatched share of assessed image findings: " +
+          " -> ".join(value(row, "unmatched_image_share") for row in (before, after)) +
+          f" (assessed out of bound image findings: {counts}). Changes can reflect inventory coverage; "
+          "they do not verify cleanup or rollout.", file=stream)
+
+
 def report_action_history(report, stream):
+    print_run_trends(report, stream)
     history = report.get("delta", {}).get("actions")
     if history is None:
         return {}
@@ -630,6 +728,7 @@ def text_rows(report):
 
 
 def summary(report, out):
+    print_impact(report, out)
     if "delta" in report:
         changes = report["delta"]["counts"]
         print("Finding changes: " + ", ".join(f"{key}={count}" for key, count in changes.items()), file=out)
@@ -647,7 +746,6 @@ def summary(report, out):
     print(f"KEV snapshot: {report['sources']['kev']['state']}; "
           f"EPSS snapshot: {report['sources']['epss']['state']}; "
           f"coverage: {report['sources']['coverage']['state']}.", file=out)
-    print_impact(report, out)
     print_coverage_gaps(report, out)
     print_suppression_review(report, out)
     print_protected_image_findings(report, out)
@@ -1289,6 +1387,7 @@ def decision_units(report, format_, *, route_filter=None):
 
 
 def brief(report, stream):
+    print_impact(report, stream)
     actions = len(report["queue"])
     action_noun = "change" if actions == 1 else "changes"
     card_sets, sections, selected, headings = brief_selection(report)
@@ -1305,7 +1404,6 @@ def brief(report, stream):
           f"Findings per proposed change: {ratio}.", file=stream)
     if actions > 1:
         print(FINDING_OVERLAP_NOTE, file=stream)
-    print_impact(report, stream)
     suppressed = report["diagnostics"].get("excluded_suppressed", 0)
     print(f"Suppressed finding records excluded from these inputs: {suppressed}.", file=stream)
     if suppressed:

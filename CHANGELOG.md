@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Lead private brief, text, Markdown, and summary CSV with work counts and visible inventory uncertainty. Separate reviewed retirement and potential exception follow-up from supported patches.
+- Record findings per distinct change and the assessed unmatched-image share in private run receipts and comparable snapshot history. Keep legacy snapshots readable.
+- Offer exactly approved action/finding thresholds for bounded private GitHub ticket summaries and put urgent blockers first in nondeliverable ticket previews.
+
 - Bound oversized private GitHub ticket summaries. Keep detailed references in the local plan and preserve the privacy boundary on GitLab and Jira.
 - Explain private cross-scope owner conflicts and show unverified OS image reviews even without a layer match when scanner evidence identifies the package.
 

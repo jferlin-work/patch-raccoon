@@ -5,6 +5,7 @@ import re
 
 from . import __version__
 from .inputs import InputError, obj, read_json, time
+from .history_metrics import compare_metrics, validate_metrics
 
 SCHEMA = "patch-raccoon.finding-snapshot.v1"
 TIERS = ("P0_NOW", "P1_NEXT", "P2_VERIFY", "P3_PLAN")
@@ -153,6 +154,8 @@ def validate_snapshot(snapshot):
                 or not isinstance(row["reason"], str) or not row["reason"]):
             raise InputError("invalid snapshot priority record")
     validate_actions(snapshot)
+    if "run_metrics" in snapshot:
+        validate_metrics(snapshot["run_metrics"], snapshot)
     return start, end, as_of
 
 
@@ -197,4 +200,5 @@ def compare(current, previous_path):
     return {"previous_completed_at": previous["completed_at"], "current_completed_at": current["completed_at"],
             "priority_comparison": "same_policy" if same_policy else "policy_changed",
             "counts": {key: len(values) for key, values in changes.items()}, "changes": changes,
-            "actions": compare_actions(previous, current, same_policy)}
+            "actions": compare_actions(previous, current, same_policy),
+            "run_metrics": compare_metrics(previous.get("run_metrics"), current.get("run_metrics"), same_policy)}

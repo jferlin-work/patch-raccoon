@@ -16,6 +16,7 @@ from .inputs import EC2, ECR, InputError, coverage_snapshot, epss_snapshot, kev_
 from .diagnostics import package_diagnostics, verification_steps
 from .inventory import Inventory, context_evidence
 from .history import attach_actions, attach_priorities, compare
+from .history_metrics import run_metrics
 from .pages import Capture
 from .layers import layer_report
 from .retirement import RetirementScope
@@ -478,9 +479,11 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
     layers = layer_report(records, base_lineage)
     if base_lineage is not None or layers["os_package_observations"]:
         report["base_layers"] = layers
+    report["run_metrics"] = run_metrics(queue, report.get("inventory_matching"), digest_map=digest_map is not None)
     if snapshot is not None:
         attach_priorities(snapshot, items, policy)
         attach_actions(snapshot, queue)
+        snapshot["run_metrics"] = report["run_metrics"]
         report["finding_snapshot"] = snapshot
         if previous is not None:
             report["delta"] = compare(snapshot, previous)

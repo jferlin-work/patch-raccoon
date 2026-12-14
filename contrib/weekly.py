@@ -231,6 +231,8 @@ def prepare(args, db, health):
             raise ValueError
         validate_input(report, source, health, phase)
         health["comparison"] = report["delta"]["actions"]["state"] if previous else "baseline"
+        health["run_metrics"] = report["run_metrics"]
+        health["trend"] = report["delta"]["run_metrics"] if previous else {"state": "baseline"}
         phase("preview")
         hashes = preview(run, report, targets(config), health)
         phase("publish")
