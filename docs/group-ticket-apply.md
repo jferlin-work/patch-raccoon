@@ -11,7 +11,7 @@ public destinations, unverified scope, and ambiguous writes fail closed.
 
 Prepare a private [grouped review](ticket-planning.md), inspect proposed group IDs and held
 counts, and compute the canonical hash of the parsed plan with `contrib.ticket_lifecycle.fingerprint`.
-Use owner-only files and an independently verified numeric project or repository ID.
+Use owner-only files and an independently verified numeric project or repository ID. Plans created before urgent coverage was checked must be regenerated before approval or apply. Keep original plans and approvals for read-only receipt export or reconciliation.
 
 ```sh
 python3 -m contrib.group_ticket_apply prepare team --only github:example/review \
@@ -43,6 +43,19 @@ On upgrade, an old ledger with the same numeric ID at another locator is also he
 manual review; older ledgers did not record the provider, so even a cross-provider numeric
 collision is ambiguous. New ledgers record the exact provider, keeping known GitLab and Jira
 IDs separate from GitHub. Do not run old and new versions concurrently against that state.
+For private GitHub delivery explicitly approved at `package-and-fix` or
+`full-evidence`, groups of more than three actions show their action count and
+at most three distinct summaries, ranked by priority and then per-action finding
+count. Summaries are selected from the existing disclosure allowlist. At
+`full-evidence`, the group also shows its distinct input finding count: it is not
+the sum of overlapping per-action counts. The full membership and evidence
+remain in the private plan, with no issue splitting. Reference-only bodies do not
+gain any details. Older elevated approvals that would render a different body
+must be re-prepared and explicitly approved before applying. Exact old approvals
+remain valid for read-only reconciliation and receipts; this does not retry a
+pending write. To update an already sent group with changed text, use a newer
+observation rather than replaying its old timestamp.
+
 Copying just the plan or deleting state provides no deduplication across machines. Closed issues
 don't get comments, and older observations can't write
 after a later closed check.

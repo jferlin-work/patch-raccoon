@@ -91,6 +91,93 @@ class GroupApplyTests(unittest.TestCase):
         calls = self.remote / "calls"
         return [row for line in calls.read_text().splitlines() if (row := json.loads(line))[1] == "POST"] if calls.exists() else []
 
+    def large_fixture(self, dest):
+        plan = self.fixture("large", dest)
+        issue = plan["issues"][0]
+        original = issue["actions"][0]
+        for i in range(150):
+            ident = f"{i:020x}"
+            evidence = (original.get("evidence") or {
+                "candidate_fix": "2.0", "assets": 1, "advisories": [], "advisory_count": 0,
+            }) | {"package": f"sample-{i % 6}", "findings": i + 1}
+            if i == 0:
+                issue["actions"] = []
+                issue["action_ids"] = []
+            issue["actions"].append(original | {"id": ident, "evidence": evidence})
+            issue["action_ids"].append(ident)
+        issue["finding_refs"] = ["private-finding-a", "private-finding-b", "private-finding-a"]
+        self.write("large.json", plan)
+        return plan
+
+    def test_large_private_group_keeps_complete_membership_and_bounds_body(self):
+        dest = DEST | {"detail": "full-evidence"}
+        self.config(dest)
+        plan = self.large_fixture(dest)
+        self.prepare("large", dest=dest)
+        approved = json.loads((self.private / "group-approval-large-approval.json").read_bytes())
+        write, = approved["writes"]
+        self.assertEqual(write["action_ids"], plan["issues"][0]["action_ids"])
+        self.assertIn("Grouped actions: 150.", write["body"])
+        self.assertIn("Distinct input findings across this group: 2.", write["body"])
+        self.assertIn("Showing 3 of 150 distinct action summaries;", write["body"])
+        self.assertEqual(write["body"].count("Action summary "), 3)
+        self.assertLess(len(write["body"].splitlines()), 30)
+        self.assertNotIn("private-finding", write["body"])
+        self.assertLess(write["body"].index("Distinct input findings: 150"),
+                        write["body"].index("Distinct input findings: 149"))
+        self.assertEqual(json.loads(self.call("apply", name="large", dest=dest).stdout), {"created": 1})
+        self.assertEqual(json.loads(self.call("apply", name="large", dest=dest).stdout), {"unchanged": 1})
+        post, = self.posts()
+        self.assertEqual(post[3]["body"].rsplit("\n", 1)[0], write["body"])
+
+    def test_large_group_does_not_expand_reference_only_or_package_only_visibility(self):
+        from contrib.group_ticket_apply import make_approval
+
+        for dest in (DEST, DEST | {"detail": "package-and-fix"}, {"type": "gitlab", "repo": "group/review"}):
+            plan = self.large_fixture(dest)
+            approved = make_approval(plan, dest, "101", [plan["issues"][0]["id"]], [])
+            legacy = make_approval(plan, dest, "101", [plan["issues"][0]["id"]], [], legacy=True)
+            if dest.get("detail") == "package-and-fix":
+                self.assertNotIn("Distinct input findings", approved["writes"][0]["body"])
+                self.assertIn("Showing 3 of 6 distinct action summaries;", approved["writes"][0]["body"])
+            else:
+                self.assertEqual(approved, legacy)
+
+    def test_old_large_approval_can_be_verified_for_recovery_but_not_applied(self):
+        from contrib.group_ticket_apply import make_approval, verify_approval
+        from patchqueue.inputs import InputError
+
+        dest = DEST | {"detail": "full-evidence"}
+        plan = self.large_fixture(dest)
+        legacy = make_approval(plan, dest, "101", [plan["issues"][0]["id"]], [], legacy=True)
+        for operation in ("reconcile", "receipts"):
+            verify_approval(plan, dest, legacy, fingerprint(legacy), operation)
+        with self.assertRaisesRegex(InputError, "Re-prepare"):
+            verify_approval(plan, dest, legacy, fingerprint(legacy), "apply")
+        with self.assertRaises(InputError):
+            verify_approval(plan, dest, legacy, "0" * 64, "reconcile")
+
+    def test_pre_coverage_plan_is_recovery_only(self):
+        from contrib.group_ticket_apply import apply, make_approval, verify_approval
+        from patchqueue.inputs import InputError
+
+        plan = self.large_fixture(DEST)
+        selected = [plan["issues"][0]["id"]]
+        plan.pop("urgent_blockers")
+        with self.assertRaisesRegex(InputError, "Regenerate the ticket plan"):
+            make_approval(plan, DEST, "101", selected, [])
+        old = make_approval(plan, DEST, "101", selected, [], recovery=True)
+        for operation in ("reconcile", "receipts"):
+            verify_approval(plan, DEST, old, fingerprint(old), operation)
+        with self.assertRaisesRegex(InputError, "Regenerate the ticket plan"):
+            verify_approval(plan, DEST, old, fingerprint(old), "apply")
+        with self.assertRaisesRegex(InputError, "Regenerate the ticket plan"):
+            apply(None, None, plan, old)
+        from contrib.ticket_plan import DIAGNOSTIC_REVIEW
+        diagnostic = plan | {"schema": DIAGNOSTIC_REVIEW, "urgent_blockers": {}}
+        with self.assertRaisesRegex(InputError, "Only a deliverable ticket plan"):
+            apply(None, None, diagnostic, old)
+
     def test_exact_approval_and_idempotent_apply_with_minimal_detail(self):
         self.prepare()
         self.assertFalse((self.remote / "calls").exists())

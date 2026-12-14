@@ -500,6 +500,9 @@ def trivy_records(path, document):
                 identity.append(evidence_kind)
             ref = "trivy:" + stable_key(identity)
             context = fix_options(fixed)
+            if exact and native and result.get("Class") == "os-pkgs":
+                # Preserve the scanner's class even when it has no package database path.
+                context["trivy_package_class"] = "os-pkgs"
             if graph and (dependency := graph.evidence(raw, target)):
                 context["dependency"] = dependency
             elif os_release:

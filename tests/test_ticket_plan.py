@@ -9,9 +9,10 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from contrib.connections import FORMAT as SETUP_FORMAT
+from contrib.group_ticket_apply import make_approval
 from contrib.issue_api import DeliveryError
 from contrib.ticket_lifecycle import RECEIPTS, fingerprint
-from contrib.ticket_plan import EXCEPTIONS, asset_key, build_plan
+from contrib.ticket_plan import DIAGNOSTIC_REVIEW, EXCEPTIONS, asset_key, build_plan
 from contrib.tickets import validate_plan
 from make_demo import ACCOUNT, AS_OF, ECR, HOST_1, HOST_2, REGION, STALE, T, WEB, finding, target
 from patchqueue import Capture, Policy, diagnose
@@ -91,6 +92,39 @@ class PlannerTests(unittest.TestCase):
         routing["queue_sha256"] = "a" * 64
         with self.assertRaises(InputError):
             build_plan(report, DEST, routing=routing)
+
+    def test_distinct_urgent_holds_fail_even_if_another_destination_is_configured(self):
+        report = self.queue([finding(1, HOST_1), finding(2, HOST_2, package="second")])
+        p0, p1 = report["queue"]
+        # Use the canonical priority labels enforced by the queue consumers.
+        from patchqueue.history import TIERS
+        p0["priority"], p1["priority"] = TIERS[:2]
+        def routed(action):
+            return route(report, action["id"], [(action["evidence"][0]["asset"], None)])
+        routing = routed(p0)
+        routing["items"].extend(routed(p1)["items"])
+        for item in routing["items"][1:]:
+            for scoped in [item, *item["scopes"]]:
+                scoped["route"]["destination"] = "github:other/restricted"
+        with self.assertRaisesRegex(InputError, p1["id"] + ": route_targets_another_destination"):
+            build_plan(report, DEST, routing=routing)
+        with self.assertRaises(InputError) as exc:
+            build_plan(report, DEST, routing=routing, cap=0)
+        self.assertIn(p0["id"] + ": issue_cap", str(exc.exception))
+        self.assertIn(p1["id"] + ": route_targets_another_destination", str(exc.exception))
+        self.assertNotIn("github:other/restricted", str(exc.exception))
+        diagnostic = build_plan(report, DEST, routing=routing, cap=0, preview_only=True)
+        self.assertEqual(diagnostic["schema"], DIAGNOSTIC_REVIEW)
+        self.assertEqual(set(diagnostic["urgent_blockers"]), {p0["id"], p1["id"]})
+        with self.assertRaises(InputError):
+            make_approval(diagnostic, DEST, "601", [p0["id"]], [])
+        with self.assertRaisesRegex(InputError, p0["id"] + ": route_missing"):
+            build_plan(report, DEST)
+        both = routed(p0)
+        both["items"].extend(routed(p1)["items"])
+        with self.assertRaisesRegex(InputError, p1["id"] + ": below_minimum_priority"):
+            build_plan(report, DEST, routing=both, minimum_priority="P0")
+        self.assertEqual(build_plan(report, DEST, routing=both)["urgent_blockers"], {})
 
     def test_exception_requires_actual_no_fix_even_with_unroutable_action(self):
         report = self.queue([finding(1, HOST_1, fixed=None)])
@@ -225,3 +259,17 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual((private / "ticket-review-review.json").stat().st_mode & 0o077, 0)
         self.assertEqual(run().returncode, 2)
         self.assertEqual(run("--apply").returncode, 2)
+        from patchqueue.history import TIERS
+        urgent = self.queue([finding(1, HOST_1)])
+        action, = urgent["queue"]
+        action["priority"] = TIERS[0]
+        self.save("queue.json", urgent)
+        denied = run("--out", "urgent")
+        self.assertEqual(denied.returncode, 2, denied.stderr)
+        self.assertIn(action["id"] + ": route_missing", denied.stderr)
+        self.assertNotIn(ACCOUNT, denied.stderr)
+        self.assertFalse((private / "ticket-review-urgent.json").exists())
+        diagnostic = run("--out", "diagnostic", "--preview-only")
+        self.assertEqual(diagnostic.returncode, 0, diagnostic.stderr)
+        self.assertEqual(json.loads((private / "ticket-review-diagnostic.json").read_text())["schema"],
+                         DIAGNOSTIC_REVIEW)

@@ -27,6 +27,7 @@ SLA = {"unconfigured", "past limit", "none confirmed overdue"}
 KINDS = {"change": "Review remediation", "retirement": "Review artifact retirement",
          "exception": "Review patch exception"}
 MAX_WRITES = 50
+MAX_GROUP_SUMMARIES = 3
 
 
 def checked_labels(values):
@@ -36,7 +37,31 @@ def checked_labels(values):
     return sorted(values)
 
 
-def draft(dest, issue, approved_labels, as_of):
+def group_summary_lines(dest, issue, actions, *, legacy=False):
+    if legacy or len(actions) <= MAX_GROUP_SUMMARIES:
+        summaries = list(dict.fromkeys(tuple(ticket_detail_lines(dest, action)) for action in actions))
+        return [line for summary in summaries[:5] for line in summary] + (
+            ["Additional change details remain in the private plan."] if len(summaries) > 5 else [])
+    # Summaries are already disclosure-filtered. Rank a repeated summary once,
+    # using its highest-ranked constituent, rather than adding overlapping counts.
+    summary_ranks = {}
+    for action in actions:
+        summary = tuple(ticket_detail_lines(dest, action))
+        rank = (action["priority"], -action["evidence"]["findings"], summary)
+        summary_ranks[summary] = min(rank, summary_ranks.get(summary, rank))
+    summaries = sorted(summary_ranks, key=summary_ranks.get)
+    lines = [f"Grouped actions: {len(actions)}."]
+    if dest["detail"] == "full-evidence":
+        lines.append(f"Distinct input findings across this group: {len(set(issue['finding_refs']))}.")
+    shown = min(MAX_GROUP_SUMMARIES, len(summaries))
+    lines.append(f"Showing {shown} of {len(summaries)} distinct action summaries; full group in the private plan.")
+    for i, summary in enumerate(summaries[:shown], 1):
+        lines.append(f"Action summary {i}:")
+        lines.extend(summary)
+    return lines
+
+
+def draft(dest, issue, approved_labels, as_of, *, legacy=False):
     kind = issue["kind"]
     if kind not in KINDS or issue["priority"] not in TIERS:
         raise InputError("Unknown issue kind or priority.")
@@ -102,11 +127,7 @@ def draft(dest, issue, approved_labels, as_of):
                 body.append(f"Review owner code: {owner}")
             body.append("Review only; this issue does not grant a risk exception or suppress a finding.")
         if detail:
-            summaries = list(dict.fromkeys(tuple(ticket_detail_lines(dest, action)) for action in actions))
-            for lines in summaries[:5]:
-                body.extend(lines)
-            if len(summaries) > 5:
-                body.append("Additional change details remain in the private plan.")
+            body.extend(group_summary_lines(dest, issue, actions, legacy=legacy))
     body.append("Use the group reference to find the detailed evidence in the approved private plan.")
     version = fingerprint([body, requested_labels, sorted(ids), issue["finding_refs"]])
     if dest["type"] in OPAQUE_PROVIDERS:
@@ -119,7 +140,14 @@ def draft(dest, issue, approved_labels, as_of):
             "labels": requested_labels, "action_ids": ids, "body": "\n".join([*body, "Observation: " + version])}
 
 
-def make_approval(plan, dest, project, selected, labels):
+def require_urgent_coverage(plan):
+    if plan.get("schema") != REVIEW:
+        raise InputError("Only a deliverable ticket plan can be applied.")
+    if plan.get("urgent_blockers") != {}:
+        raise InputError("Regenerate the ticket plan to verify urgent coverage before approving or applying.")
+
+
+def make_approval(plan, dest, project, selected, labels, *, legacy=False, recovery=False):
     if dest["type"] not in {"github", *OPAQUE_PROVIDERS} or dest.get("visibility", "confidential") != "confidential":
         raise SetupError("Grouped writes require a confidential issue destination.")
     if dest["type"] in OPAQUE_PROVIDERS and dest.get("detail", "reference-only") != "reference-only":
@@ -129,6 +157,8 @@ def make_approval(plan, dest, project, selected, labels):
     if (plan.get("schema") != REVIEW or plan["destination"] != dest or plan["notes"]
             or type(plan["cap"]) is not int or plan["cap"] < 0 or len(plan["issues"]) > plan["cap"]):
         raise InputError("Expected matching confidential destination plan without closure notes.")
+    if not recovery:
+        require_urgent_coverage(plan)
     index = {}
     for item in rows(plan["issues"], "plan issues"):
         key = item["id"]
@@ -140,12 +170,26 @@ def make_approval(plan, dest, project, selected, labels):
         raise InputError("Select one to 50 issues within the plan cap.")
     labels = checked_labels(labels)
     stamp = time(plan["as_of"], "as_of")
-    writes = [draft(dest, item, labels, stamp) for key, item in index.items() if key in selected]
+    writes = [draft(dest, item, labels, stamp, legacy=legacy) for key, item in index.items() if key in selected]
     membership = [x for item in writes for x in item["action_ids"]]
     if len(membership) != len(set(membership)):
         raise InputError("Selected drafts contain overlapping actions.")
     return {"schema": APPROVAL, "plan_sha256": fingerprint(plan), "destination": dest,
             "project_id": integer_id(project), "issue_ids": selected, "approved_labels": labels, "writes": writes}
+
+
+def verify_approval(plan, dest, approved, sha256, command):
+    if sha256 != fingerprint(approved):
+        raise InputError("Approval does not match the exact plan, scope or selection.")
+    inputs = (plan, dest, approved["project_id"], approved["issue_ids"], approved["approved_labels"])
+    recovery = command in {"reconcile", "receipts"}
+    if approved == make_approval(*inputs, recovery=recovery):
+        return
+    # Read-only recovery may verify an already approved old body. Apply never
+    # changes the user's approved payload, retries it, or skips pending state.
+    if recovery and approved == make_approval(*inputs, legacy=True, recovery=True):
+        return
+    raise InputError("Approval does not match the current payload. Re-prepare and review before applying.")
 
 
 def state(db):
@@ -241,6 +285,7 @@ def send(db, api, item, stamp, approval):
 
 
 def apply(db, api, plan, approval):
+    require_urgent_coverage(plan)
     stamp = time(plan["as_of"], "as_of")
     if stamp > datetime.now(UTC):
         raise InputError("The plan evaluation time is in the future.")
@@ -325,9 +370,7 @@ def main(argv=None):
                 (args.command == "receipts" and not args.out)):
             raise InputError("Invalid controls for the selected command.")
         approved = private_read(Path("private") / approval_file)
-        if (args.sha256 != fingerprint(approved) or approved != make_approval(
-                plan, dest, approved["project_id"], approved["issue_ids"], approved["approved_labels"])):
-            raise InputError("Approval does not match the exact plan, scope or selection.")
+        verify_approval(plan, dest, approved, args.sha256, args.command)
         with ledger(dest) as db:
             state(db)
             if args.command == "receipts":
