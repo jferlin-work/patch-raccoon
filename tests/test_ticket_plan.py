@@ -126,6 +126,65 @@ class PlannerTests(unittest.TestCase):
             build_plan(report, DEST, routing=both, minimum_priority="P0")
         self.assertEqual(build_plan(report, DEST, routing=both)["urgent_blockers"], {})
 
+    def test_opt_in_verifies_image_lineage_without_faking_remediation(self):
+        from patchqueue.routing import preview
+
+        examples = ROOT / "examples"
+        scan = examples / "review-demos/urgent-trivy-os.json"
+        report = diagnose(scan, policy=Policy(AS_OF), kev=examples / "kev.json")
+        action, = report["queue"]
+        policy = self.save("routes.json", {
+            "schema": "patch-raccoon/routing-policy/v1", "default_owner": "triage",
+            "rules": [{"id": "image", "fix_kind": "likely_base_image", "owner": "registry",
+                       "labels": [], "issue_type": "Task", "destination": "github:sample-org/review"}]})
+        routes = preview(report, policy)
+        before = deepcopy(report)
+        self.assertEqual(action["priority"], "P1_NEXT")
+        with self.assertRaisesRegex(InputError, "route_not_resolved"):
+            build_plan(report, DEST, routing=routes)
+        accepted = build_plan(report, DEST, routing=routes, verify_base_image=True)
+        issue, = accepted["issues"]
+        self.assertIs(accepted["verify_base_image_opt_in"], True)
+        self.assertEqual(accepted["urgent_blockers"], {})
+        self.assertEqual((issue["kind"], issue["basis"], issue["action"], issue["priority"], issue["owner"]),
+                         ("verify_base_image", "verify_base_image", "VERIFY_BASE_IMAGE", "P1_NEXT", "registry"))
+        self.assertIs(issue["review_only"], True)
+        self.assertIs(issue["lineage_verified"], False)
+        self.assertEqual(issue["action_ids"], [action["id"]])
+        self.assertEqual(issue["actions"][0]["action"], "PATCH")
+        self.assertEqual(report, before)
+
+        with self.assertRaisesRegex(InputError, "requires a matching"):
+            build_plan(report, DEST, verify_base_image=True)
+        with self.assertRaisesRegex(InputError, "requires a confidential"):
+            build_plan(report, dict(DEST, visibility="public"), routing=routes, verify_base_image=True)
+        with self.assertRaisesRegex(InputError, "another_destination"):
+            build_plan(report, dict(DEST, repo="sample-org/other"), routing=routes, verify_base_image=True)
+
+        for field, value in (("lineage_verified", True), ("owner_source", "default"), ("status", "resolved"),
+                             ("priority", "P2_VERIFY"), ("rule_ids", [])):
+            with self.subTest(field=field):
+                untrusted = deepcopy(routes)
+                untrusted["items"][0][field] = value
+                with self.assertRaises(InputError):
+                    build_plan(report, DEST, routing=untrusted, verify_base_image=True)
+        inconsistent = deepcopy(routes)
+        inconsistent["items"][0]["scopes"][0]["asset"]["id"] += "-other"
+        with self.assertRaisesRegex(InputError, "route_scope_mismatch"):
+            build_plan(report, DEST, routing=inconsistent, verify_base_image=True)
+
+        forged = deepcopy(report)
+        # A forged routing-preview entry still needs the queue's actual OS identity.
+        forged["queue"][0]["evidence"][0]["package_context"].pop("trivy_package_class")
+        forged_routes = deepcopy(routes)
+        forged_routes["queue_sha256"] = fingerprint(forged["queue"])
+        with self.assertRaisesRegex(InputError, "route_not_resolved"):
+            build_plan(forged, DEST, routing=forged_routes, verify_base_image=True)
+
+        low = diagnose(scan, policy=Policy(AS_OF))
+        low_plan = build_plan(low, DEST, routing=preview(low, policy), verify_base_image=True)
+        self.assertEqual(low_plan["issues"], [])
+
     def test_exception_requires_actual_no_fix_even_with_unroutable_action(self):
         report = self.queue([finding(1, HOST_1, fixed=None)])
         action, = report["queue"]

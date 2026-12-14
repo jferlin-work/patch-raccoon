@@ -445,6 +445,29 @@ def propose(scope, kind, config, rules, tags, default, review, precedence):
     return proposal, selected_mapped
 
 
+def component_key(row, layer):
+    fields = ("finding_ref", "package", "reported_version", "arch", "epoch", "release", "path", "fixed_version")
+    return asset_key(row["asset"]), layer, *(row[field] for field in fields)
+
+
+def verified_base_components(report):
+    return {component_key(row, build["source_layer_hash"])
+            for build in report.get("base_layers", {}).get("rebuild_recommendations", ())
+            for row in build["components"]}
+
+
+def classify_group_with_reasons(group, components):
+    classifications = {classify_with_reason(row, component_key(row, row.get("source_layer_hash"))
+                                            in components) for row in group["evidence"]}
+    kinds = {kind for kind, _ in classifications}
+    kind = next(iter(kinds)) if len(kinds) == 1 else "unclassified"
+    return kind, kinds, classifications
+
+
+def classify_group(group, components):
+    return classify_group_with_reasons(group, components)[0]
+
+
 def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None):
     default, configs, rules, precedence = read_rules(policy_path)
     tags = ResourceTags.load(tag_directory, report["policy"], expected_scope_sha256)
@@ -504,17 +527,9 @@ def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None)
                       "review_reasons": reasons, "scopes": list(scoped), **extra})
 
     builds = report.get("base_layers", {}).get("rebuild_recommendations", ())
-    def component_key(row, layer):
-        fields = ("finding_ref", "package", "reported_version", "arch", "epoch", "release", "path", "fixed_version")
-        return asset_key(row["asset"]), layer, *(row[field] for field in fields)
-
-    verified_components = {component_key(row, build["source_layer_hash"])
-                           for build in builds for row in build["components"]}
+    components = verified_base_components(report)
     for group in report["queue"]:
-        classifications = {classify_with_reason(row, component_key(row, row.get("source_layer_hash"))
-                                                in verified_components) for row in group["evidence"]}
-        kinds = {kind for kind, _ in classifications}
-        kind = next(iter(kinds)) if len(kinds) == 1 else "unclassified"
+        kind, kinds, classifications = classify_group_with_reasons(group, components)
         extra = {}
         if kind == "unclassified":
             unresolved = {reason for _, reason in classifications if reason is not None}
