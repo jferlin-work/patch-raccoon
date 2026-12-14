@@ -434,8 +434,16 @@ def print_work_summary(report, groups, has_inventory, patches, stream, *, markdo
     print("Each change is counted once. A scanner finding can cover several packages and appear in more than one row. "
           "A workload match does not prove package execution; a missing match does not prove an image is unused.",
           file=stream)
-    if not has_inventory:
-        print("No workload inventory supplied; image deployment is unknown.", file=stream)
+    categories = {row["category"]: row["actions"] for row in work["categories"]}
+    if categories.get("unknown_image_patch"):
+        if has_inventory:
+            print("For unknown workloads, refresh the inventory and verify the running image digest before rerunning.",
+                  file=stream)
+        else:
+            print("For unknown workloads, rerun with --workloads and a fresh inventory of running image digests.",
+                  file=stream)
+    if categories.get("inferred_image_patch"):
+        print("For inferred matches, verify the running image digest.", file=stream)
     if patches:
         patch = patches[0]
         match = "platform-inferred; verify the running digest" if patch["row_type"] == "platform_inferred_patch" else "observed"
@@ -445,12 +453,23 @@ def print_work_summary(report, groups, has_inventory, patches, stream, *, markdo
     else:
         print("No grouped patch candidate has enough observed or platform-inferred workload evidence.", file=stream)
     reviewed, potential = work_closing(report, groups, work)
-    retirement_label = str(reviewed) if reviewed is not None else "unknown (no reviewed scope)"
-    host = next((row["actions"] for row in work["categories"] if row["category"] == "host_patch"), 0)
-    print(f"Closing review: {work['distinct_findings']} distinct ranked findings come down to "
-          f"{work['distinct_actions'] - host - potential} other proposed changes or checks, "
-          f"{retirement_label} reviewed retirement candidates, {potential} potential exception reviews, "
-          f"and {host} host patches. Retirement is a separate asset review; exception reviews are not approvals.", file=stream)
+    host = categories.get("host_patch", 0)
+    checks = categories.get("verify_fix", 0)
+    changes = work["distinct_actions"] - host - potential - checks
+
+    def count(number, noun, plural=None):
+        return f"{number} {noun if number == 1 else plural or noun + 's'}"
+
+    print(f"Closing review: {count(work['distinct_findings'], 'distinct scanner finding')} across "
+          f"{count(changes, 'other change')}, {count(checks, 'fix check')}, "
+          f"{count(potential, 'potential exception review')}, and {count(host, 'host patch', 'host patches')}.",
+          file=stream)
+    if reviewed is None:
+        print("Retirement is unknown: no reviewed retirement scope was supplied.", file=stream)
+    else:
+        print(f"Separate retirement review: {count(reviewed, 'reviewed candidate')}.", file=stream)
+    if potential:
+        print("Exception reviews are not approvals.", file=stream)
     if markdown:
         print(file=stream)
 

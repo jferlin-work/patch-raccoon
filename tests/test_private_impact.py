@@ -128,10 +128,10 @@ class PrivateImpactTests(unittest.TestCase):
             self.assertIn("distinct scanner findings", body.lower())
             self.assertIn("Largest grouped patch candidate:", body)
             self.assertIn("Closing review:", body)
-            self.assertIn("distinct ranked findings come down to", body)
+            self.assertIn("5 distinct scanner findings across 2 other changes, 0 fix checks, 0 potential exception reviews, and 2 host patches.", body)
             lead = body.removeprefix("# Patch queue\n\n") if fmt == "markdown" else body
             self.assertTrue(lead.startswith(("Work to review", "**Work to review**")))
-            self.assertIn("unknown (no reviewed scope)", body)
+            self.assertIn("Retirement is unknown: no reviewed retirement scope was supplied.", body)
         self.assertEqual(report["queue"][0]["findings"], 3)
         self.assertEqual(report["queue"][int(patch["queue_position"]) - 1]["id"], patch["action_id"])
         for fmt in ("brief", "text"):
@@ -179,9 +179,15 @@ class PrivateImpactTests(unittest.TestCase):
         self.assertIn("[scope 1 of 2]", body)
         self.assertIn("[scope 2 of 2]", body)
         self.assertIn("ECR (unverified)", body)
+        self.assertIn("rerun with --workloads and a fresh inventory of running image digests", body)
+        self.assertIn("Retirement is unknown: no reviewed retirement scope was supplied.", body)
         scopes = [row for row in parsed(output(report, "summary-csv")) if row["row_type"] not in {"work", "work_closing"}]
         self.assertEqual(len(scopes), 3)
         self.assertTrue(all(not r["known_exploited"] and not r["observed_workloads"] for r in scopes))
+        supplied = output(self.report(rows, []), "brief")
+        self.assertIn("refresh the inventory and verify the running image digest", supplied)
+        self.assertNotIn("rerun with --workloads", supplied)
+        self.assertIn("Retirement is unknown: no reviewed retirement scope was supplied.", supplied)
         unknown, = [r for r in scopes if r["identity"] == "unverified"]
         self.assertEqual((unknown["repository"], unknown["assets"]), ("", ""))
 
