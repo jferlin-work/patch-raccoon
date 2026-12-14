@@ -70,3 +70,5 @@ python3 start.py tickets team --run-dir "$RUN" --only "$TARGET" \
 ```
 
 Only after independently confirming that **no remote write occurred** may an operator use `--reconcile "$REFERENCE" --confirm-absent` with the same run and target. This clears the pending intent locally. It does not send a ticket. A mistaken absence confirmation can cause a duplicate on the next delivery.
+
+For a private grouping and capacity review, use the [offline grouped ticket planner](ticket-planning.md). Its limits do not govern this delivery command.

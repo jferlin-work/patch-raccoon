@@ -1,0 +1,190 @@
+"""Offline counterexamples for grouping, retirement, exceptions and lifecycle."""
+from copy import deepcopy
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from contrib.connections import FORMAT as SETUP_FORMAT
+from contrib.issue_api import DeliveryError
+from contrib.ticket_lifecycle import RECEIPTS, fingerprint
+from contrib.ticket_plan import EXCEPTIONS, asset_key, build_plan
+from contrib.tickets import validate_plan
+from make_demo import ACCOUNT, AS_OF, ECR, HOST_1, HOST_2, REGION, STALE, T, WEB, finding, target
+from patchqueue import Capture, Policy, diagnose
+from patchqueue.inputs import InputError
+from patchqueue.pages import FORMAT
+
+DEST = {"type": "github", "repo": "sample-org/review"}
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def route(report, action, scopes, kind="host_patch", owner="platform"):
+    route_ = {"destination": "github:sample-org/review", "issue_type": "review", "labels": ["review"]}
+    fields = {"owner": owner, "owner_source": "tag", "status": "resolved", "route": route_}
+    item = {"id": action, **fields, "fix_kind": kind,
+            "scopes": [{"asset": asset, "workload": workload, **fields,
+                        "owner_tag_keys": ["Owner"], "tag_capture_state": "fresh"}
+                       for asset, workload in scopes]}
+    return {"schema": "patch-raccoon/routing-preview/v1", "as_of": report["policy"]["as_of"],
+            "queue_sha256": fingerprint(report["queue"]), "items": [item]}
+
+
+class PlannerTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+
+    def save(self, name, data):
+        path = self.root / name
+        path.write_text(json.dumps(data))
+        return path
+
+    def queue(self, findings, inventory=(), **kw):
+        return diagnose(self.save("source.json", {"findings": findings}),
+                        policy=Policy(AS_OF), workloads=self.save("workloads.json", {"workloads": list(inventory)}), **kw)
+
+    def test_fallback_groups_only_shared_remediation_surface_and_honors_caps(self):
+        report = self.queue([finding(1, HOST_1), finding(2, HOST_2), finding(3, WEB, kind=ECR),
+                             finding(4, HOST_2, fixed="2.0.0")])
+        plan = build_plan(report, DEST)
+        self.assertEqual(sorted(len(i["action_ids"]) for i in plan["issues"]), [1, 1, 2])
+        self.assertEqual(build_plan(report, DEST, cap=1)["counts"]["issues_held"], 2)
+        self.assertEqual(build_plan(report, DEST, cap=0)["counts"]["actions_held"], 4)
+        self.assertEqual(build_plan(report, DEST, minimum_priority="P1")["counts"]["actions_held"], 4)
+        with self.assertRaises(DeliveryError):
+            validate_plan(plan)
+
+    def test_exact_target_groups_distinct_packages_but_separates_owners(self):
+        findings = [finding(1, HOST_1), finding(2, HOST_1, package="unrelated"), finding(3, HOST_2)]
+        inventory = [target(HOST_1, "demo", change_target="retail"), target(HOST_2, "other", change_target="retail", owner="other")]
+        report = self.queue(findings, inventory)
+        before = deepcopy(report)
+        plan = build_plan(report, DEST)
+        self.assertEqual(sorted(len(issue["action_ids"]) for issue in plan["issues"]), [1, 2])
+        self.assertEqual(report, before)
+        self.assertEqual({i["id"] for i in plan["issues"]},
+                         {i["id"] for i in build_plan(report, dict(DEST, repo="Sample-Org/Review"))["issues"]})
+        self.assertFalse({i["id"] for i in plan["issues"]} &
+                         {i["id"] for i in build_plan(report, dict(DEST, repo="different/review"))["issues"]})
+
+    def test_same_target_keeps_different_resource_surfaces_and_remediation_types_separate(self):
+        report = self.queue([finding(1, HOST_1), finding(2, WEB, kind=ECR), finding(3, WEB, kind=ECR, fixed="NotAvailable", package="unfixed-lib")],
+                            [target(HOST_1, "host", change_target="shared"),
+                             target(WEB, "service", kind=ECR, change_target="shared")])
+        self.assertTrue(all(a["change_target"] == "shared" for a in report["queue"]))
+        plan = build_plan(report, DEST, cap=10)
+        self.assertEqual(len(plan["issues"]), 3)
+        self.assertEqual({i["action"] for i in plan["issues"]}, {"PATCH", "MITIGATE"})
+        self.assertTrue(all(len(i["action_ids"]) == 1 for i in plan["issues"]))
+
+    def test_route_requires_exact_queue_and_scope(self):
+        report = self.queue([finding(1, HOST_1)])
+        action, = report["queue"]
+        routing = route(report, action["id"], [(action["evidence"][0]["asset"], None)])
+        self.assertEqual(build_plan(report, DEST, routing=routing)["issues"][0]["owner"], "platform")
+        self.assertFalse(build_plan(report, dict(DEST, repo="elsewhere/review"), routing=routing)["issues"])
+        routing["items"][0]["scopes"] = []
+        self.assertFalse(build_plan(report, DEST, routing=routing)["issues"])
+        routing["queue_sha256"] = "a" * 64
+        with self.assertRaises(InputError):
+            build_plan(report, DEST, routing=routing)
+
+    def test_exception_requires_actual_no_fix_even_with_unroutable_action(self):
+        report = self.queue([finding(1, HOST_1, fixed=None)])
+        action, = report["queue"]
+        sidecar = {"schema": EXCEPTIONS, "exceptions": [
+            {"action_id": action["id"], "owner": "platform", "review_by": T}]}
+        issue, = build_plan(report, DEST, exceptions=sidecar)["issues"]
+        self.assertTrue(issue["exception"]["overdue"])
+        self.assertEqual(build_plan(report, DEST, exceptions=sidecar, cap=0)["overdue_exceptions"], [action["id"]])
+        fixed = self.queue([finding(1, HOST_1)])
+        action, = fixed["queue"]
+        sidecar["exceptions"][0]["action_id"] = action["id"]
+        routing = route(fixed, action["id"], [(action["evidence"][0]["asset"], None)])
+        routing["items"][0]["status"] = "conflict"
+        with self.assertRaises(InputError):
+            build_plan(fixed, DEST, routing=routing, exceptions=sidecar, cap=0, minimum_priority="P0")
+
+    def test_retirement_requires_review_route_and_unprotected_image(self):
+        workloads = self.save("workloads.json", {"workloads": []})
+        scope = {"account": ACCOUNT, "region": REGION, "repository": "web"}
+        digest = WEB.partition("@")[2]
+        directory = self.save("scope.json", {"format": "patch-raccoon/retirement-scope/v1",
+                            "observed_at": T, "workloads_sha256": sha256(workloads.read_bytes()).hexdigest(),
+                            "all_consumers_checked": True, "retention_checked": True,
+                            "images": [dict(scope, platform_digest=digest)]})
+        evidence = self.save("ecr.json", {"schema": "patch-raccoon/ecr-image-evidence/v1", "observed_at": T,
+                             "reviewed_protected_tag_patterns": ["keep*"],
+                             "images": [dict(scope, digest=digest, pushed_at=STALE, tags=["fixture"])],
+                             "lifecycle_receipts": []})
+        report = self.queue([finding(1, WEB, kind=ECR, image_count=0)], retirement_scope=directory,
+                            ecr_image_evidence=evidence)
+        asset = report["retirement_review"]["candidates"][0]["asset"]
+        routing = route(report, "retire:" + fingerprint(asset_key(asset))[:20], [(asset, None)], kind="retirement")
+        self.assertFalse(build_plan(report, DEST, routing=routing)["issues"])
+        issue, = build_plan(report, DEST, routing=routing, retirement=True)["issues"]
+        self.assertEqual(issue["action"], "RETIRE_REVIEW")
+        self.assertEqual(issue["retirement"]["last_pushed"]["age_days"], 8)
+        report["ecr_image_evidence"]["images"][0]["protection_state"] = "matched"
+        self.assertFalse(build_plan(report, DEST, routing=routing, retirement=True)["issues"])
+
+    def capture(self, day, status, **filters):
+        d = self.root / ("capture-" + str(day))
+        d.mkdir(exist_ok=True)
+        page = self.save(d / "page-000001.json", {"findings": [
+            finding(1, HOST_1, status=status)] if status else []})
+        self.save(d / "manifest.json", {"format": FORMAT, "region": REGION,
+                  "filterCriteria": {"awsAccountId": [{"comparison": "EQUALS", "value": ACCOUNT}], **filters},
+                  "startedAt": f"2026-12-{day:02d}T00:00:00Z", "completedAt": f"2026-12-{day:02d}T00:01:00Z",
+                  "expectedTotal": int(bool(status)), "pages": [{"file": page.name,
+                      "sha256": sha256(page.read_bytes()).hexdigest(), "requestTokenSha256": None}]})
+        return diagnose(Capture(d), policy=Policy(AS_OF.replace(day=day))), d
+
+    def history(self, **filters):
+        report, path = self.capture(1, "ACTIVE", **filters)
+        prior = build_plan(report, DEST)
+        receipt = {"id": prior["issues"][0]["id"], "remote": "1", "delivery": "a" * 32,
+                   "state": "accepted", "accepted_at": "2026-12-01T21:00:00Z", "note": None}
+        return dict(previous=report, prior_plan=prior, previous_capture=path, project_id="112",
+                    capture=self.root / "capture-2", receipts={
+                        "schema": RECEIPTS, "project_id": "112", "plan_sha256": fingerprint(prior),
+                        "tickets": [receipt]})
+
+    def test_closed_alone_is_not_proof_and_partial_capture_does_not_draft(self):
+        history = self.history()
+        for status in (None, "SUPPRESSED", "ACTIVE", "CLOSED"):
+            report, _ = self.capture(2, status)
+            plan = build_plan(report, DEST, history=history)
+            self.assertEqual(plan["notes"], [])
+            if status == "CLOSED":
+                self.assertEqual(plan["skipped_notes"][0]["reason"], "scanner_closed_needs_remediation_proof")
+        with self.assertRaises(InputError):
+            build_plan(report, DEST, history=history | {"project_id": "666"})
+
+    def test_active_only_manifest_cannot_authorize_lifecycle_states(self):
+        f = {"findingStatus": [{"comparison": "EQUALS", "value": "ACTIVE"}]}
+        history = self.history(**f)
+        report, _ = self.capture(2, "CLOSED", **f)
+        with self.assertRaises(InputError):
+            build_plan(report, DEST, history=history)
+
+    def test_cli_outputs_private_review_only_cannot_apply_or_overwrite(self):
+        private = self.root / "private"
+        private.mkdir(mode=0o700)
+        self.save(private / "team.json", {"format": SETUP_FORMAT, "destinations": [DEST],
+                                         "source": {"type": "file", "file": "source.json"}})
+        self.save("queue.json", self.queue([finding(1, HOST_1)]))
+        cmd = [sys.executable, "-S", "-m", "contrib.ticket_plan", "team", "--only", "github:sample-org/review",
+               "--queue", "queue.json", "--out", "review"]
+        env = {"PATH": "", "HOME": str(self.root), "PYTHONPATH": str(ROOT)}
+        def run(*args):
+            return subprocess.run([*cmd, *args], cwd=self.root, env=env, text=True, capture_output=True)
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(ACCOUNT, result.stdout)
+        self.assertEqual((private / "ticket-review-review.json").stat().st_mode & 0o077, 0)
+        self.assertEqual(run().returncode, 2)
+        self.assertEqual(run("--apply").returncode, 2)
