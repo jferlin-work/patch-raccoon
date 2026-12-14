@@ -10,6 +10,8 @@
 
 - Add a ranked queue and a separate workload CSV exercise to the optional blind reader trial. These are test materials, not reader results.
 
+- Flag matching GCP manifest paths for Python, Go and Maven when package evidence is unknown. A manifest does not prove installation. For literal-path checks, reconvert the original GCP export: older converted files may have lost significant spaces.
+
 - Withhold disputed Artifact Analysis fixes, including case variants of `PYTHON`, `GO`, `MAVEN` and `PYPI`. Preserve platform and fix evidence, and keep uncertain copies separate for verification. Reconvert old exports and check [action ID changes](docs/outputs.md#conflicting-fix-reports) before syncing tickets.
 
 - Identify the advisory on private mitigation and fix-verification cards so separate checks on the same package copy can be distinguished without opening JSON.
