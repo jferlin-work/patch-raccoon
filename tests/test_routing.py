@@ -1,0 +1,263 @@
+"""Offline routing preview regression tests with fictional scanner, config and tag receipts."""
+from datetime import timedelta
+from hashlib import sha256
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from make_demo import ACCOUNT, AS_OF, EC2, ECR, HOST_1, HOST_2, REGION, STALE, WEB, finding, target
+from patchqueue.routing import ECR_REPOSITORY, MANIFEST, POLICY, PREVIEW, RESOURCES
+from test_brief import cli
+
+DARK = "example-worker@sha256:" + "b" * 64
+DARK2 = "example-worker@sha256:" + "c" * 64
+BASE = "example-base@sha256:" + "d" * 64
+LAYER = "sha256:" + "e" * 64
+SCOPE_PIN = "7" * 64
+TAG_KEYS = ["App", "Environment", "Impact", "OnCall", "Owner", "Team"]
+
+
+def app(i, resource=WEB, **kwargs):
+    fields = {"kind": ECR, "package": "fictional-wheel", "manager": "PYTHON", "fixed": "3.0.0",
+              "path": "/app/site-packages/fictional_wheel-1.2.3.dist-info/METADATA"}
+    return finding(i, resource, **(fields | kwargs))
+
+
+def rule(kind, owner="fallback", **fields):
+    return {"id": kind, "fix_kind": kind, "owner": owner, "destination": "jira:DEMO",
+            "issue_type": "Task", "labels": ["patch"], **fields}
+
+
+class RoutingTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.tags = self.root / "snapshot"
+        self.tags.mkdir()
+        self.rules = self.root / "rules.json"
+        self.scan = self.root / "scan.json"
+        self.output = self.root / "preview.json"
+        self.config = {
+            "schema": POLICY, "default_owner": "triage",
+            "tags": {"default": {"owner": {"Owner": {"owner_code": "app-team", "other_code": "other-team"}},
+                                 "team": {"Team": {"team_code": "app-team", "alternate_code": "other-team"}},
+                                 "app": {"App": {"app_code": "app-team"}},
+                                 "environment": {"Environment": {"prod_code": "prod"}},
+                                 "criticality": {"Impact": {"tier_code": "crown_jewel"}}},
+                     "host_patch": {"owner": {"OnCall": {"host_code": "platform"}}}},
+            "rules": [rule("app_dependency"), rule("host_patch"), rule("bundled_binary"),
+                      rule("base_rebuild"), rule("retirement")],
+        }
+
+    def write(self, path, data):
+        path.write_text(json.dumps(data))
+        return path
+
+    def receipt(self, *, repos=None, hosts=None, complete=True, keys=TAG_KEYS, stamp=None, **manifest_fields):
+        resources = [{"kind": kind, "id": identity, "tags": tags}
+                     for kind, scopes in [(ECR_REPOSITORY, repos), (EC2, hosts)]
+                     for identity, tags in (scopes or {}).items()]
+        raw = self.write(self.tags / "resources.json", {"schema": RESOURCES, "resources": resources}).read_bytes()
+        coverage = {ECR_REPOSITORY: "not_requested" if repos is None else "complete" if complete else "partial",
+                    EC2: "not_requested" if hosts is None else "complete", ECR: "not_requested"}
+        manifest = {"schema": MANIFEST, "account": ACCOUNT, "region": REGION,
+                    "observed_at": stamp or AS_OF.isoformat(), "resources_sha256": sha256(raw).hexdigest(),
+                    "resource_count": len(resources), "complete": complete, "coverage": coverage,
+                    "scope_sha256": SCOPE_PIN, **manifest_fields}
+        if keys is not None:
+            manifest["tag_keys"] = keys
+        self.write(self.tags / "manifest.json", manifest)
+
+    def preview(self, findings, *, options=(), tags=True, ok=True, raw=False, pin=SCOPE_PIN):
+        self.write(self.scan, {"findings": findings})
+        self.write(self.rules, self.config)
+        args = ["--findings", self.scan, "--as-of", AS_OF.isoformat(), *options]
+        if raw:
+            return json.loads(cli(*args).stdout)
+        args.extend(["--format", "routing-json", "--routing-policy", self.rules, "--output", self.output])
+        if tags:
+            args.extend(["--resource-tags-dir", self.tags])
+            if pin is not None:
+                args.extend(["--resource-tag-scope-sha256", pin])
+        result = cli(*args, check=ok)
+        if ok:
+            self.assertEqual((result.stdout, result.stderr), ("", ""))
+            return json.loads(self.output.read_bytes())
+        return result
+
+    def test_tag_rule_default_provenance_and_inventory_overlay_do_not_change_queue(self):
+        self.receipt(repos={"web": {"Owner": "owner_code", "Team": "team_code", "App": "app_code",
+                                    "Environment": "prod_code", "Impact": "tier_code"},
+                            "example-worker": {}}, hosts={HOST_1: {"OnCall": "host_code"}})
+        scan = [app(1), app(2, DARK), app(3, DARK2, fixed=None), finding(4, HOST_1)]
+        inventory = self.write(self.root / "inventory.json", {"workloads": [
+            target(WEB, "fictional-service", kind=ECR, owner=None, env="nonprod", criticality="unknown")
+        ]})
+        args = ("--workloads", inventory)
+        baseline = self.preview(scan, tags=False, raw=True, options=args)
+        report = self.preview(scan, options=args)
+        self.assertEqual(report["schema"], PREVIEW)
+        self.assertEqual(report["queue_sha256"],
+                         sha256(json.dumps(baseline["queue"], ensure_ascii=False, separators=(",", ":"),
+                                           sort_keys=True).encode()).hexdigest())
+        self.assertEqual(self.preview(scan, tags=False, raw=True, options=args), baseline)
+        routes = {r["scopes"][0]["asset"]["id"]: r for r in report["items"]}
+        tagged = routes[WEB]
+        self.assertEqual((tagged["owner"], tagged["owner_source"], tagged["route"]["destination"]),
+                         ("app-team", "tag", "jira:DEMO"))
+        scope, = tagged["scopes"]
+        self.assertEqual(scope["tag_resource"], {"kind": ECR_REPOSITORY, "account": ACCOUNT, "region": REGION, "id": "web"})
+        self.assertEqual(scope["environment"], {"value": "nonprod", "source": "inventory", "state": "conflict"})
+        self.assertEqual(scope["criticality"], {"value": "crown_jewel", "source": "tag", "keys": ["Impact"]})
+        self.assertEqual((routes[DARK]["owner"], routes[DARK]["owner_source"]), ("fallback", "rule"))
+        self.assertEqual((routes[DARK2]["owner"], routes[DARK2]["owner_source"], routes[DARK2]["route"]),
+                         ("triage", "default", None))
+        self.assertEqual((routes[HOST_1]["owner"], routes[HOST_1]["fix_kind"]), ("platform", "host_patch"))
+        self.assertEqual(report["counts"]["owner_review_by_reason"], {"owner_tags_missing": 2})
+        self.assertNotIn("owner_code", self.output.read_text())
+        self.assertNotIn("tier_code", self.output.read_text())
+        self.assertEqual(self.output.stat().st_mode & 0o777, 0o600)
+
+    def test_conflicts_prevent_a_route_without_discarding_explicit_inventory(self):
+        self.config["rules"].append(rule("host_patch", "second-fallback", id="alternate", destination="gh:other/repo"))
+        self.receipt(repos={"web": {"Owner": "owner_code", "Team": "alternate_code"}},
+                     hosts={HOST_1: {}, HOST_2: {"OnCall": "host_code", "Team": "alternate_code"}})
+        inventory = self.write(self.root / "inventory.json", {"workloads": [
+            target(WEB, "fictional-service", kind=ECR, owner="inventory-owner"),
+        ]})
+        # Distinct actions on the same asset must report the ownership gap only once.
+        report = self.preview([app(1), app(2, package="other-wheel",
+                            path="/app/site-packages/other_wheel-1.2.3.dist-info/METADATA"),
+                           finding(3, HOST_1), finding(4, HOST_2)], options=("--workloads", inventory))
+        self.assertTrue(all(r["status"] == "conflict" and r["route"] is None for r in report["items"]))
+        self.assertEqual({r["owner"] for r in report["items"] if r["fix_kind"] == "app_dependency"},
+                         {"inventory-owner"})
+        self.assertEqual(report["counts"]["owner_review_assets"], 3)
+        self.assertEqual(report["counts"]["owner_review_by_reason"]["owner_tags_conflicting"], 2)
+        self.assertEqual(report["counts"]["owner_review_by_reason"]["owner_tags_missing"], 1)
+        self.assertIn("routing_rule_owners_conflict", self.output.read_text())
+
+    def test_partial_stale_future_out_of_scope_or_uncollected_tags_do_not_prove_absence(self):
+        for kwargs in (
+            {"complete": False}, {"stamp": STALE}, {"account": "222222222222"},
+            {"stamp": (AS_OF + timedelta(hours=1)).isoformat()},
+            {"keys": ["Owner"]}, {"keys": None}, {"repos": {"another-repo": {}}},
+        ):
+            with self.subTest(kwargs=kwargs):
+                self.receipt(**({"repos": {"web": {}}} | kwargs))
+                result = self.preview([app(1)])
+                item, = result["items"]
+                self.assertEqual(item["owner_source"], "rule")
+                self.assertEqual(result["counts"]["owner_review_by_reason"], {"owner_tags_unavailable": 1})
+
+    def test_validation_and_atomicity_fail_closed(self):
+        self.receipt(repos={"web": {}})
+        fixtures = [app(1)]
+        self.preview(fixtures)
+        baseline = self.output.read_bytes()
+        self.tags.joinpath("resources.json").write_text("{}")
+        result = self.preview(fixtures, ok=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("SHA-256 differs", result.stderr)
+        self.assertEqual(self.output.read_bytes(), baseline)
+        self.receipt(repos={"web": {}})
+        metadata = json.loads((self.tags / "manifest.json").read_text())
+        self.write(self.tags / "manifest.json", metadata | {"resource_count": 18})
+        self.assertIn("count differs", self.preview(fixtures, ok=False).stderr)
+        self.receipt(repos={"web": {}})
+        for args in (
+            ["--routing-policy", self.rules, "--format", "metrics-jsonl"],
+            ["--format", "routing-json", "--routing-policy", self.rules],
+            ["--format", "routing-json", "--routing-policy", self.rules, "--output", self.rules],
+            ["--format", "routing-json", "--routing-policy", self.rules, "--resource-tags-dir", self.tags,
+             "--output", self.tags / "resources.json"],
+            ["--format", "routing-json", "--routing-policy", self.rules, "--output", self.output,
+             "--handoff-target", "unapproved"],
+        ):
+            with self.subTest(args=args):
+                result = cli("--findings", self.scan, *args, check=False)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+        self.assertEqual(self.output.read_bytes(), baseline)
+
+    def test_exact_rule_uses_reported_digest_not_a_mutable_image_label(self):
+        self.config["rules"] = [rule("app_dependency", match={"kind": ECR, "id": WEB})]
+        result = self.preview([app(1), app(2, DARK)], tags=False)
+        targeted = {row["scopes"][0]["asset"]["id"]: row for row in result["items"]}
+        self.assertEqual(targeted[WEB]["owner_source"], "rule")
+        self.assertEqual(targeted[DARK]["owner_source"], "default")
+
+    def test_unverified_inspector_image_does_not_route_on_digest_shaped_identity(self):
+        self.receipt(repos={"web": {"Owner": "owner_code", "Environment": "prod_code", "Impact": "tier_code"}})
+        self.config["rules"] = [rule("app_dependency", match={"kind": ECR, "id": WEB})]
+        for contradiction in ("registry", "arn_repository"):
+            with self.subTest(contradiction=contradiction):
+                row = app(1)
+                resource, = row["resources"]
+                if contradiction == "registry":
+                    resource["details"]["awsEcrContainerImage"]["registry"] = "222222222222"
+                else:
+                    resource["id"] = f"arn:aws:ecr:{REGION}:{ACCOUNT}:repository/other/{WEB.split('@')[1]}"
+                ranked, = self.preview([row], raw=True)["queue"]
+                evidence, = ranked["evidence"]
+                self.assertEqual(evidence["asset"]["id"], WEB)
+                self.assertEqual(evidence["remediation_surface"], "ecr_image_build")
+                self.assertIn("unverified_resource", evidence)
+                route, = self.preview([row])["items"]
+                self.assertEqual((route["id"], route["fix_kind"], route["owner_source"], route["route"]),
+                                 (ranked["id"], "unclassified", "default", None))
+                scoped, = route["scopes"]
+                self.assertEqual(scoped["tag_capture_state"], "resource_identity_unavailable")
+                self.assertIsNone(scoped["tag_resource"])
+                self.assertEqual(scoped["environment"]["value"], "unknown")
+                self.assertEqual(scoped["criticality"]["value"], "unknown")
+
+    def test_scope_pin_is_independent_before_using_tags_or_asserting_absence(self):
+        self.receipt(repos={"web": {"Owner": "owner_code"}, "example-worker": {}})
+        scan = [app(1), app(2, DARK)]
+        report = self.preview(scan, pin=None)
+        self.assertEqual(report["resource_tags"]["scope_pin_state"], "unpinned")
+        self.assertEqual({row["owner_source"] for row in report["items"]}, {"rule"})
+        self.assertEqual(report["counts"]["owner_review_by_reason"], {"owner_tags_unavailable": 2})
+        baseline = self.output.read_bytes()
+        result = self.preview(scan, pin="a" * 64, ok=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("differs from the reviewed roster pin", result.stderr)
+        self.assertEqual(self.output.read_bytes(), baseline)
+        manifest = self.tags / "manifest.json"
+        data = json.loads(manifest.read_text())
+        del data["scope_sha256"]
+        self.write(manifest, data)
+        self.assertEqual(self.preview(scan, ok=False).returncode, 2)
+        self.assertEqual(self.output.read_bytes(), baseline)
+
+    def test_base_build_retirement_and_bundle_are_distinct_existing_decisions(self):
+        base = finding(1, BASE, kind=ECR, manager="OS", package="sample-os")
+        base["packageVulnerabilityDetails"]["vulnerablePackages"][0]["sourceLayerHash"] = LAYER
+        retire = finding(2, DARK, kind=ECR, manager="OS")
+        binary = finding(3, WEB, kind=ECR, manager="NPM", package="nested-tool",
+                         path="/usr/lib/node_modules/npm/node_modules/nested-tool/package.json")
+        repo, digest = BASE.split("@")
+        base_lineage = self.write(self.root / "lineage.json", {"format": "patch-raccoon/base-lineage/v1", "bindings": [{
+            "account": ACCOUNT, "region": REGION, "repository": repo, "platform_digest": digest,
+            "source_layer_hash": LAYER, "base_owner": "base-team", "base_target": "fiction/base",
+            "base_manifest_digest": "sha256:" + "f" * 64,
+        }]})
+        inventory = self.write(self.root / "inventory.json", {"workloads": []})
+        repo, digest = DARK.split("@")
+        retirement = self.write(self.root / "retirement.json", {"format": "patch-raccoon/retirement-scope/v1",
+            "observed_at": AS_OF.isoformat(), "workloads_sha256": sha256(inventory.read_bytes()).hexdigest(),
+            "all_consumers_checked": True, "retention_checked": True, "images": [{
+                "account": ACCOUNT, "region": REGION, "repository": repo, "platform_digest": digest,
+            }]})
+        self.receipt(repos={"example-worker": {"Owner": "owner_code"}, "example-base": {"Owner": "other_code"}})
+        result = self.preview([base, retire, binary], options=("--base-lineage", base_lineage,
+                          "--workloads", inventory, "--retirement-scope", retirement))
+        by_kind = {row["fix_kind"]: row for row in result["items"]}
+        self.assertEqual(by_kind["base_rebuild"]["owner_source"], "base_lineage")
+        self.assertEqual(by_kind["base_rebuild"]["owner"], "base-team")
+        self.assertTrue(by_kind["base_rebuild"]["id"].startswith("base:"))
+        self.assertEqual(by_kind["retirement"]["owner"], "app-team")
+        self.assertTrue(by_kind["retirement"]["id"].startswith("retire:"))
+        self.assertEqual(by_kind["bundled_binary"]["owner"], "fallback")
+        self.assertIn("unclassified", by_kind, "A layer without mapped base ownership is not a base rebuild")
