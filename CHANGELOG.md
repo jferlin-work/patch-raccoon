@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Score blinded reader trials against the actions actually printed on cards or rows, not IDs referenced by summary text. Keep the worked quick-start demo out of held-out cases. The private facilitator manifest records per-reader decision units; CLI report formats are unchanged.
+
 - Reuse each action’s reason text across flat CSV scope rows without changing the export. Clarify the checkout and installed-wheel commands and what `--top` limits.
 
 - Put P0 and P1 first in the private brief, report urgent overflow and show identical unrouted patch candidates across unmatched images on one card without merging actions.
