@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Allow explicitly opted-in, urgently routed base-image verification tickets without asserting build lineage. Keep verification distinct from patch delivery and lifecycle closure.
+- Give unmatched image reviews an evidence-dependent next step; surface mapped tag disagreements and explain unclassified actions in the private routing preview.
+
 - Clarify what to do when deployment or retirement is unknown, and add a runnable offline example of an urgent OS-image finding held for review.
 
 - Lead private brief, text, Markdown, and summary CSV with work counts and visible inventory uncertainty. Separate reviewed retirement and potential exception follow-up from supported patches.

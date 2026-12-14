@@ -29,4 +29,5 @@ class UrgentRoutingDemoTests(unittest.TestCase):
             self.assertIn("no delivery plan was saved", run.stderr)
             self.assertIn("Urgent actions held: 1", run.stdout)
             self.assertIn("Confirmed: P1_NEXT likely_base_image review_required image-team", run.stdout)
+            self.assertIn("Opt-in: one verification-only plan", run.stdout)
             self.assertEqual(list(Path(home).iterdir()), [])

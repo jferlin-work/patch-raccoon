@@ -89,6 +89,7 @@ JSON
   test ! -e private/ticket-review-blocked.json
 
   plan --preview-only --out diagnostic
+  plan --verify-base-image --out verification
   python3 - <<'PYDEMO'
 import json
 from pathlib import Path
@@ -106,11 +107,26 @@ assert route["status"] == "review_required"
 assert route["lineage_verified"] is False and route["owner"] == "image-team"
 assert preview["schema"] == "patch-raccoon/non-deliverable-ticket-review/v1"
 assert preview["urgent_blockers"] == {action["id"]: "route_not_resolved"}
+verification = read("ticket-review-verification.json")
+review, = verification["issues"]
+assert verification["verify_base_image_opt_in"] is True and verification["urgent_blockers"] == {}
+assert review["kind"] == "verify_base_image" and review["action"] == "VERIFY_BASE_IMAGE"
+assert review["review_only"] is True and review["lineage_verified"] is False
+assert review["priority"] == action["priority"] and review["action_ids"] == [action["id"]]
 print("Confirmed:", action["priority"], route["fix_kind"], route["status"], route["owner"])
+print("Opt-in: one verification-only plan, no claim of confirmed lineage or remediation.")
 PYDEMO
 )
 ```
 <!-- urgent-routing-demo-end -->
+
+`--verify-base-image` is optional and applies only to urgent P0/P1 patches
+classified as likely base-image work with a matching confidential route, reviewed
+owner and unverified lineage. It prepares a **verification-only** ticket, not a
+patch or rebuild instruction. The original action remains ranked and visible.
+The opt-in cannot resolve a missing/conflicting owner, mismatched route or
+unbound evidence. Real delivery still requires [separate exact approval](group-ticket-apply.md).
+
 
 The owner is a **manual follow-up suggestion**, not a verified base rebuild
 or a dispatchable route. The normal invocation prints an opaque action ID and
