@@ -1,4 +1,5 @@
 """Reconstructed offline CLI write and recovery controls; fake GitHub only."""
+from contextlib import closing
 from datetime import timedelta
 from hashlib import sha256
 import json
@@ -104,8 +105,8 @@ class GroupApplyTests(unittest.TestCase):
         accepted = json.loads((self.private / "group-receipts-result.json").read_bytes())["tickets"]
         self.assertEqual(accepted[0]["id"], self.id)
 
-    def test_public_and_non_github_destinations_are_preview_only(self):
-        for dest in (DEST | {"visibility": "public"}, {"type": "gitlab", "repo": "group/review"},
+    def test_public_elevated_and_unconfigured_jira_destinations_are_preview_only(self):
+        for dest in (DEST | {"visibility": "public"}, {"type": "gitlab", "repo": "group/review", "detail": "full-evidence"},
                      {"type": "jira", "site": "example.atlassian.net", "key": "DEMO", "issue_type_id": "10001"}):
             self.config(dest)
             self.fixture("blocked", dest)
@@ -180,7 +181,7 @@ class GroupApplyTests(unittest.TestCase):
         state = self.private / "ticket-state"
         state.mkdir(mode=0o700)
         old_name = sha256(b"github:sample-org/old-name").hexdigest() + ".sqlite3"
-        with sqlite3.connect(state / old_name) as legacy:
+        with closing(sqlite3.connect(state / old_name)) as legacy, legacy:
             legacy.execute("CREATE TABLE project (id TEXT PRIMARY KEY)")
             legacy.execute("INSERT INTO project VALUES ('101')")
         self.prepare()
@@ -194,7 +195,7 @@ class GroupApplyTests(unittest.TestCase):
         state.mkdir(mode=0o700)
         for provider in ("gitlab", "jira"):
             path = state / (sha256((provider + ":other").encode()).hexdigest() + ".sqlite3")
-            with sqlite3.connect(path) as prior:
+            with closing(sqlite3.connect(path)) as prior, prior:
                 prior.execute("CREATE TABLE project (id TEXT PRIMARY KEY)")
                 prior.execute("INSERT INTO project VALUES ('101')")
                 prior.execute("CREATE TABLE provider_identity (kind TEXT PRIMARY KEY)")

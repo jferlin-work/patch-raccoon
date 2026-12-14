@@ -1,4 +1,4 @@
-"""Exact approve/apply for private GitHub grouped tickets. Never runs from weekly sync."""
+"""Exact approve/apply for confidential grouped tickets. Never runs from weekly sync."""
 
 from collections import Counter
 from datetime import UTC, datetime
@@ -17,7 +17,7 @@ from .private_files import save_new
 from .ticket_apply_io import private_read
 from .ticket_lifecycle import RECEIPTS, REVIEW, fingerprint
 from .ticket_plan import REVIEWED_OWNER_SOURCES, known
-from .ticket_privacy import label, ticket_detail_lines
+from .ticket_privacy import OPAQUE_PROVIDERS, label, opaque_title, ticket_detail_lines
 from .tickets import STEPS, bind_project, choose_targets, ledger
 
 APPROVAL = "patch-raccoon/group-ticket-approval/v1"
@@ -109,13 +109,23 @@ def draft(dest, issue, approved_labels, as_of):
                 body.append("Additional change details remain in the private plan.")
     body.append("Use the group reference to find the detailed evidence in the approved private plan.")
     version = fingerprint([body, requested_labels, sorted(ids), issue["finding_refs"]])
+    if dest["type"] in OPAQUE_PROVIDERS:
+        if requested_labels:
+            raise SetupError("GitLab and Jira group writes do not send labels. Remove route labels to use opaque delivery.")
+        ref = fingerprint(["group", key])[:24]
+        return {"id": key, "marker": "Patch Raccoon reference: " + ref, "title": opaque_title(ref),
+                "version": version, "labels": [], "action_ids": ids, "body": "Patch Raccoon reference: " + ref}
     return {"id": key, "marker": marker, "title": f"{KINDS[kind]} · group-{key}", "version": version,
             "labels": requested_labels, "action_ids": ids, "body": "\n".join([*body, "Observation: " + version])}
 
 
 def make_approval(plan, dest, project, selected, labels):
-    if dest["type"] != "github" or dest.get("visibility", "confidential") != "confidential":
-        raise SetupError("Group writes support verified private GitHub only. Other destinations are preview-only.")
+    if dest["type"] not in {"github", *OPAQUE_PROVIDERS} or dest.get("visibility", "confidential") != "confidential":
+        raise SetupError("Grouped writes require a confidential issue destination.")
+    if dest["type"] in OPAQUE_PROVIDERS and dest.get("detail", "reference-only") != "reference-only":
+        raise SetupError("GitLab and Jira grouped writes are reference-only.")
+    if dest["type"] == "jira" and not (dest.get("issue_type_id") and dest.get("security_level_id")):
+        raise SetupError("Grouped Jira delivery requires explicit issue type and security level IDs.")
     if (plan.get("schema") != REVIEW or plan["destination"] != dest or plan["notes"]
             or type(plan["cap"]) is not int or plan["cap"] < 0 or len(plan["issues"]) > plan["cap"]):
         raise InputError("Expected matching confidential destination plan without closure notes.")
@@ -212,16 +222,18 @@ def send(db, api, item, stamp, approval):
                 accept(db, item["id"], plan_hash, remote, row["receipt"])
             return "unchanged"
     receipt = pending(db, item, stamp, approval_hash)
-    revision = "Observation: " + item["version"]
+    revision = "Observation: " + item["version"] if approval["destination"]["type"] == "github" else None
     body = item["body"] + "\n" + receipt
     if remote:
         comment = api.comment(remote, body)
         api.confirm_comment(remote, comment, item["marker"], revision, receipt)
+        if revision is None:
+            api.inspect(remote, item["marker"])
         outcome = "updated"
     else:
         remote = api.create(item["title"], body, labels=item["labels"])
         _, returned = api.inspect(remote, item["marker"])
-        if not {revision, receipt} <= set(returned):
+        if receipt not in returned or (revision is not None and revision not in returned):
             raise DeliveryError("Could not verify the created issue's receipt. Reconcile first.")
         outcome = "created"
     finish(db, item, plan_hash, remote)
@@ -251,11 +263,13 @@ def reconcile(db, api, approval, id_, remote, comment):
     remote = api.issue_id(remote)
     _, returned = api.inspect(remote, item["marker"])
     revision, receipt = "Observation: " + row["pending"], "Delivery receipt: " + row["receipt"]
+    if approval["destination"]["type"] in OPAQUE_PROVIDERS:
+        revision = None
     if row["remote"]:
         if remote != row["remote"] or not comment:
             raise DeliveryError("Supply the previously mapped issue and verified comment ID.")
         api.confirm_comment(remote, comment, item["marker"], revision, receipt)
-    elif comment or not {revision, receipt} <= set(returned):
+    elif comment or receipt not in returned or (revision is not None and revision not in returned):
         raise DeliveryError("The issue's receipt does not match the pending create.")
     finish(db, item, approval["plan_sha256"], remote)
 
@@ -323,7 +337,7 @@ def main(argv=None):
                 path = dump("group-receipts-" + field("name", args.out) + ".json", receipt_doc(db, plan, approved))
                 print(f"Private receipts: {path}. No provider calls.")
             else:
-                api = IssueAPI(dest)
+                api = IssueAPI(dest, grouped=True)
                 if args.command == "apply":
                     print(json.dumps(apply(db, api, plan, approved), sort_keys=True))
                 else:

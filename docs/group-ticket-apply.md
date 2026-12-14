@@ -1,13 +1,17 @@
-# Approve private GitHub grouped tickets
+# Approve confidential grouped tickets
 
 This separate, explicitly selected command never runs from queued or scheduled synchronization.
-The only enabled destination is an independently verified private GitHub repository. Hosted
-and self-managed GitLab and Jira, and public GitHub, remain preview-only for groups. Confirm
-that current repository readers and installed apps should see the selected disclosure level.
+GitHub requires a private repository. GitLab.com and self-managed GitLab require a
+private project and a confidential issue. Jira Cloud and supported self-managed editions
+require a project that denies anonymous access, an explicitly configured issue type and
+security level, and credentials that can set that level on issue creation. An administrator
+must independently approve the actual readers of the selected project and issue level;
+an ID or permission response cannot prove the enrolled audience. Unsupported capabilities,
+public destinations, unverified scope, and ambiguous writes fail closed.
 
 Prepare a private [grouped review](ticket-planning.md), inspect proposed group IDs and held
 counts, and compute the canonical hash of the parsed plan with `contrib.ticket_lifecycle.fingerprint`.
-Use owner-only files and an independently verified numeric GitHub repository ID.
+Use owner-only files and an independently verified numeric project or repository ID.
 
 ```sh
 python3 -m contrib.group_ticket_apply prepare team --only github:example/review \
@@ -48,3 +52,36 @@ with `reconcile ... --item GROUP_ID --remote ISSUE_NUMBER`; use `--comment COMME
 confirmed comment. Reconciliation verifies the scope, marker and exact receipt and sends no
 provider writes. No force resend option exists. `receipts ... --out receipts` exports the
 current confirmed private group mappings for the matching plan, excluding retirement reviews.
+
+## Enterprise providers
+
+Use the configured destination selector in place of `github:example/review` in both
+commands. Verify the immutable numeric project ID and, for Jira, the configured
+issue type and security level with the destination administrator. Jira route
+`issue_type` text is advisory; the configured `issue_type_id` controls the issue
+actually created, independently of the route text. Jira requires
+`CREATE_ISSUES` and `SET_ISSUE_SECURITY` on the bound project; a listed level
+alone is insufficient. Creation sends the configured level explicitly and checks
+it on the returned issue before recording acceptance. If a server deployment
+does not expose the required scope or permission checks, it stays preview-only.
+
+GitLab.com grouped apply uses the same redirect-denying HTTPS transport as
+self-managed GitLab, with owner-private
+`${PATCH_RACCOON_GITLAB_TOKEN_DIR}/gitlab.com.token` rather than the ambient
+`glab` profile. Self-managed GitLab uses its configured host's token file.
+Jira keeps the site-specific credentials described in [Ticket delivery](ticket-delivery.md).
+
+GitLab and Jira grouped apply send only an opaque reference and a per-write
+receipt, not severity, package/advisory details, labels or owner names. This
+limits exposure if a provider's access rules are later changed. Route labels
+must be empty; elevated disclosure and label delivery remain preview-only.
+Every GitLab create sends the confidential flag and readback must confirm it.
+Existing issues are checked for expected scope and confidentiality before adding
+an observation. If a write outcome is ambiguous, keep the pending receipt and
+reconcile it; do not retry by creating a second issue. Jira reconciliation uses
+the key from the exact configured project in place of ISSUE_NUMBER.
+
+Provider references: [GitLab issues API](https://docs.gitlab.com/api/issues/),
+[GitLab confidential issues](https://docs.gitlab.com/user/project/issues/confidential_issues/),
+[Jira Cloud project security levels](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-project-permission-schemes/),
+[Jira Data Center REST API examples](https://developer.atlassian.com/server/jira/platform/jira-rest-api-examples/).
