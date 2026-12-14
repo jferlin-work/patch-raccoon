@@ -8,7 +8,7 @@ import json
 
 from .package_graph import attach_graphs
 from .adapters import (
-    EVIDENCE_KINDS, GCP_SOURCE, INSPECTOR_MANAGER_ALIASES, SEVERITIES, UNAVAILABLE_FIX,
+    EVIDENCE_KINDS, GCP_SOURCE, INSPECTOR_MANAGER_ALIASES, SEVERITIES, UNAVAILABLE_FIX, UNKNOWN_VALUE,
     fix_scope, gcp_claim_manager, inspector_language_label, read_records, reconcile_fix_reports,
 )
 from .age import age_summary, finding_age, validate_sla
@@ -190,8 +190,14 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
         action = "VERIFY_FIX"
     # No cross-asset merges based on package name or a guessed service owner.
     cohort = context.change_target if context and not conflict else None
-    if action != "PATCH" or not (
-        cohort and context.owner and record.has_groupable_package and record.identity_exact
+    share_no_fix = (action in {"MITIGATE", "VERIFY_FIX"} and workload_live and not package.fix_disputed
+                    and not record.manifest_provenance_unknown and all(
+                        value and value.strip() and value.strip().lower() not in UNKNOWN_VALUE
+                        for value in (cohort, context.owner, package.name, package.version, record.advisory)
+                    ))
+    if not (
+        (action == "PATCH" or share_no_fix) and cohort and context.owner
+        and record.has_groupable_package and record.identity_exact
     ):
         cohort = None
     return {
@@ -233,7 +239,10 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
 def group_key(item, manager=None):
     if item["change_target"]:
         scope = ["change", item["asset"]["kind"], item["owner"], item["change_target"]]
-        if item["scanner"] != "inspector" or item["manager"] != "OS":
+        if item["action"] != "PATCH":
+            # Without a fixed version, each advisory and remediation surface needs its own decision.
+            scope.extend((item["advisory"], item["remediation_surface"]))
+        if item["action"] != "PATCH" or item["scanner"] != "inspector" or item["manager"] != "OS":
             scope.append(item["path"])  # Independent manifests need independent changes.
     else:
         scope = [

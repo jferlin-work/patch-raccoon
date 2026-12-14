@@ -7,7 +7,7 @@ python3 -m patchqueue --findings inspector.json --kev kev.json \
   --ecr-image-evidence ecr-images.json --format json --output private-report.json
 ```
 
-Keep inputs and output private: they contain account IDs, repositories, digests, matching tags and finding references. The reports omit this section when the option is not used. API callers can pass `ecr_image_evidence=Path(...)` to `diagnose`.
+Use `--format brief` or `--format text` with a private `--output` to show a count of distinct matching findings and up to three associated action IDs, plus a count of other IDs if needed. The count covers the full supplied report, not just the displayed actions. The warning adds no raw identifiers, tags, or finding references; the underlying brief and text reports are still private. Use private JSON for complete image observations and diagnostic details. Stale or incomplete evidence does not establish the absence of protected-image findings. API callers can pass `ecr_image_evidence=Path(...)` to `diagnose`.
 
 ## Prepare the evidence
 

@@ -24,7 +24,9 @@ class BriefTests(unittest.TestCase):
     def test_quick_start_uses_ordered_decisions_and_their_checks(self):
         groups = json.loads(cli("--demo", "--format", "json").stdout)["queue"]
         for count in (1, 2):
-            blocks = cli("--demo", "--top", count).stdout.strip().split("\n\n")[1:]
+            intro, *blocks = cli("--demo", "--top", count).stdout.strip().split("\n\n")
+            if count == 2:
+                self.assertIn("package execution (2 changes): Package execution is unconfirmed.", intro)
             self.assertEqual(len(blocks), count)
             for block, group in zip(blocks, groups[:count], strict=True):
                 self.assertIn(f"Act now (P0) | {group['package']} ", block)
@@ -33,7 +35,11 @@ class BriefTests(unittest.TestCase):
                 self.assertIn("public-facing", block)
                 self.assertIn("exploited in the wild", block)
                 self.assertIn("Whether an attack occurred on this workload is unknown", block)
-                self.assertIn("Package execution is unconfirmed.", block)
+                if count == 1:
+                    self.assertIn("Package execution is unconfirmed.", block)
+                else:
+                    self.assertIn("Shared scope checks: package execution.", block)
+                    self.assertNotIn("Package execution is unconfirmed.", block)
                 self.assertEqual([s.removeprefix("  Verify: ") for s in block.splitlines() if s.startswith("  Verify: ")],
                                  group["verification_steps"])
                 self.assertEqual("replacement" in block, group["action"] == "PATCH")

@@ -94,11 +94,11 @@ class EcrEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(InputError, "duplicate exact images"):
             self.report()
 
-    def test_cli_requires_private_json_and_refuses_overwriting_input(self):
+    def test_cli_requires_private_output_and_refuses_overwriting_input(self):
         self.write()
         command = [sys.executable, "-S", "-m", "patchqueue", "--findings", str(EXAMPLES / "inspector.json"),
                    "--ecr-image-evidence", str(self.path), "--as-of", POLICY.as_of.isoformat()]
-        for suffix, expected in (([], "private JSON"), (["--output", str(self.path)], "also an input file")):
+        for suffix, expected in (([], "private --output"), (["--output", str(self.path)], "also an input file")):
             result = subprocess.run(command + suffix, cwd=ROOT, capture_output=True, text=True)
             self.assertEqual(result.returncode, 2)
             self.assertIn(expected, result.stderr)
@@ -107,3 +107,71 @@ class EcrEvidenceTests(unittest.TestCase):
         result = subprocess.run(command + ["--output", str(out)], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ecr_image_evidence", json.loads(out.read_text(encoding="utf-8")))
+
+    def test_cli_brief_and_text_show_only_the_protected_finding_summary(self):
+        self.write()
+        command = [sys.executable, "-S", "-m", "patchqueue", "--findings", str(EXAMPLES / "inspector.json"),
+                   "--ecr-image-evidence", str(self.path), "--as-of", POLICY.as_of.isoformat(),
+                   "--kev", str(EXAMPLES / "kev.json")]
+        baseline = self.report()
+        warning = baseline["ecr_image_evidence"]["diagnostics"][0]
+        for fmt in ("brief", "text"):
+            with self.subTest(format=fmt):
+                out = self.path.with_name(fmt)
+                result = subprocess.run(command + ["--format", fmt, "--output", str(out)], cwd=ROOT,
+                                        capture_output=True, text=True, check=True)
+                line, = [line for line in out.read_text().splitlines() if "on protected images" in line]
+                self.assertIn("2 known-exploited findings", line)
+                self.assertIn("Action IDs:", line)
+                self.assertIn("private JSON", line)
+                self.assertTrue(any(action["id"] in line for action in baseline["queue"]))
+                self.assertNotIn(warning["account"], line)
+                self.assertNotIn(warning["digest"], line)
+                for row in warning["findings"]:
+                    self.assertNotIn(row["finding_ref"], line)
+                self.assertNotIn("keep-prod", out.read_text())
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(out.stat().st_mode & 0o777, 0o600)
+        for fmt in ("brief", "text", "metrics-jsonl", "csv"):
+            with self.subTest(rejected_format=fmt):
+                suffix = ["--output", str(self.path.with_name("rejected"))] if fmt in ("metrics-jsonl", "csv") else []
+                result = subprocess.run(command + ["--format", fmt, *suffix], cwd=ROOT,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+
+    def test_human_summary_does_not_show_a_stale_or_catalogless_warning(self):
+        from io import StringIO
+        from patchqueue.output import render
+
+        reports = [self.report(kev=False)]
+        self.config["observed_at"] = "2026-12-01T20:00:00Z"
+        reports.append(self.report())
+        for report in reports:
+            for fmt in ("brief", "text"):
+                out = StringIO()
+                render(report, fmt, out)
+                self.assertNotIn("on protected images", out.getvalue())
+
+    def test_protected_summary_does_not_link_an_unbound_or_unrelated_kev_action(self):
+        from io import StringIO
+        from patchqueue.output import print_protected_image_findings
+
+        report = self.report()
+        diag = report["ecr_image_evidence"]["diagnostics"][0]
+        refs = {entry["finding_ref"] for entry in diag["findings"]}
+        exact = next(group for group in report["queue"] if any(row["finding_ref"] in refs for row in group["evidence"]))
+        unbound = deepcopy(exact)
+        unbound["id"] = "unbound-test-action"
+        unrelated = deepcopy(exact)
+        unrelated["id"] = "unrelated-test-action"
+        for row in unbound["evidence"]:
+            row["remediation_evidence"]["basis"] = "inspector_image_without_digest_binding"
+        for row in unrelated["evidence"]:
+            row["kev_cves"] = ["CVE-2099-9555555"]
+        report["queue"] = [unbound, unrelated, exact]
+        out = StringIO()
+        print_protected_image_findings(report, out)
+        self.assertIn(exact["id"], out.getvalue())
+        self.assertNotIn(unbound["id"], out.getvalue())
+        self.assertNotIn(unrelated["id"], out.getvalue())

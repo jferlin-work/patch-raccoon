@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Surface protected-image known-exploited findings in private brief and text reports with counts and bounded action IDs. Keep full metadata in JSON.
+- Group no-fix checks only for a compatible shared inventory target and advisory. Visually combine repeated unrouted no-fix cards before the brief cutoff and pool repeated workload-evidence checks. Reconcile no-fix action IDs before ticket sync.
+
 - Preserve spaces in Trivy package paths and path-like targets. Placeholder manager or architecture values no longer support shared patches where those fields are required. [Reconcile Trivy action IDs](docs/outputs.md#reconcile-trivy-action-ids) before syncing tickets.
 
 - Show the advisory IDs for each asset and workload in developer text and Markdown. Flat CSV adds a trailing `scope_advisories` column. The legacy `csv-detail` layout is unchanged.

@@ -1,6 +1,7 @@
 """Private evidence output and an allowlisted operational metrics projection."""
 
 from collections import Counter, defaultdict
+from dataclasses import asdict
 import csv
 import json
 import re
@@ -8,6 +9,7 @@ import unicodedata
 
 from .diagnostics import SURFACE_CHECKS, verification_steps
 from .ecr import registry_host
+from .inventory import scoped_image
 from .triage import P0, P1, P2, P3, REVIEW_SEVERITIES, p2_action_reasons
 
 
@@ -46,6 +48,29 @@ def print_suppression_review(report, stream):
           f"{counts['explicit_no_reason']} explicitly blank reason; {counts['past_review']} past review-by. "
           f"{counts['reason_unknown']} reason unknown; {counts['review_by_unknown']} review-by unknown; "
           f"{counts['not_matched']} sidecar entries did not match a supplied suppressed finding.", file=stream)
+
+
+def print_protected_image_findings(report, stream):
+    diagnostics = report.get("ecr_image_evidence", {}).get("diagnostics", ())
+    matches = defaultdict(set)
+    for row in diagnostics:
+        if row["code"] != "known_exploited_on_protected_ecr_image":
+            continue
+        asset = asset_key(asdict(scoped_image(row, row["repository"], row["digest"])))
+        for finding in row["findings"]:
+            matches[asset, finding["finding_ref"]].add(finding["cve"])
+    if not matches:
+        return
+    refs = {ref for _, ref in matches}
+    action_ids = [group["id"] for group in report["queue"] if any(
+        member["scanner"] == "inspector" and member["remediation_evidence"]["basis"] == "inspector_repository_digest"
+        and any(cve in matches.get((asset_key(member["asset"]), member["finding_ref"]), ())
+                for cve in member["kev_cves"])
+        for member in group["evidence"]
+    )]
+    ids = f" Action IDs: {sample_labels(action_ids)}." if action_ids else ""
+    noun = "finding" if len(refs) == 1 else "findings"
+    print(f"{len(refs)} known-exploited {noun} on protected images.{ids} See private JSON for details.", file=stream)
 
 
 COVERAGE_REASONS = {
@@ -210,6 +235,7 @@ def counted_groups(groups):
 
 
 INFERRED_CHILD_CHECK = "The child digest was inferred from the platform. Verify it on the running workload."
+PACKAGE_EXECUTION_CHECK = "Package execution is unconfirmed."
 CONFIRM_DEPLOYMENT = " Confirm whether and where this artifact is deployed"
 USAGE_ONLY = " Image usage alone cannot identify the running workload."
 
@@ -246,8 +272,8 @@ def image_deployment_note(scope, members):
     if scope["status"] == "confirmed" and any(row["remediation_surface"] in {"container_image_build", "ecr_image_build"}
                                               for row in members):
         if scope["verification"] == INFERRED_CHILD_CHECK:
-            return "Package execution is unconfirmed."
-        return "Inventory confirms image deployment. Package execution is unconfirmed."
+            return PACKAGE_EXECUTION_CHECK
+        return "Inventory confirms image deployment. " + PACKAGE_EXECUTION_CHECK
     return None
 
 
@@ -480,6 +506,7 @@ def summary(report, out):
           f"coverage: {report['sources']['coverage']['state']}.", file=out)
     print_coverage_gaps(report, out)
     print_suppression_review(report, out)
+    print_protected_image_findings(report, out)
     print("Package evidence before workload matching: " + ", ".join(
         f"{kind}={count}" for kind, count in report["package_evidence_counts"].items()
     ), file=out)
@@ -677,6 +704,8 @@ BRIEF_SHARED_CHECKS = {
     SURFACE_CHECKS["ecr_image_build"]: "image rebuild",
     SURFACE_CHECKS["container_image_build"]: "container rebuild",
     CHECK_BASE_LINEAGE: "base lineage",
+    INFERRED_CHILD_CHECK: "platform-inferred digest",
+    PACKAGE_EXECUTION_CHECK: "package execution",
 }
 
 
@@ -685,6 +714,8 @@ def shared_brief_checks(cards):
     for group, scopes, rebuilds in cards:
         checks = set(group["verification_steps"])
         checks.update(scope["verification"] for scope, _ in scopes)
+        if any(image_deployment_note(scope, members) for scope, members in scopes):
+            checks.add(PACKAGE_EXECUTION_CHECK)
         if any(not part["rebuild"] for part in rebuilds):
             checks.add(CHECK_BASE_LINEAGE)
         counts.update(check for check in checks if check in BRIEF_SHARED_CHECKS)
@@ -783,6 +814,10 @@ def brief_locations(group, scopes, shared, labels, stream):
             marker = " [platform-inferred digest]"
         elif verification:
             marker = " [" + status.replace("_", " ") + "]"
+        elif PACKAGE_EXECUTION_CHECK in shared and any(
+            image_deployment_note({"status": status, "verification": None}, members) for _, members in entries
+        ):
+            marker = " [deployment observed]"
         scope_label = f" [scope {index}]" if index in referenced else ""
         print(f"  Where: {names or 'Workload unconfirmed'} ({labels[asset]}){marker}{scope_label}", file=stream)
         if reason and len(why_groups[reason]) == 1:
@@ -807,10 +842,13 @@ def brief_locations(group, scopes, shared, labels, stream):
         print(f"  {len(locations) - BRIEF_LIMIT} more scope groups in private JSON; match the action ID.", file=stream)
     for check in sorted(checks - shared.keys()):
         print(f"    {check}", file=stream)
+    if notes and PACKAGE_EXECUTION_CHECK in shared:
+        checks.add(PACKAGE_EXECUTION_CHECK)
+        notes.clear()
     if labels_used := [BRIEF_SHARED_CHECKS[check] for check in shared if check in checks]:
         print("  Shared scope checks: " + ", ".join(labels_used) + ".", file=stream)
     if len(notes) > 1:
-        notes.discard("Package execution is unconfirmed.")
+        notes.discard(PACKAGE_EXECUTION_CHECK)
     for note in sorted(notes):
         print(f"    {note}", file=stream)
 
@@ -840,11 +878,51 @@ def brief_rebuilds(parts, labels, shared, stream):
             print(f"    Unconfirmed base copies on {locations}. {CHECK_BASE_LINEAGE}", file=stream)
 
 
+def no_fix_card_key(group, history_state):
+    """A presentation key only; never imply a shared operational change without routing evidence."""
+    if (group["action"] not in {"MITIGATE", "VERIFY_FIX"} or group["change_target"]
+            or group["fixed_version"] is not None or len(group["advisories"]) != 1
+            or any("fix_observation" in row or "unverified_resource" in row for row in group["evidence"])):
+        return ("action", group["id"])
+    evidence = frozenset(
+        (row["scanner"], row["asset"]["kind"], row["manager"], row["arch"], row["epoch"], row["release"],
+         row["reported_version"], row["path"], row["remediation_surface"], row["severity"], row["priority"],
+         row.get("affected_cpe"), tuple(row["reasons"]), tuple(package_guidance(row)),
+         bool(row.get("source_layer_hash")), row["remediation_evidence"]["basis"],
+         row["workload_live_confirmed"], row["asset_live_positive"], row.get("image_identity_basis"),
+         row["exposure"], row["criticality"], row["privileged"])
+        for row in group["evidence"]
+    )
+    return (group["action"], group["priority"], group["owner"], group["package"], group["evidence_kind"],
+            group["advisories"][0], group["overdue_findings"], group["sla_unknown_age_findings"],
+            history_state, tuple(group["verification_steps"]), evidence)
+
+
+def brief_card_sets(queue, history):
+    cards = {}
+    for group in queue:
+        state = history.get(group["id"], {}).get("state")
+        cards.setdefault(no_fix_card_key(group, state), []).append(group)
+    return list(cards.values())
+
+
+def action_scope_keys(group):
+    # Display scopes omit stale workload names; count underlying identities instead.
+    return {(asset_key(row["asset"]), row["workload"]) for row in group["evidence"]}
+
+
 def brief(report, stream):
     actions = len(report["queue"])
     action_noun = "change" if actions == 1 else "changes"
-    groups = report["queue"][:report["policy"]["top"]]
-    if groups:
+    history = report.get("delta", {}).get("actions")
+    changes = history["changes"] if history and history["state"] == "compared" else {}
+    card_sets = brief_card_sets(report["queue"], changes)
+    selected = card_sets[:report["policy"]["top"]]
+    groups = [siblings[0] for siblings in selected]
+    if len(card_sets) != actions:
+        print(f"Showing {len(groups)} of {len(card_sets)} brief cards for {actions} proposed {action_noun}. "
+              "Repeated unrouted checks are shown together, not merged.", file=stream)
+    elif groups:
         print(f"Showing {len(groups)} of {actions} proposed {action_noun}.", file=stream)
     findings = report["diagnostics"]["distinct_findings_ranked"]
     ratio = f"{findings / actions:.2f}" if actions else "not applicable (no proposed changes)"
@@ -857,6 +935,7 @@ def brief(report, stream):
     if suppressed:
         print("These inputs do not establish suppression reasons or review dates.", file=stream)
     print_suppression_review(report, stream)
+    print_protected_image_findings(report, stream)
     print_coverage_gaps(report, stream)
     activity = report_action_history(report, stream)
     report_layer_advisories(report, stream)
@@ -877,7 +956,7 @@ def brief(report, stream):
         print("Shared checks for the changes below:", file=stream)
         for check, count in shared.items():
             print(f"  {BRIEF_SHARED_CHECKS[check]} ({count} changes): {check}", file=stream)
-    for group, scopes, rebuilds in cards:
+    for (group, scopes, rebuilds), siblings in zip(cards, selected, strict=True):
         package = terminal(group["package"], limit=None)
         version = terminal(group["evidence"][0]["reported_version"], limit=None)
         if group["action"] == "PATCH":
@@ -891,9 +970,8 @@ def brief(report, stream):
         if change := activity.get(group["id"]):
             print("  Since prior capture: " + change["state"].replace("_", " ") + ".", file=stream)
         print(f"  Next step: {action}.", file=stream)
-        # Non-patch groups are advisory-specific. Version-choice guidance already names its advisory.
-        if group["action"] != "PATCH" and not any(
-                row.get("package_context", {}).get("reported_fix_versions") for row in group["evidence"]):
+        # A sampled scope may omit version guidance, so the advisory always belongs on the card.
+        if group["action"] != "PATCH":
             print(f"  Advisory: {terminal(group['advisories'][0], limit=None)}", file=stream)
         if group.get("overdue_findings"):
             print(f"  Findings past your SLA in this change: {group['overdue_findings']}", file=stream)
@@ -915,6 +993,13 @@ def brief(report, stream):
         for step in group["verification_steps"]:
             if step not in shared:
                 print(f"  Verify: {step}", file=stream)
+        if len(siblings) > 1:
+            shown_scopes = action_scope_keys(group)
+            other_scopes = set().union(*(action_scope_keys(sibling) for sibling in siblings[1:]))
+            remaining = len(other_scopes - shown_scopes)
+            more = (f"{remaining} more scope{'s' if remaining != 1 else ''} in private JSON; "
+                    if remaining else "Same scope; ")
+            print(f"  {more}{len(siblings)} separate action IDs. No shared change target was established.", file=stream)
         print(f"  Action ID: {group['id']}", file=stream)
 
 
