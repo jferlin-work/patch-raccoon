@@ -601,6 +601,8 @@ def handoff(report, format_, stream, route_filter=None):
     else:
         print("# Patch queue\n", file=stream)
         print_impact(report, stream, groups=groups, markdown=True, filtered=route_filter is not None)
+        if route_filter is None:
+            print_run_trends(report, stream)
         print_protected_image_findings(report, stream, groups)
         if groups:
             grouped = counted_groups(groups)
@@ -663,7 +665,35 @@ def handoff(report, format_, stream, route_filter=None):
             print(file=stream)
 
 
+def print_run_trends(report, stream):
+    trend = report.get("delta", {}).get("run_metrics")
+    if trend is None:
+        return
+    if trend["state"] != "compared":
+        print("Work trends not compared: " + trend["state"].replace("_", " ") + ".", file=stream)
+        return
+
+    def value(metrics, key):
+        n = metrics[key]
+        if n is None:
+            return "unknown"
+        return f"{n:.2%}" if key == "unmatched_image_share" else f"{n:.2f}"
+
+    before, after = trend["previous"], trend["current"]
+    print("Findings per distinct change: " +
+          " -> ".join(value(row, "findings_per_distinct_change") for row in (before, after)) + ".",
+          file=stream)
+    counts = " -> ".join("unknown" if row["assessed_image_findings"] is None else
+                         f"{row['assessed_image_findings']} of {row['bound_image_findings']}"
+                         for row in (before, after))
+    print("Unmatched share of assessed image findings: " +
+          " -> ".join(value(row, "unmatched_image_share") for row in (before, after)) +
+          f" (assessed out of bound image findings: {counts}). Changes can reflect inventory coverage; "
+          "they do not verify cleanup or rollout.", file=stream)
+
+
 def report_action_history(report, stream):
+    print_run_trends(report, stream)
     history = report.get("delta", {}).get("actions")
     if history is None:
         return {}

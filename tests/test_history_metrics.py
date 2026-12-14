@@ -60,3 +60,21 @@ class HistoryMetricTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TrendRenderTests(unittest.TestCase):
+    def test_readable_delta_shows_denominators_and_unknown(self):
+        from io import StringIO
+        from patchqueue.output import print_run_trends
+
+        old = {"findings_per_distinct_change": 3.5, "unmatched_image_share": None,
+               "assessed_image_findings": 0, "bound_image_findings": 4}
+        current = {"findings_per_distinct_change": 2, "unmatched_image_share": 0.25,
+                   "assessed_image_findings": 4, "bound_image_findings": 5}
+        out = StringIO()
+        print_run_trends({"delta": {"run_metrics": {"state": "compared", "previous": old,
+                                                  "current": current}}}, out)
+        self.assertIn("3.50 -> 2.00", out.getvalue())
+        self.assertIn("unknown -> 25.00%", out.getvalue())
+        self.assertIn("0 of 4 -> 4 of 5", out.getvalue())
+        self.assertIn("do not verify cleanup", out.getvalue())

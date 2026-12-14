@@ -129,7 +129,7 @@ class PrivateImpactTests(unittest.TestCase):
             self.assertIn("Largest grouped patch candidate:", body)
             self.assertIn("Closing review:", body)
             self.assertIn("distinct ranked findings come down to", body)
-            lead = body.lstrip("# Patch queue\n") if fmt == "markdown" else body
+            lead = body.removeprefix("# Patch queue\n\n") if fmt == "markdown" else body
             self.assertTrue(lead.startswith(("Work to review", "**Work to review**")))
             self.assertIn("unknown (no reviewed scope)", body)
         self.assertEqual(report["queue"][0]["findings"], 3)
