@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add a [private fleet rollup](docs/fleet-rollup.md) for verified scopes, with owner, team or account totals and evidence-backed environment comparisons.
+
+- Verify multiple explicit Inspector account/region captures offline against pinned manifests and independent counts. Keep failed and unavailable scopes visible; never treat a partial run as a complete account list.
+
 - Show the impact summary in Markdown, scoped to the selected handoff. If no grouped patch has enough observed deployment evidence, show eligible platform-inferred matches separately and ask readers to verify running digests.
 - Combine compatible unmatched image candidates in the brief without merging their underlying actions. Give lower-priority EC2 changes their own heading and keep all urgent changes first.
 

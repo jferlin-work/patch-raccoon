@@ -14,16 +14,50 @@ FORMAT = "patch-raccoon/inspector-pages/v1"
 HASH = re.compile(r"[0-9a-f]{64}")
 
 
-def capture_json(path, checksum=None):
+class CaptureLimitError(InputError):
+    """A scoped replay exceeded a configured processing budget."""
+
+
+@dataclass
+class CaptureBudget:
+    """Limits shared by an offline replay of one or more authorized captures."""
+    bytes_left: int
+    pages_left: int
+    rows_left: int
+
+    def page(self):
+        if self.pages_left < 1:
+            raise CaptureLimitError("capture page budget exhausted")
+        self.pages_left -= 1
+
+    def batch(self, findings):
+        if not isinstance(findings, list):
+            raise InputError("capture findings must be an array")
+        if len(findings) > 100:
+            raise InputError("capture exceeds the native 100-row page size")
+        if len(findings) > self.rows_left:
+            raise CaptureLimitError("capture finding row budget exhausted")
+        self.rows_left -= len(findings)
+
+
+def capture_json(path, checksum=None, *, budget=None):
     # Hash and parse the same bytes. On POSIX, refuse links and avoid blocking on a FIFO.
     if path.is_symlink() or not path.is_file():
         raise InputError(f"capture requires a regular file: {path.name}")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    limit = min(MAX_JSON_BYTES, budget.bytes_left) if budget is not None else MAX_JSON_BYTES
     with os.fdopen(os.open(path, flags), "rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_JSON_BYTES:
             raise InputError(f"invalid capture file type or size: {path.name}")
-        raw = stream.read(MAX_JSON_BYTES + 1)
+        if info.st_size > limit:
+            raise CaptureLimitError("capture byte budget exhausted")
+        raw = stream.read(limit + 1)
+    if budget is not None:
+        if len(raw) > budget.bytes_left:
+            budget.bytes_left = 0
+            raise CaptureLimitError("capture byte budget exhausted")
+        budget.bytes_left -= len(raw)
     if len(raw) > MAX_JSON_BYTES:
         raise InputError(f"capture file exceeds size limit: {path.name}")
     if checksum is not None and sha256(raw).hexdigest() != checksum:
@@ -48,13 +82,15 @@ class Capture:
         if self.expect_total is not None and (type(self.expect_total) is not int or self.expect_total < 0):
             raise InputError("Capture.expect_total requires a nonnegative integer")
 
-    def pages(self, timing=None, snapshot=None):
+    def pages(self, timing=None, snapshot=None, *, manifest_sha256=None, check_manifest=None, budget=None):
         """Yield verified (path, findings) pairs. Exhaust the iterator before publishing."""
         if self.directory.is_symlink() or not self.directory.is_dir():
             raise InputError("findings directory must be a local directory")
-        manifest = capture_json(self.directory / "manifest.json")
+        manifest = capture_json(self.directory / "manifest.json", manifest_sha256, budget=budget)
         if manifest.get("format") != FORMAT:
             raise InputError("unsupported Inspector capture manifest format")
+        if check_manifest is not None:
+            check_manifest(manifest)
         expected = self.expect_total
         if "expectedTotal" in manifest:
             declared = manifest["expectedTotal"]
@@ -76,6 +112,9 @@ class Capture:
         entries = manifest.get("pages")
         if not isinstance(entries, list) or not entries:
             raise InputError("capture needs at least one page, including for an empty result")
+        if budget is not None and (len(entries) > budget.pages_left or
+                                   (expected is not None and expected > budget.rows_left)):
+            raise CaptureLimitError("capture exceeds the remaining page or row budget")
 
         finding_arns = {}
         tokens = set()
@@ -90,7 +129,9 @@ class Capture:
             if not isinstance(checksum, str) or not HASH.fullmatch(checksum):
                 raise InputError(f"capture requires a SHA-256 checksum for {name}")
             path = self.directory / name
-            page = capture_json(path, checksum)
+            if budget is not None:
+                budget.page()
+            page = capture_json(path, checksum, budget=budget)
             if "NextToken" in page:
                 raise InputError("capture pages must use native ListFindings nextToken")
             token = page.get("nextToken")
@@ -104,6 +145,8 @@ class Capture:
                     raise InputError(f"capture repeated a continuation token at {name}")
                 tokens.add(request_hash)
             findings = page.get("findings")
+            if budget is not None:
+                budget.batch(findings)
             for finding in rows(findings, name):
                 arn = string(finding.get("findingArn"), "capture.findingArn")
                 parts = arn.split(":", 5)
@@ -118,6 +161,8 @@ class Capture:
                 if arn in finding_arns:
                     raise InputError(f"duplicate finding ARN in capture at {name}")
                 finding_arns[arn] = finding.get("status")
+                if budget is not None and expected is not None and len(finding_arns) > expected:
+                    raise InputError("capture exceeded its independent expected total")
             yield path, findings
         if expected is not None and len(finding_arns) != expected:
             raise InputError(f"distinct finding count {len(finding_arns)} differs from expected {expected}")
