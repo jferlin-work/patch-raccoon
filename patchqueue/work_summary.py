@@ -5,15 +5,15 @@ from collections import Counter, defaultdict
 from .impact import BOUND_BASES, IMAGE_KINDS, observed, platform_inferred
 
 WORK_CATEGORIES = {
-    "observed_image_patch": "Image patches with an observed workload match",
-    "inferred_image_patch": "Image patches with platform-inferred matches only; verify the running digest",
-    "mixed_image_patch": "Image patches with mixed deployment evidence",
+    "observed_image_patch": "Observed image patches",
+    "inferred_image_patch": "Inferred image patches",
+    "mixed_image_patch": "Mixed-evidence image patches",
     "host_patch": "Host patches",
-    "mitigation_no_fix": "Mitigate: scanner reports no fix; review exception separately",
-    "verify_fix": "Verify whether a fix applies",
-    "unmatched_image_review": "Image patches without a workload match; investigate retirement eligibility only",
-    "unknown_image_patch": "Image patches with unknown workload status",
-    "other_review": "Other changes and reviews",
+    "mitigation_no_fix": "No-fix mitigations",
+    "verify_fix": "Fix checks",
+    "unmatched_image_review": "Unmatched image patches",
+    "unknown_image_patch": "Unknown-workload image patches",
+    "other_review": "Other reviews",
 }
 HOST_SURFACES = {"ec2_instance_package", "host_package"}
 

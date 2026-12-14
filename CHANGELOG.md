@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Clarify what to do when deployment or retirement is unknown, and add a runnable offline example of an urgent OS-image finding held for review.
+
 - Lead private brief, text, Markdown, and summary CSV with work counts and visible inventory uncertainty. Separate reviewed retirement and potential exception follow-up from supported patches.
 - Record findings per distinct change and the assessed unmatched-image share in private run receipts and comparable snapshot history. Keep legacy snapshots readable.
 - Offer exactly approved action/finding thresholds for bounded private GitHub ticket summaries and put urgent blockers first in nondeliverable ticket previews.

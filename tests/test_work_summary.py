@@ -69,3 +69,26 @@ class WorkSummaryTests(unittest.TestCase):
             {"asset": retained["asset"]}, {"asset": evidence("excluded")["asset"]},
         ]}}
         self.assertEqual(work_closing(retirement, scope, work), (1, 1))
+
+
+    def test_readable_and_csv_closing_share_work_buckets(self):
+        import csv
+        from io import StringIO
+        from unittest.mock import patch
+        from patchqueue.output import print_work_summary, summary_csv
+
+        groups = [group("patch", evidence("p")), group("host", evidence("h", host=True)),
+                  group("check", evidence("c"), action="VERIFY_FIX"),
+                  group("exception", dict(evidence("e"), reasons=["package_fix_reported_unavailable"]),
+                        action="MITIGATE")]
+        readable, output = StringIO(), StringIO()
+        print_work_summary({}, groups, False, [], readable)
+        with patch("patchqueue.output.impact", return_value=([], [])):
+            summary_csv(groups, False, output)
+        closing = next(row for row in csv.DictReader(StringIO(output.getvalue()))
+                       if row["row_type"] == "work_closing")
+        self.assertEqual([closing[key] for key in ("actions", "fix_checks", "mitigations_for_exception_review",
+                                                   "host_patches", "reviewed_retirement_candidates")],
+                         ["1", "1", "1", "1", ""])
+        self.assertIn("1 other change, 1 fix check, 1 potential exception review, and 1 host patch.",
+                      readable.getvalue())
