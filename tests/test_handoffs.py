@@ -62,8 +62,11 @@ class HandoffTests(unittest.TestCase):
             self.assertEqual(json.loads(entry["paths"]), [path])
             self.assertEqual(entry["owner"], "")
             md = (root / "markdown").read_text(encoding="utf-8")
-            self.assertEqual([line for line in md.splitlines() if line and not line.startswith("    ")],
-                             ["# Patch queue", "## P2_VERIFY PATCH"])
+            intro, action = md.split("\n## ", 1)
+            self.assertIn("| Scope | Assets |", intro)
+            self.assertNotIn("example.invalid", intro)
+            self.assertEqual([line for line in action.splitlines() if line and not line.startswith("    ")],
+                             ["P2_VERIFY PATCH"])
 
     def test_empty_results_and_required_private_destination(self):
         with TemporaryDirectory() as tmp:

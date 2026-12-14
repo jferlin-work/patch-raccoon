@@ -7,7 +7,7 @@ import json
 import re
 import unicodedata
 
-from .adapters import UNKNOWN_VALUE, file_locator_parts
+from .adapters import UNKNOWN_VALUE, file_locator_parts, inspector_language_label
 from .age import age_summary
 from .diagnostics import GUIDANCE, SURFACE_CHECKS, verification_steps
 from .ecr import registry_host
@@ -373,16 +373,10 @@ def scope_label(row):
                       for s in (name, row["region"], repo) if s)
 
 
-def print_impact(report, stream):
-    if not report["queue"]:
-        return
-    scopes, patches = impact(report["queue"], report["sources"]["inventory"] == "provided")
-    shown = min(len(scopes), SCOPE_LIMIT)
-    print(f"Impact in ranked inputs ({shown} of {len(scopes)} scopes; ? = unknown): "
-          "assets | observed / inferred-only workload matches | Critical | known-exploited", file=stream)
+def scope_rows(scopes):
     collisions = Counter(scope_label(row) for row in scopes)
     used = Counter()
-    for row in scopes[:shown]:
+    for row in scopes[:SCOPE_LIMIT]:
         name = scope_label(row)
         if collisions[name] > 1:
             used[name] += 1
@@ -396,17 +390,66 @@ def print_impact(report, stream):
         kev = "?" if row["known_exploited"] is None else str(row["known_exploited"])
         if row["kev_unknown"] and row["known_exploited"] is not None:
             kev += f" (+{row['kev_unknown']} unknown)"
-        print(f"  {name}: {assets} | {workloads} | {critical} | {kev}", file=stream)
+        yield name, assets, workloads, critical, kev
+
+
+# Escape markup punctuation before loading untrusted labels into Markdown table cells.
+MARKDOWN_ENTITIES = str.maketrans({c: f"&#{ord(c)};" for c in "\\|[]()<>!&*_\x60~:"})
+
+
+def markdown_table(headers, rows, stream):
+    def line(cells):
+        return "| " + " | ".join(str(cell).translate(MARKDOWN_ENTITIES) for cell in cells) + " |"
+
+    print(line(headers), line(("---",) * len(headers)), *(line(row) for row in rows), "", sep="\n", file=stream)
+
+
+def print_impact(report, stream, *, groups=None, markdown=False, filtered=False):
+    selected = report["queue"] if groups is None else groups
+    if not selected:
+        return
+    scopes, patches = impact(selected, report["sources"]["inventory"] == "provided")
+    shown = min(len(scopes), SCOPE_LIMIT)
+    title = f"Impact in ranked inputs ({shown} of {len(scopes)} scopes; ? = unknown)"
+    headers = ("Assets", "Observed / inferred-only workload matches", "Critical", "Known-exploited")
+    if markdown:
+        print(f"**{title}**\n", file=stream)
+        markdown_table(("Scope", *headers), scope_rows(scopes), stream)
+    else:
+        print(f"{title}: {' | '.join(label.lower() if label != 'Critical' else label for label in headers)}",
+              file=stream)
+        for name, *counts in scope_rows(scopes):
+            print(f"  {name}: {' | '.join(map(str, counts))}", file=stream)
     if shown < len(scopes):
-        print(f"  {len(scopes) - shown} more scopes. Use --format summary-csv for all scopes.", file=stream)
-    print(f"Largest grouped patches on observed workloads ({min(len(patches), PATCH_LIMIT)} of {len(patches)}, "
-          "by distinct findings covered):", file=stream)
+        suffix = " with the same handoff filter" if filtered else ""
+        print(f"  {len(scopes) - shown} more scopes. Use --format summary-csv{suffix} for all scopes.", file=stream)
+        if markdown:
+            print(file=stream)
+    inferred = bool(patches and patches[0]["row_type"] == "platform_inferred_patch")
+    kind = "platform-inferred workloads" if inferred else "observed workloads"
+    title = (f"Largest grouped patches on {kind} "
+             f"({min(len(patches), PATCH_LIMIT)} of {len(patches)}, by distinct findings covered)")
+    print(f"**{title}**\n" if markdown else title + ":", file=stream)
     if not patches:
         print("  No grouped patches supported by observed deployments in these inputs.", file=stream)
+    if inferred:
+        print("  No observed grouped patches in this selection. These candidates use platform inference only. "
+              "Verify the running digest before relying on them.", file=stream)
+        if markdown:
+            print(file=stream)
+    rows = []
     for patch in patches[:PATCH_LIMIT]:
         package = terminal(patch["package"]) if len(patch["package"]) <= 72 else "[long name in JSON]"
         version = terminal(patch["fixed_version"]) if len(patch["fixed_version"]) <= 72 else "[see JSON]"
-        print(f"  {package} -> {version}: {coverage_label(patch)} | queue #{patch['queue_position']}", file=stream)
+        rows.append((package, version, coverage_label(patch), patch["queue_position"]))
+    if markdown:
+        if rows:
+            markdown_table(("Package", "Candidate fix", "Finding coverage", "Queue #"), rows, stream)
+        else:
+            print(file=stream)
+    else:
+        for package, version, coverage, position in rows:
+            print(f"  {package} -> {version}: {coverage} | queue #{position}", file=stream)
 
 
 def summary_csv(groups, has_inventory, stream):
@@ -416,9 +459,10 @@ def summary_csv(groups, has_inventory, stream):
                "known_exploited", "kev_unknown", "queue_position", "action_id", "package", "fixed_version")
     writer = csv.writer(stream, quoting=csv.QUOTE_ALL, lineterminator="\n")
     writer.writerow(columns)
-    for kind, rows in (("scope", scopes), ("observed_patch", patches[:PATCH_LIMIT])):
-        for row in rows:
-            writer.writerow([kind, *(spreadsheet_cell(row.get(key)) for key in columns[1:])])
+    for row in scopes:
+        writer.writerow(["scope", *(spreadsheet_cell(row.get(key)) for key in columns[1:])])
+    for row in patches[:PATCH_LIMIT]:
+        writer.writerow([spreadsheet_cell(row.get(key)) for key in columns])
 
 
 def flat_csv(groups, stream, protected=None):
@@ -489,6 +533,7 @@ def handoff(report, format_, stream, route_filter=None):
     else:
         print("# Patch queue\n", file=stream)
         print_protected_image_findings(report, stream, groups)
+        print_impact(report, stream, groups=groups, markdown=True, filtered=route_filter is not None)
         if groups:
             grouped = counted_groups(groups)
             noun = "change" if grouped == 1 else "changes"
@@ -535,7 +580,9 @@ def handoff(report, format_, stream, route_filter=None):
                 if entry["workload"] is None:
                     print(f"    Workload unconfirmed: {entry['verification']}", file=stream)
                 else:
-                    print(f"    Confirmed workload: {terminal(entry['workload'], limit=None)}", file=stream)
+                    inferred = entry["verification"] == INFERRED_CHILD_CHECK
+                    label = "Platform-inferred workload" if inferred else "Confirmed workload"
+                    print(f"    {label}: {terminal(entry['workload'], limit=None)}", file=stream)
                     if entry["verification"]:
                         print(f"    Verify: {entry['verification']}", file=stream)
                 print(f"    Scope priority: {min(row['priority'] for row in members)}", file=stream)
@@ -858,7 +905,7 @@ def brief_capture(members, confirmed, stream):
         print("    Tasks by definition at capture: " + sample_labels(parts) + ".", file=stream)
 
 
-def brief_locations(group, scopes, shared, labels, stream):
+def brief_locations(group, scopes, shared, labels, stream, *, pooled_patch=False):
     # Keep materially different scope evidence separate, but collapse the same facts on the same artifact.
     locations = {}
     live, inferred, uncertain, checks, notes = set(), set(), set(), set(), set()
@@ -926,6 +973,14 @@ def brief_locations(group, scopes, shared, labels, stream):
             print(f"    Why: {reason}", file=stream)
         if paths:
             print("    Reported path: " + sample_labels(terminal(path, limit=None) for path in paths), file=stream)
+        if pooled_patch:
+            advisories = sorted({row["advisory"] for _, members in entries for row in members})
+            names = ", ".join(
+                terminal(advisory, limit=None) if len(advisory) <= 128 else "[see private JSON]"
+                for advisory in advisories[:BRIEF_LIMIT])
+            if len(advisories) > BRIEF_LIMIT:
+                names += f" (+{len(advisories) - BRIEF_LIMIT} more in private JSON)"
+            print("    Advisories: " + names, file=stream)
         for hint in hints[:BRIEF_LIMIT]:
             if len(hint_groups[hint]) == 1:
                 print(f"    Where to look: {hint}", file=stream)
@@ -995,19 +1050,28 @@ def no_fix_card_key(group, history_state):
             history_state, tuple(group["verification_steps"]), evidence)
 
 
-def image_copy(row):
+def image_copy(row, *, allow_installed_python=False):
     """Comparable copy coordinates, without conflating different scanner or path evidence."""
     if (row["remediation_surface"] not in {"container_image_build", "ecr_image_build"}
             or row["remediation_evidence"]["basis"] not in BOUND_BASES or "unverified_resource" in row):
         return None
+    manager, arch = row["manager"], row["arch"]
+    installed_python = (
+        allow_installed_python and row["scanner"] == "inspector" and row["evidence_kind"] == "installed"
+        and inspector_language_label(manager, "installed") == "PYTHON"
+    )
     if any(not value or value.lower() in UNKNOWN_VALUE for value in
-           (row["package"], row["manager"], row["arch"], row["reported_version"], row["advisory"])):
+           (row["package"], manager, row["reported_version"], row["advisory"])):
+        return None
+    if not (installed_python and arch is None) and (not arch or arch.lower() in UNKNOWN_VALUE):
         return None
     if (row["path"] is not None and not file_locator_parts(row["path"])
             or row["epoch"] is not None and type(row["epoch"]) is not int
             or row["release"] is not None and not isinstance(row["release"], str)):
         return None
-    return (row["scanner"], row["package"], row["manager"], row["arch"], row["epoch"], row["reported_version"],
+    # The installed metadata, not the scanner's Python alias, identifies this copy.
+    return (row["scanner"], row["package"], "PYTHON" if installed_python else manager, arch,
+            row["epoch"], row["reported_version"],
             row["release"], row["path"], row["evidence_kind"], row.get("source_layer_hash"), row.get("affected_cpe"))
 
 
@@ -1039,11 +1103,15 @@ def unmatched_patch_key(group, history_state):
         if (row["context_state"] != "missing" or row["workload"] or row["workload_live_confirmed"]
                 or row.get("image_identity_basis") or "fix_observation" in row):
             return None
-        copy = image_copy(row)
+        copy = image_copy(row, allow_installed_python=True)
         if not copy:
             return None
         asset = row["asset"]
-        evidence.add((asset["kind"], asset["account"], asset["region"], copy, row["remediation_evidence"]["basis"],
+        repository, digest = image_parts(asset["id"])
+        if not repository or not digest:
+            return None
+        evidence.add((asset["kind"], asset["account"], asset["region"], repository, copy,
+                      row["remediation_evidence"]["basis"],
                       row["severity"], row["priority"], row["kev"], tuple(row["reasons"]), row["asset_live_positive"],
                       tuple(package_guidance(row))))
     return (group["fixed_version"], group["priority"], history_state, group["overdue_findings"],
@@ -1135,15 +1203,21 @@ def action_scope_keys(group):
     return {(asset_key(row["asset"]), row["workload"]) for row in group["evidence"]}
 
 
+def ec2_card(group):
+    return all(row["asset"]["kind"] == EC2 for row in group["evidence"])
+
+
 def brief_sections(card_sets, inventory):
     """Urgency wins before either the deployment partition or the card limit."""
-    now, next_up, primary, inferred, unconfirmed = [], [], [], [], []
+    now, next_up, primary, hosts, inferred, unconfirmed = [], [], [], [], [], []
     for siblings in card_sets:
         first = siblings[0]
         if first["priority"] == P0:
             now.append(siblings)
         elif first["priority"] == P1:
             next_up.append(siblings)
+        elif ec2_card(first):
+            hosts.append(siblings)
         elif inventory != "provided" or any(
             row["asset"]["kind"] not in IMAGE_KINDS or observed(row) for row in first["evidence"]
         ):
@@ -1152,11 +1226,12 @@ def brief_sections(card_sets, inventory):
             inferred.append(siblings)
         else:
             unconfirmed.append(siblings)
-    return [(None, now + next_up), (None, primary), ("Images with only platform-inferred matches", inferred),
+    return [(None, now + next_up), (None, primary), ("EC2 host changes", hosts),
+            ("Images with only platform-inferred matches", inferred),
             ("Images without a confirmed workload", unconfirmed)]
 
 
-def print_image_summary(sections, limit, stream):
+def print_section_summary(sections, limit, stream):
     """Count changes separately from cards, including urgent cards outside the cutoff."""
     omitted = sections[0][1][limit:]
     if omitted:
@@ -1249,7 +1324,7 @@ def brief(report, stream):
         unit = "rebuild" if count == 1 else "rebuilds"
         print(f"Verified base {unit} covering package changes in the full queue: {count}.", file=stream)
     print(f"Grouped changes in the full queue: {counted_groups(report['queue'])}.", file=stream)
-    print_image_summary(sections, report["policy"]["top"], stream)
+    print_section_summary(sections, report["policy"]["top"], stream)
     labels_by_asset = asset_locations(groups)
     cards = [(group, workload_evidence(group), rebuild_scope(group["evidence"], by_component))
              for group in groups]
@@ -1272,11 +1347,14 @@ def brief(report, stream):
             action = "Check whether temporary protection is available"
         else:
             action = "Verify whether a fixed version applies"
-        print(f"\n{TIMING[group['priority']]} | {package} (reported {version})", file=stream)
+        host = " [EC2 host]" if group["priority"] in {P0, P1} and ec2_card(group) else ""
+        print(f"\n{TIMING[group['priority']]} | {package} (reported {version}){host}", file=stream)
         pooled = group["action"] == "PATCH" and len(siblings) > 1 and not multiple_fixes
         if pooled:
             print(f"  {coverage_label(group, 'image')}. Same candidate, separate changes. "
                   "No shared change target was established.", file=stream)
+            if any(row["arch"] is None for row in group["evidence"]):
+                print("  Architecture not reported. Check the build for each image.", file=stream)
         else:
             print(f"  {coverage_label(group)}", file=stream)
         if change := activity.get(group["id"]):
@@ -1296,7 +1374,7 @@ def brief(report, stream):
                   "Verify the scanner's first observation time.", file=stream)
         if group["change_target"]:
             print(f"  Change target: {terminal(group['change_target'], limit=None)}", file=stream)
-        brief_locations(group, scopes, shared, labels_by_asset, stream)
+        brief_locations(group, scopes, shared, labels_by_asset, stream, pooled_patch=pooled)
         brief_rebuilds(rebuilds, labels_by_asset, shared, stream)
         if group["evidence_kind"] == "declared_manifest":
             print("  Evidence: A manifest declares this version. The installed version is unconfirmed.", file=stream)

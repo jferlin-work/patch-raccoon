@@ -23,6 +23,10 @@ def observed(row):
     return row["workload_live_confirmed"] and row.get("image_identity_basis", "exact") in OBSERVED_BASES
 
 
+def platform_inferred(row):
+    return row["workload_live_confirmed"] and row.get("image_identity_basis") == "platform_child"
+
+
 def totals(rows):
     """Count a finding once despite package expansion, and a workload once despite a rolling deployment."""
     assets, findings, deployed, inferred = set(), set(), set(), set()
@@ -34,27 +38,39 @@ def totals(rows):
         workload = (*scope, row["workload"])
         if observed(row):
             deployed.add(workload)
-        elif row["workload_live_confirmed"] and row.get("image_identity_basis") == "platform_child":
+        elif platform_inferred(row):
             inferred.add(workload)
     return dict(assets=len(assets), findings=len(findings), observed_workloads=len(deployed),
                 inferred_only_workloads=len(inferred - deployed))
 
 
-def impact(groups, has_inventory):
-    """Project the selected queue once, before the card cutoff. Never credit inferred rows to a fix."""
-    scopes = defaultdict(list)
+def patch_candidates(groups, row_type, matches, other_workload_count):
     patches = []
     for position, group in enumerate(groups, 1):
+        if group["action"] != "PATCH" or group["findings"] == group["assets"] == 1:
+            continue
+        counts = totals(row for row in group["evidence"] if matches(row))
+        if counts["findings"] > 1 or counts["assets"] > 1:
+            del counts[other_workload_count]  # Not a statement about the other rows in this action.
+            patches.append(dict(row_type=row_type, queue_position=position, action_id=group["id"],
+                                package=group["package"],
+                                fixed_version=group["fixed_version"], asset_kind=group["evidence"][0]["asset"]["kind"],
+                                **counts))
+    patches.sort(key=lambda p: (-p["findings"], -p["assets"], p["action_id"]))
+    return patches
+
+
+def impact(groups, has_inventory):
+    """Project the selected queue before the card cutoff; never mix observed and inferred evidence."""
+    scopes = defaultdict(list)
+    for group in groups:
         for row in group["evidence"]:
             scopes[scope_key(row)].append(row)
-        if group["action"] != "PATCH" or not has_inventory or (group["findings"] == group["assets"] == 1):
-            continue
-        running = totals(row for row in group["evidence"] if observed(row))
-        if running["findings"] > 1 or running["assets"] > 1:
-            del running["inferred_only_workloads"]  # Not a statement about the other rows in this action.
-            patches.append(dict(queue_position=position, action_id=group["id"], package=group["package"],
-                                fixed_version=group["fixed_version"], asset_kind=group["evidence"][0]["asset"]["kind"],
-                                **running))
+    patches = []
+    if has_inventory:
+        patches = patch_candidates(groups, "observed_patch", observed, "inferred_only_workloads")
+        if not patches:
+            patches = patch_candidates(groups, "platform_inferred_patch", platform_inferred, "observed_workloads")
 
     summaries = []
     for (kind, account, region, repo, bound), rows in scopes.items():
@@ -73,5 +89,4 @@ def impact(groups, has_inventory):
                               identity="bound" if bound else "unverified", **counts))
     summaries.sort(key=lambda s: (-(s["known_exploited"] or 0), -s["critical"], -s["findings"],
                                   s["asset_kind"], s["repository"], s["region"], s["account"], s["identity"]))
-    patches.sort(key=lambda p: (-p["findings"], -p["assets"], p["action_id"]))
     return summaries, patches
