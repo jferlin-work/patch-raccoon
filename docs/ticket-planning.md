@@ -101,6 +101,6 @@ A missing or suppressed finding never implies remediation. Explicit CLOSED alone
 because Inspector can close findings after scan eligibility expires. This command never
 writes issues, comments, or closures.
 
-A scoped, resolved group can enter [explicit private GitHub approval and delivery](group-ticket-apply.md). No unrouted, default-owner or non-GitHub group can be sent through that command.
+A scoped, resolved group can enter [explicit confidential approval and delivery](group-ticket-apply.md). Unrouted, default-owner and unverified base-image proposals remain preview-only. GitLab and Jira use an opaque reference only and require additional destination checks before sending.
 
 A narrowly scoped, [independently reviewed remediation bundle](ticket-remediation-proof.md) can permit a local note proposal. The proposal is not sent and never closes an issue.
