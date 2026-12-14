@@ -8,9 +8,8 @@ import re
 import subprocess
 from urllib.parse import quote
 
-
-class DeliveryError(Exception):
-    """A fixed diagnostic suitable for a private runner log."""
+from .issue_transport import DeliveryError, MAX_RESPONSE, https
+from .ticket_privacy import DETAILS, OPAQUE_PROVIDERS, OPAQUE_RECEIPT, VISIBILITIES, opaque_title
 
 
 def integer_id(value):
@@ -39,6 +38,12 @@ class IssueAPI:
     def __init__(self, dest):
         self.dest = dest
         self.kind = dest["type"]
+        visibility, detail = dest.get("visibility", "confidential"), dest.get("detail", "reference-only")
+        if (visibility not in tuple(VISIBILITIES) or detail not in tuple(DETAILS)
+                or (visibility == "public" and detail != "reference-only")):
+            raise DeliveryError("Unsupported destination visibility or disclosure level.")
+        self.confidential = visibility == "confidential"
+        self.jira_local = self.kind == "jira" and dest.get("edition") == "self-managed"
         if self.kind == "github":
             self.project = "repos/" + dest["repo"]
         elif self.kind == "gitlab":
@@ -47,6 +52,10 @@ class IssueAPI:
             self.project = "project/" + dest["key"]
 
     def request(self, method, path, payload=None):
+        if self.kind == "gitlab" and "host" in self.dest:
+            return https(self.dest["host"], "api/v4/" + path, method, payload, provider="gitlab")
+        if self.jira_local:
+            return https(self.dest["site"], "rest/api/2/" + path, method, payload, provider="jira")
         if self.kind == "jira":
             directory = os.environ.get("PATCH_RACCOON_JIRA_NETRC_DIR")
             if not directory or not Path(directory).is_absolute():
@@ -84,10 +93,10 @@ class IssueAPI:
         except (OSError, subprocess.SubprocessError, ValueError, RecursionError):
             raise DeliveryError("Request failed or returned an unreadable receipt. Check the approved client and scope.") from None
 
-    def preflight(self):
-        if self.kind == "jira":
-            if not self.dest.get("issue_type_id"):
-                raise DeliveryError("Configure the Jira project's issue type ID before enabling writes.")
+    def jira_visibility(self):
+        if self.jira_local:
+            status = https(self.dest["site"], "rest/api/2/" + self.project, "GET", status=True)
+        else:
             # A named project can still allow anonymous browsing. Establish that this route denies it.
             try:
                 probe = subprocess.run(
@@ -97,22 +106,91 @@ class IssueAPI:
                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=25)
             except (OSError, subprocess.SubprocessError):
                 raise DeliveryError("Could not establish Jira project visibility.") from None
-            if probe.stdout not in {b"401", b"403", b"404"}:
-                raise DeliveryError("Jira project is publicly readable or its visibility is unverified.")
+            status = {b"401": 401, b"403": 403, b"404": 404}.get(probe.stdout)
+        if status not in {401, 403, 404}:
+            raise DeliveryError("Jira project is publicly readable or its visibility is unverified.")
+
+    def jira_origin(self):
+        """Verify the explicit origin/edition before accessing any Jira credential."""
+        host = self.dest["site"]
+        if self.jira_local:
+            info = https(host, "rest/api/2/serverInfo", "GET")
+        else:
+            try:
+                probe = subprocess.run(
+                    ["curl", "--disable", "--silent", "--no-location", "--max-time", "20", "--proto", "=https",
+                     "--header", "Accept: application/json", "--write-out", "\n%{http_code}",
+                     f"https://{host}/rest/api/2/serverInfo"],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=25)
+                raw, _, status = probe.stdout.rpartition(b"\n")
+                if status != b"200" or len(raw) > MAX_RESPONSE:
+                    raise ValueError
+                info = json.loads(raw)
+            except (OSError, subprocess.SubprocessError, ValueError, RecursionError):
+                raise DeliveryError("Could not verify Jira edition and origin. No credential was sent.") from None
+        expected = ("Server", "DataCenter", "Data Center") if self.jira_local else ("Cloud",)
+        canonical = "https://" + host
+        if (not isinstance(info, dict) or info.get("deploymentType") not in expected
+                or info.get("baseUrl") not in (canonical, canonical + "/")):
+            raise DeliveryError("Could not verify Jira edition and origin. No credential was sent.")
+
+    def check_configured(self):
+        """Explicit read-only connectivity check; never infer a new host or switch transports."""
+        if self.kind == "jira":
+            self.jira_origin()
+        self.check_project()
+
+    def check_project(self):
         project = self.request("GET", self.project)
         if self.kind == "github":
-            matches = (project.get("full_name", "").casefold() == self.dest["repo"].casefold()
-                       and project.get("private") is True and project.get("has_issues") is True
+            name = project.get("full_name")
+            matches = (isinstance(name, str) and name.casefold() == self.dest["repo"].casefold()
+                       and type(project.get("private")) is bool
+                       and (not self.confidential or project["private"])
+                       and project.get("has_issues") is True
                        and project.get("archived") is False)
         elif self.kind == "gitlab":
-            matches = (project.get("path_with_namespace", "").casefold() == self.dest["repo"].casefold()
-                       and project.get("visibility") == "private" and project.get("archived") is False
-                       and project.get("issues_access_level") in {"private", "enabled"})
+            visibility = project.get("visibility")
+            name = project.get("path_with_namespace")
+            matches = (isinstance(name, str) and name.casefold() == self.dest["repo"].casefold()
+                       and visibility in ("public", "internal", "private")
+                       and (not self.confidential or visibility == "private") and project.get("archived") is False
+                       and project.get("issues_access_level") in ("private", "enabled"))
         else:
-            matches = project.get("key") == self.dest["key"] and bool(self.dest.get("issue_type_id"))
+            matches = project.get("key") == self.dest["key"]
         if not matches:
-            raise DeliveryError("Destination check failed. Check the exact private project, issue settings or Jira type ID.")
+            raise DeliveryError("Destination check failed. Check the exact project, visibility and issue settings.")
         self.project_id = integer_id(project.get("id"))
+
+    def preflight(self):
+        self.check_delivery_level()
+        if self.kind == "jira":
+            if not self.dest.get("issue_type_id"):
+                raise DeliveryError("Configure the Jira project's issue type ID before enabling writes.")
+            if self.confidential:
+                level = self.dest.get("security_level_id")
+                if not level:
+                    raise DeliveryError("Configure and approve the Jira project's restricted issue security level first.")
+            self.jira_origin()
+            if self.confidential:
+                self.jira_visibility()
+        self.check_project()
+        if self.kind == "jira" and self.confidential:
+            levels = self.request("GET", self.project + "/securitylevel").get("levels")
+            if not isinstance(levels, list) or not any(
+                    isinstance(item, dict) and item.get("id") == self.dest["security_level_id"] for item in levels):
+                raise DeliveryError("Could not verify the approved Jira issue security level in the selected project.")
+
+    def check_delivery_level(self):
+        if self.kind in OPAQUE_PROVIDERS and self.dest.get("detail", "reference-only") != "reference-only":
+            raise DeliveryError("Elevated GitLab and Jira detail is preview-only; project roles and audience are unverified.")
+
+    def check_outbound(self, body, title=None):
+        self.check_delivery_level()
+        if self.kind in OPAQUE_PROVIDERS:
+            match = OPAQUE_RECEIPT.fullmatch(body) if isinstance(body, str) else None
+            if not match or (title is not None and title != opaque_title(match[1])):
+                raise DeliveryError("GitLab and Jira delivery accepts only an opaque reference and receipt.")
 
     def issue_id(self, raw):
         if self.kind != "jira":
@@ -122,15 +200,24 @@ class IssueAPI:
         return raw
 
     def create(self, title, body):
+        self.check_outbound(body, title)
         if self.kind == "jira":
-            result = self.request("POST", "issue", {"fields": {
+            fields = {
                 "project": {"id": self.project_id}, "issuetype": {"id": self.dest["issue_type_id"]},
-                "summary": title, "description": adf(body)}})
+                "summary": title, "description": self.body_value(body)}
+            if self.confidential:
+                fields["security"] = {"id": self.dest["security_level_id"]}
+            result = self.request("POST", "issue", {"fields": fields})
             return self.issue_id(result.get("key"))
         path = self.project if self.kind == "github" else "projects/" + self.project_id
-        result = self.request("POST", path + "/issues",
-                              {"title": title, ("body" if self.kind == "github" else "description"): body})
+        fields = {"title": title, ("body" if self.kind == "github" else "description"): body}
+        if self.kind == "gitlab":
+            fields["confidential"] = self.confidential
+        result = self.request("POST", path + "/issues", fields)
         return self.issue_id(result.get("number" if self.kind == "github" else "iid"))
+
+    def body_value(self, body):
+        return adf(body) if self.kind == "jira" and not self.jira_local else body
 
     def issue_path(self, remote):
         remote = self.issue_id(remote)
@@ -142,16 +229,21 @@ class IssueAPI:
     def inspect(self, remote, marker):
         path = self.issue_path(remote)
         if self.kind == "jira":
-            data = self.request("GET", path + "?fields=project,status,description")
+            fields_query = "?fields=project,status,description" + (",security" if self.confidential else "")
+            data = self.request("GET", path + fields_query)
             fields = data.get("fields") or {}
             category = ((fields.get("status") or {}).get("statusCategory") or {}).get("key")
             valid = (data.get("key") == remote and category in {"new", "indeterminate", "done"}
                      and (fields.get("project") or {}).get("id") == self.project_id)
+            if self.confidential:
+                valid = valid and (fields.get("security") or {}).get("id") == self.dest["security_level_id"]
             body, closed = fields.get("description"), category == "done"
         elif self.kind == "gitlab":
             data = self.request("GET", path)
             valid = (integer_id(data.get("project_id")) == self.project_id and integer_id(data.get("iid")) == remote
                      and data.get("state") in {"closed", "opened"})
+            if self.confidential:
+                valid = valid and data.get("confidential") is True
             body, closed = data.get("description"), data.get("state") == "closed"
         else:
             data = self.request("GET", path)
@@ -164,9 +256,10 @@ class IssueAPI:
         return closed, lines(body)
 
     def comment(self, remote, body):
+        self.check_outbound(body)
         path = self.issue_path(remote)
         suffix = {"github": "/comments", "gitlab": "/notes", "jira": "/comment"}[self.kind]
-        result = self.request("POST", path + suffix, {"body": adf(body) if self.kind == "jira" else body})
+        result = self.request("POST", path + suffix, {"body": self.body_value(body)})
         integer_id(result.get("id"))
         if not set(body.splitlines()) <= set(lines(result.get("body"))):
             raise DeliveryError("Comment receipt did not match the submitted observation.")
@@ -180,5 +273,8 @@ class IssueAPI:
                 raise DeliveryError("Comment belongs to another issue.")
         else:
             result = self.request("GET", path + ("/notes/" if self.kind == "gitlab" else "/comment/") + comment_id)
-        if integer_id(result.get("id")) != comment_id or not {marker, revision, receipt} <= set(lines(result.get("body"))):
+        required = {marker, receipt}
+        if revision is not None:
+            required.add(revision)
+        if integer_id(result.get("id")) != comment_id or not required <= set(lines(result.get("body"))):
             raise DeliveryError("Comment does not match the pending observation.")

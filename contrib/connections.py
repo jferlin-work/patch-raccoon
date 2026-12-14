@@ -18,7 +18,10 @@ from patchqueue.inputs import AWS_REGION, read_json, regular_file
 from patchqueue.output import render
 from .collect_inspector import CollectionError, collect_selected, single_account_filters
 from .gcp_occurrences import IMAGE_PATTERN
+from .issue_api import IssueAPI
+from .issue_transport import DeliveryError, HOST
 from .private_files import private_directory, save_new, staged_run
+from .ticket_privacy import DETAILS, VISIBILITIES
 
 FORMAT = "patch-raccoon/connections/v1"
 SOURCES = {"file": ("file",), "aws": ("profile", "region", "account"), "gcp": ("image",)}
@@ -69,41 +72,90 @@ def endpoint(data, kinds):
     if not isinstance(data, dict) or not isinstance(data.get("type"), str) or data["type"] not in kinds:
         raise SetupError("Unknown source or destination. Choose from the listed providers.")
     kind = data["type"]
-    if kind == "jira" and "issue_type_id" in data:
-        if not isinstance(data["issue_type_id"], str) or not re.fullmatch(r"[1-9][0-9]{0,17}", data["issue_type_id"]):
-            raise SetupError("Supply a numeric Jira issue type ID for the selected project.")
-    optional = {"issue_type_id"} if kind == "jira" else set()
+    optional = set()
+    if kind in {"github", "gitlab", "jira"}:
+        optional.update(("visibility", "detail"))
+        visibility, detail = data.get("visibility", "confidential"), data.get("detail", "reference-only")
+        if (not isinstance(visibility, str) or visibility not in VISIBILITIES
+                or not isinstance(detail, str) or detail not in DETAILS):
+            raise SetupError("Choose a supported ticket visibility and evidence level.")
+        if visibility == "public" and detail != "reference-only":
+            raise SetupError("Public destinations allow reference-only ticket evidence.")
+    if kind == "jira":
+        optional.update(("issue_type_id", "edition", "security_level_id"))
+        for key in ("issue_type_id", "security_level_id"):
+            if key in data and (not isinstance(data[key], str) or not re.fullmatch(r"[1-9][0-9]{0,17}", data[key])):
+                raise SetupError("Supply numeric Jira issue type and security level IDs.")
+        if data.get("edition", "cloud") not in ("cloud", "self-managed"):
+            raise SetupError("Choose Jira Cloud or Jira Server/Data Center explicitly.")
+        if "security_level_id" in data and visibility == "public":
+            raise SetupError("A public Jira opt-out cannot declare a confidential issue level.")
+    if kind == "gitlab":
+        optional.add("host")
+        if "host" in data and data["host"] == "gitlab.com":
+            raise SetupError("Use the existing GitLab.com target syntax, without an explicit host.")
     if set(data) - optional != {"type", *kinds[kind]}:
         raise SetupError("Missing or unexpected fields for the selected provider. See connect --help.")
     for key in kinds[kind]:
-        field(key, data[key])
+        value = data[key]
+        if kind == "jira" and key == "site" and data.get("edition") == "self-managed":
+            if isinstance(value, str) and value.endswith(".atlassian.net"):
+                raise SetupError("Use the Jira Cloud target for an Atlassian Cloud site.")
+            issue_host(value)
+        else:
+            field(key, value)
+    if kind == "gitlab" and "host" in data:
+        issue_host(data["host"])
     if kind == "github" and data["repo"].count("/") != 1:
         raise SetupError("GitHub requires exactly owner/repository.")
     return data
 
 
+def issue_host(value):
+    if not isinstance(value, str) or len(value) > 253 or not HOST.fullmatch(value) or TOKEN.search(value):
+        raise SetupError("Supply a lowercase HTTPS destination hostname without protocol, ports or paths.")
+    return value
+
+
 def target_name(dest):
     if dest["type"] == "jira":
-        return f"jira:{dest['site']}/{dest['key']}"
+        provider = "jira-server" if dest.get("edition") == "self-managed" else "jira"
+        return f"{provider}:{dest['site']}/{dest['key']}"
+    if dest["type"] == "gitlab" and "host" in dest:
+        return f"gitlab-host:{dest['host']}/{dest['repo']}"
     return f"{dest['type']}:{dest['repo']}"
 
 
 def target_spec(dest):
-    return target_name(dest) + ("/" + dest["issue_type_id"] if "issue_type_id" in dest else "")
+    base = target_name(dest) + ("/" + dest["issue_type_id"] if "issue_type_id" in dest else "")
+    return base + "".join(f";{key}={dest[key]}" for key in ("visibility", "detail", "security_level_id") if key in dest)
 
 
 def parse_target(spec):
+    spec, *options = spec.split(";")
+    extras = {}
+    for option in options:
+        key, sep, value = option.partition("=")
+        if not sep or not value or key in extras or key not in {"visibility", "detail", "security_level_id"}:
+            raise SetupError("Unexpected destination option. See the ticket delivery guide.")
+        extras[key] = value
     kind, _, value = spec.partition(":")
-    if kind == "jira":
+    if kind in {"jira", "jira-server"}:
         parts = value.split("/")
         if len(parts) not in {2, 3}:
             raise SetupError("Use jira:SITE/KEY or jira:SITE/KEY/TYPE_ID.")
         data = dict(zip(("site", "key", "issue_type_id"), parts))
+        if kind == "jira-server":
+            kind = "jira"
+            data["edition"] = "self-managed"
+    elif kind == "gitlab-host":
+        host, _, repo = value.partition("/")
+        kind, data = "gitlab", {"host": host, "repo": repo}
     elif kind in {"github", "gitlab"}:
         data = {"repo": value}
     else:
-        raise SetupError("Use --target github:OWNER/REPO, gitlab:GROUP/PROJECT or jira:SITE/KEY/TYPE_ID.")
-    return endpoint({"type": kind, **data}, DESTINATIONS)
+        raise SetupError("Use a supported --target scope. See connect --help.")
+    return endpoint({"type": kind, **data, **extras}, DESTINATIONS)
 
 
 def targets(config):
@@ -258,6 +310,10 @@ def reuse_command(config, name, policy_path=None):
         if label not in config:
             continue
         data = config[label]
+        if label == "destination" and data["type"] != "none" and any(k in data for k in (
+                "host", "edition", "visibility", "detail", "security_level_id")):
+            argv.extend(["--target", target_spec(data)])
+            continue
         argv.extend(["--" + label, data["type"]])
         for key in (SOURCES if label == "source" else DESTINATIONS)[data["type"]]:
             argv.extend(["--" + key, data[key]])
@@ -266,7 +322,7 @@ def reuse_command(config, name, policy_path=None):
             argv.extend(["--target", target_spec(dest)])
         if not targets(config):
             argv.extend(["--destination", "none"])
-    elif "issue_type_id" in config["destination"]:
+    elif "--target" not in argv and "issue_type_id" in config["destination"]:
         argv.extend(["--issue-type-id", config["destination"]["issue_type_id"]])
     for flag, key in (("--workloads", "workloads"), ("--digest-map", "digest_map"), ("--kev", "kev"),
                       ("--epss", "epss"), ("--package-graph", "package_graph"), ("--base-lineage", "base_lineage")):
@@ -331,10 +387,15 @@ def plan(config, name, policy_path=None):
         kind = dest["type"]
         print(f"Destination: Configured ({kind}).")
         if kind == "jira":
-            print("In your approved Jira Cloud browser session, open this read-only project endpoint. "
+            edition = dest.get("edition", "cloud")
+            print(f"In your approved Jira {'Cloud' if edition == 'cloud' else 'Server/Data Center'} browser session, "
+                  "open this read-only project endpoint. "
                   "Confirm the returned key and site. You need Browse Projects:")
-            print(f"https://{dest['site']}/rest/api/3/project/{dest['key']}")
-            print("Manual check only. This wizard cannot verify that session.")
+            print(f"https://{dest['site']}/rest/api/{3 if edition == 'cloud' else 2}/project/{dest['key']}")
+            print("A browser session does not authenticate the explicit destination check or ticket writer.")
+        elif "host" in dest:
+            print("Use a host-specific GitLab token with read_api for the explicit project check. "
+                  "See docs/ticket-delivery.md for credential setup.")
         else:
             print("Use the existing " + ("gh session for github.com with Issues read access."
                   if kind == "github" else "glab session for gitlab.com with read_api and visibility to project issues."))
@@ -343,7 +404,7 @@ def plan(config, name, policy_path=None):
             print("Exact read: " + shlex.join(destination_command(dest)))
     if targets(config) and source["type"] != "gcp":
         print("Write a private ticket draft: " + reuse + " --preview draft" + capture)
-    if any(d["type"] in {"github", "gitlab"} for d in targets(config)):
+    if targets(config):
         print("Check issue visibility: " + reuse + " --check destination")
     if name and targets(config) and source["type"] != "gcp":
         print("To enable delivery on the run command, add --sync-tickets for all destinations or repeat "
@@ -446,9 +507,17 @@ def run_saved(argv):
 
 
 def check_destination(dest):
+    if dest["type"] == "jira" or "host" in dest:
+        try:
+            api = IssueAPI(dest)
+            api.check_configured()
+        except DeliveryError as exc:
+            raise SetupError(str(exc)) from None
+        print(f"Verified: {dest['type']} configured project GET succeeded. Read access only.")
+        return
     cmd = destination_command(dest)
     if cmd is None:
-        raise SetupError("No executable destination check. Use the manual Jira check or select an issue repository.")
+        raise SetupError("No executable destination check. Select an issue repository.")
     env = {**os.environ, "GH_PROMPT_DISABLED": "1", "GIT_TERMINAL_PROMPT": "0", "DO_NOT_TRACK": "1",
            "GH_TELEMETRY": "false", "GH_NO_UPDATE_NOTIFIER": "1", "GLAB_SEND_TELEMETRY": "false",
            "GITLAB_API_HOST": "gitlab.com", "GLAB_API_PROTOCOL": "https"}
@@ -467,7 +536,7 @@ def main(argv):
     parser.add_argument("--source", help="file, aws or gcp")
     parser.add_argument("--destination", help="single destination: none, github, gitlab or jira")
     parser.add_argument("--target", action="append", help="repeat for github:OWNER/REPO, gitlab:GROUP/PROJECT, "
-                        "jira:SITE/KEY[/TYPE_ID]")
+                        "gitlab-host:HOST/GROUP/PROJECT, jira:SITE/KEY[/TYPE_ID] or jira-server:HOST/KEY[/TYPE_ID]")
     parser.add_argument("--issue-type-id", help="Jira project-specific issue type ID for ticket writes")
     for key, prompt in PROMPTS.items():
         parser.add_argument("--" + key, help=prompt)
@@ -486,7 +555,7 @@ def main(argv):
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--save", metavar="NAME", help="create a new private/NAME.json configuration")
     actions.add_argument("--preview", metavar="NAME", help="create a new private/NAME.md ticket draft")
-    actions.add_argument("--check", help="explicitly check source (local evidence) or destination (one issue-list GET)")
+    actions.add_argument("--check", help="explicitly check source (local evidence) or destination (read-only GETs)")
     args, unknown = parser.parse_known_args(argv)
     try:
         if unknown:

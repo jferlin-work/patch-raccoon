@@ -184,7 +184,8 @@ print("fictional-provider-diagnostic", file=sys.stderr)
         self.assertIn("gcloud artifacts vulnerabilities list "+IMAGE+" --project=sample-project", plan)
         self.assertIn("python3 -m contrib.gcp_occurrences", plan)
         self.assertIn("https://sample-team.atlassian.net/rest/api/3/project/DEMO", plan)
-        for action in (["--preview", "draft"], ["--check", "source"], ["--check", "destination"]):
+        # Destination reads are now an explicit, separately mocked operation in test_issue_destinations.
+        for action in (["--preview", "draft"], ["--check", "source"]):
             self.cli(*self.setup_args("gcp", "jira"), *action, rc=2)
         for dest in ("jira", "gitlab", "github"):
             self.cli(*self.setup_args("file", dest), "--preview", dest)
