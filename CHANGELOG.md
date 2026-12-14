@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Show the impact summary in Markdown, scoped to the selected handoff. If no grouped patch has enough observed deployment evidence, show eligible platform-inferred matches separately and ask readers to verify running digests.
+- Combine compatible unmatched image candidates in the brief without merging their underlying actions. Give lower-priority EC2 changes their own heading and keep all urgent changes first.
+
 - Score blinded reader trials against the actions actually printed on cards or rows, not IDs referenced by summary text. Keep the worked quick-start demo out of held-out cases. The private facilitator manifest records per-reader decision units; CLI report formats are unchanged.
 
 - Reuse each action’s reason text across flat CSV scope rows without changing the export. Clarify the checkout and installed-wheel commands and what `--top` limits.

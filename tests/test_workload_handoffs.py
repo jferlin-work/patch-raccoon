@@ -121,5 +121,5 @@ class WorkloadHandoffTests(unittest.TestCase):
                          ("confirmed", workload["workload"], ASSET))
         self.assertIn("digest", record["verification"].lower())
         self.assertIn(record["verification"], section)
-        self.assertIn("    Confirmed workload: fictional-mapped", section)
+        self.assertIn("    Platform-inferred workload: fictional-mapped", section)
         self.assert_scoped_asset(section)
