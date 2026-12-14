@@ -462,11 +462,15 @@ def flat_csv(groups, stream, protected=None):
             writer.writerow(spreadsheet_cell(value) for value in values)
 
 
+def handoff_groups(report, route_filter):
+    if route_filter is None:
+        return report["queue"]
+    field, value = route_filter
+    return [group for group in report["queue"] if group[field] == value]
+
+
 def handoff(report, format_, stream, route_filter=None):
-    groups = report["queue"]
-    if route_filter is not None:
-        field, value = route_filter
-        groups = [group for group in groups if group[field] == value]
+    groups = handoff_groups(report, route_filter)
     if format_ == "csv":
         protected = protected_findings(report, groups) if "ecr_image_evidence" in report else None
         flat_csv(groups, stream, protected)
@@ -574,6 +578,10 @@ def report_layer_advisories(report, stream):
               file=stream)
 
 
+def text_rows(report):
+    return report["queue"][:report["policy"]["top"]]
+
+
 def summary(report, out):
     if "delta" in report:
         changes = report["delta"]["counts"]
@@ -633,7 +641,7 @@ def summary(report, out):
     if not report["queue"]:
         print("No supported active package findings in these inputs. Fleet coverage is not implied.", file=out)
         return
-    displayed = report["queue"][:counts["comparison_size"]]
+    displayed = text_rows(report)
     labels = asset_locations(displayed)
     by_component = rebuild_index(report)
     for group in displayed:
@@ -1063,22 +1071,31 @@ def brief_card(siblings):
 BRIEF_FIX_LIMIT = 8
 
 
-def brief_fixes(siblings, stream):
+def brief_fix_urgency(row):
+    return row["priority"], row["kev"] is not True
+
+
+def brief_card_actions(group, siblings):
+    """The original actions whose IDs are printed on this card, in display order."""
+    if group.get("multiple_fixes"):
+        ordered = sorted(siblings, key=lambda item: min(map(brief_fix_urgency, item["evidence"])))
+        return ordered[:BRIEF_FIX_LIMIT]
+    if group["action"] == "PATCH":
+        return siblings[:BRIEF_FIX_LIMIT]
+    return siblings[:1]
+
+
+def brief_fixes(shown, total, stream):
     """List candidates in urgency order, not version order. Never print a truncated pin."""
     def label(value):
         return terminal(value, limit=None) if len(value) <= 128 else "[see action in private JSON]"
 
-    # A single urgent advisory can set the action priority. Never sample by name first.
-    def urgency(row):
-        return row["priority"], row["kev"] is not True
-
-    ordered = sorted(siblings, key=lambda item: min(map(urgency, item["evidence"])))
     print("  Scanner-reported fixes by advisory:", file=stream)
-    for item in ordered[:BRIEF_FIX_LIMIT]:
+    for item in shown:
         ranks = {}
         for row in item["evidence"]:
             name = row["advisory"]
-            rank = urgency(row)
+            rank = brief_fix_urgency(row)
             if name not in ranks or rank < ranks[name]:
                 ranks[name] = rank
         names = sorted(ranks, key=lambda name: (ranks[name], name))
@@ -1087,8 +1104,8 @@ def brief_fixes(siblings, stream):
             advisories += f" (+{len(names) - BRIEF_LIMIT} more in private JSON)"
         print(f"    {advisories}: {label(item['fixed_version'])} "
               f"(action {item['priority'][:2]}; Action ID: {item['id']})", file=stream)
-    if len(siblings) > BRIEF_FIX_LIMIT:
-        print(f"    {len(siblings) - BRIEF_FIX_LIMIT} more fixes in private JSON; use the first action ID "
+    if total > len(shown):
+        print(f"    {total - len(shown)} more fixes in private JSON; use the first action ID "
               "to match the full asset, package copy and workload scope.", file=stream)
 
 
@@ -1159,9 +1176,7 @@ def print_image_summary(sections, limit, stream):
         print(f"{title} (P2/P3): {changes} proposed {noun}. Showing {shown} of {len(section)} {unit}.", file=stream)
 
 
-def brief(report, stream):
-    actions = len(report["queue"])
-    action_noun = "change" if actions == 1 else "changes"
+def brief_selection(report):
     history = report.get("delta", {}).get("actions")
     changes = history["changes"] if history and history["state"] == "compared" else {}
     card_sets = brief_card_sets(report["queue"], changes)
@@ -1174,6 +1189,34 @@ def brief(report, stream):
         selected.extend(section[:limit - len(selected)])
         if len(selected) == limit:
             break
+    return card_sets, sections, selected, headings
+
+
+def decision_units(report, format_, *, route_filter=None):
+    """Private scoring keys: action IDs attached to visible decisions, not summary references."""
+    if format_ == "brief":
+        _, _, selected, _ = brief_selection(report)
+        units = []
+        for siblings in selected:
+            shown = [action["id"] for action in brief_card_actions(brief_card(siblings), siblings)]
+            units.append({
+                "action_ids": shown,
+                "hidden_sibling_action_ids": [action["id"] for action in siblings if action["id"] not in shown],
+            })
+        return units
+    if format_ == "text":
+        groups = text_rows(report)
+    elif format_ == "csv":
+        groups = handoff_groups(report, route_filter)
+    else:
+        raise ValueError("Reader trial decisions support brief, text and flat CSV.")
+    return [{"action_ids": [group["id"]], "hidden_sibling_action_ids": []} for group in groups]
+
+
+def brief(report, stream):
+    actions = len(report["queue"])
+    action_noun = "change" if actions == 1 else "changes"
+    card_sets, sections, selected, headings = brief_selection(report)
     groups = [brief_card(siblings) for siblings in selected]
     if len(card_sets) != actions:
         unit = "card" if len(card_sets) == 1 else "cards"
@@ -1241,7 +1284,7 @@ def brief(report, stream):
         print(f"  Next step: {action}.", file=stream)
         # A sampled scope may omit version guidance, so the advisory always belongs on the card.
         if multiple_fixes:
-            brief_fixes(siblings, stream)
+            brief_fixes(brief_card_actions(group, siblings), len(siblings), stream)
         elif group["action"] != "PATCH":
             print(f"  Advisory: {terminal(group['advisories'][0], limit=None)}", file=stream)
         if group.get("overdue_findings"):
@@ -1264,9 +1307,10 @@ def brief(report, stream):
                 print(f"  Verify: {step}", file=stream)
         if multiple_fixes:
             continue  # Each fixed version above carries its own action ID.
+        shown = brief_card_actions(group, siblings)
         if pooled:
-            ids = ", ".join(item["id"] for item in siblings[:BRIEF_FIX_LIMIT])
-            more = len(siblings) - BRIEF_FIX_LIMIT
+            ids = ", ".join(item["id"] for item in shown)
+            more = len(siblings) - len(shown)
             suffix = f" (+{more} more in private JSON)" if more > 0 else ""
             print(f"  Action IDs: {ids}{suffix}", file=stream)
             continue
@@ -1277,7 +1321,7 @@ def brief(report, stream):
             more = (f"{remaining} more scope{'s' if remaining != 1 else ''} in private JSON; "
                     if remaining else "Same scope; ")
             print(f"  {more}{len(siblings)} separate action IDs. No shared change target was established.", file=stream)
-        print(f"  Action ID: {group['id']}", file=stream)
+        print(f"  Action ID: {shown[0]['id']}", file=stream)
 
 
 def render(report, format_, stream, *, route_filter=None):
