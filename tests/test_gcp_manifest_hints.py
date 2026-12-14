@@ -41,6 +41,17 @@ class GCPManifestTests(unittest.TestCase):
         return diagnose(self.write("scan.json", doc), policy=Policy(AS_OF), workloads=self.inventory,
                         kev=self.kev if kev else None)
 
+    def test_manifest_hint_requires_the_literal_exported_path(self):
+        for manager, filename in (("PYTHON", "requirements.txt"), ("GO", "go.mod"), ("MAVEN", "pom.xml")):
+            for suffix, expected in (("", True), (" ", False)):
+                path = "app/" + filename + suffix
+                with self.subTest(manager=manager, path=path):
+                    doc = self.convert_package(manager, path)
+                    group, = self.report(doc)["queue"]
+                    row, = group["evidence"]
+                    self.assertEqual((row["manager"], row["path"]), (manager, path))
+                    self.assertEqual("manifest_provenance_unknown" in row["reasons"], expected)
+
     def test_live_workload_does_not_promote_manifest_hints(self):
         for manager, path in (("PYTHON", "app/requirements.txt"), ("python", "ci/constraints-3.12.txt"),
                               ("GO", "src/go.mod"), ("Go", "go.sum"), ("MAVEN", "app/pom.xml"),
