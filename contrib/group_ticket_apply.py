@@ -140,7 +140,12 @@ def draft(dest, issue, approved_labels, as_of, *, legacy=False):
             "labels": requested_labels, "action_ids": ids, "body": "\n".join([*body, "Observation: " + version])}
 
 
-def make_approval(plan, dest, project, selected, labels, *, legacy=False):
+def require_urgent_coverage(plan):
+    if plan.get("urgent_blockers") != {}:
+        raise InputError("Regenerate the ticket plan to verify urgent coverage before approving or applying.")
+
+
+def make_approval(plan, dest, project, selected, labels, *, legacy=False, recovery=False):
     if dest["type"] not in {"github", *OPAQUE_PROVIDERS} or dest.get("visibility", "confidential") != "confidential":
         raise SetupError("Grouped writes require a confidential issue destination.")
     if dest["type"] in OPAQUE_PROVIDERS and dest.get("detail", "reference-only") != "reference-only":
@@ -150,6 +155,8 @@ def make_approval(plan, dest, project, selected, labels, *, legacy=False):
     if (plan.get("schema") != REVIEW or plan["destination"] != dest or plan["notes"]
             or type(plan["cap"]) is not int or plan["cap"] < 0 or len(plan["issues"]) > plan["cap"]):
         raise InputError("Expected matching confidential destination plan without closure notes.")
+    if not recovery:
+        require_urgent_coverage(plan)
     index = {}
     for item in rows(plan["issues"], "plan issues"):
         key = item["id"]
@@ -173,11 +180,12 @@ def verify_approval(plan, dest, approved, sha256, command):
     if sha256 != fingerprint(approved):
         raise InputError("Approval does not match the exact plan, scope or selection.")
     inputs = (plan, dest, approved["project_id"], approved["issue_ids"], approved["approved_labels"])
-    if approved == make_approval(*inputs):
+    recovery = command in {"reconcile", "receipts"}
+    if approved == make_approval(*inputs, recovery=recovery):
         return
     # Read-only recovery may verify an already approved old body. Apply never
     # changes the user's approved payload, retries it, or skips pending state.
-    if command in {"reconcile", "receipts"} and approved == make_approval(*inputs, legacy=True):
+    if recovery and approved == make_approval(*inputs, legacy=True, recovery=True):
         return
     raise InputError("Approval does not match the current payload. Re-prepare and review before applying.")
 
@@ -275,6 +283,7 @@ def send(db, api, item, stamp, approval):
 
 
 def apply(db, api, plan, approval):
+    require_urgent_coverage(plan)
     stamp = time(plan["as_of"], "as_of")
     if stamp > datetime.now(UTC):
         raise InputError("The plan evaluation time is in the future.")

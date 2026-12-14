@@ -11,7 +11,7 @@ public destinations, unverified scope, and ambiguous writes fail closed.
 
 Prepare a private [grouped review](ticket-planning.md), inspect proposed group IDs and held
 counts, and compute the canonical hash of the parsed plan with `contrib.ticket_lifecycle.fingerprint`.
-Use owner-only files and an independently verified numeric project or repository ID.
+Use owner-only files and an independently verified numeric project or repository ID. Plans created before urgent coverage was checked must be regenerated before approval or apply. Keep original plans and approvals for read-only receipt export or reconciliation.
 
 ```sh
 python3 -m contrib.group_ticket_apply prepare team --only github:example/review \

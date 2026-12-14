@@ -157,6 +157,23 @@ class GroupApplyTests(unittest.TestCase):
         with self.assertRaises(InputError):
             verify_approval(plan, dest, legacy, "0" * 64, "reconcile")
 
+    def test_pre_coverage_plan_is_recovery_only(self):
+        from contrib.group_ticket_apply import apply, make_approval, verify_approval
+        from patchqueue.inputs import InputError
+
+        plan = self.large_fixture(DEST)
+        selected = [plan["issues"][0]["id"]]
+        plan.pop("urgent_blockers")
+        with self.assertRaisesRegex(InputError, "Regenerate the ticket plan"):
+            make_approval(plan, DEST, "101", selected, [])
+        old = make_approval(plan, DEST, "101", selected, [], recovery=True)
+        for operation in ("reconcile", "receipts"):
+            verify_approval(plan, DEST, old, fingerprint(old), operation)
+        with self.assertRaisesRegex(InputError, "Regenerate the ticket plan"):
+            verify_approval(plan, DEST, old, fingerprint(old), "apply")
+        with self.assertRaisesRegex(InputError, "Regenerate the ticket plan"):
+            apply(None, None, plan, old)
+
     def test_exact_approval_and_idempotent_apply_with_minimal_detail(self):
         self.prepare()
         self.assertFalse((self.remote / "calls").exists())
