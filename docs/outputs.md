@@ -123,6 +123,12 @@ A manifest can warrant a source patch. Its version may differ from the installed
 
 **Migrating private consumers from v2.** Read `reported_version` wherever you need the original scanner value. Read `installed_version` only when your consumer requires evidence of installation. Distinct kinds now form separate change groups, and recognized kinds can change action IDs and Trivy finding references. Replay the same snapshot in both versions and reconcile any open Git or Jira work before adopting a new ID. A missing old ID cannot establish that a change shipped. The aggregate JSONL contract retains its v1 fields.
 
+### Unavailable fixes and repeated brief cards
+
+Mitigation and fix-verification checks can group when fresh deployed workload inventory supplies the same owner and change target, and the same advisory, package identity, path and remediation surface match. Disputed claims or insufficient identity evidence stay separate. This can replace earlier per-scope action IDs with a shared action ID; compare memberships in two private JSON reports before syncing tickets. A missing old ID does not establish closure.
+
+If inventory does not establish a shared change target, equivalent no-fix cards are shown once in the brief before applying its display limit. The representative retains its original action ID; the card tells you how many extra scopes and separate actions to look up by advisory and package in private JSON. No machine-facing actions, identities, or scope evidence are combined by this presentation shortcut. Repeated platform-digest and package-execution warnings appear in shared checks; a platform-inferred match is still not proof of the running digest.
+
 ### Reconcile Trivy action IDs
 
 Trivy now preserves significant spaces in `PkgPath` and in `Target` when used as a file path. Placeholder manager or architecture values cannot justify grouping where those fields are required. An old action can acquire a new ID or split even if the source scan has not changed.

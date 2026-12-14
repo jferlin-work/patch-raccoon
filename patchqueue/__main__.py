@@ -53,7 +53,7 @@ def main(argv=None):
     parser.add_argument("--expected-finding-drop", type=int,
                         help="explicit expected net drop in active findings (requires --previous and a verified capture)")
     parser.add_argument("--expect-total", type=int, help="expected distinct Inspector findings before filtering")
-    parser.add_argument("--ecr-image-evidence", type=Path, help="local ECR facts; requires private JSON --output")
+    parser.add_argument("--ecr-image-evidence", type=Path, help="local ECR facts; requires private json, brief or text --output")
     parser.add_argument("--workloads", type=Path, help="local workload and ownership evidence JSON")
     parser.add_argument("--retirement-scope", type=Path, help="private reviewed ECR digest allowlist bound to the workload inventory")
     parser.add_argument("--package-graph", type=Path, help="local reviewed image and installed dependency graph receipts")
@@ -110,8 +110,9 @@ def main(argv=None):
         parser.error("--retirement-scope requires explicit --workloads and finding inputs")
     if args.expect_total is not None and (args.expect_total < 0 or args.demo):
         parser.error("--expect-total requires Inspector input and a nonnegative count")
-    if args.ecr_image_evidence and (args.demo or args.format not in {None, "json"} or not args.output):
-        parser.error("--ecr-image-evidence requires explicit findings and private JSON --output PATH")
+    if args.ecr_image_evidence and (args.demo or args.format not in {None, "json", "brief", "text"}
+                                    or not args.output):
+        parser.error("--ecr-image-evidence requires explicit findings and private --output PATH with json, brief or text")
     if args.demo:
         if args.workloads or args.kev or args.epss or args.coverage or args.as_of or args.base_lineage or args.package_graph:
             parser.error("--demo uses fixed synthetic inputs; do not mix it with external files or --as-of")
