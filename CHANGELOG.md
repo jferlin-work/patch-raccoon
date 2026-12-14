@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Bound oversized private GitHub ticket summaries. Keep detailed references in the local plan and preserve the privacy boundary on GitLab and Jira.
+- Explain private cross-scope owner conflicts and show unverified OS image reviews even without a layer match when scanner evidence identifies the package.
+
 - Refuse grouped delivery plans that hold P0 or P1 actions; report opaque action IDs and hold reasons, and offer a non-deliverable diagnostic preview.
 
 - Support explicitly approved grouped ticket apply on private GitLab and supported Jira installations. Enterprise deliveries use the opaque reference only, enforce confidentiality before sending, and verify every receipt. No unattended or live setup changes.
