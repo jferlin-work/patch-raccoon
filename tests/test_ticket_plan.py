@@ -128,6 +128,31 @@ class PlannerTests(unittest.TestCase):
         issue, = build_plan(report, DEST, routing=routing, retirement=True)["issues"]
         self.assertEqual(issue["action"], "RETIRE_REVIEW")
         self.assertEqual(issue["retirement"]["last_pushed"]["age_days"], 8)
+        policy = self.save("routes.json", {
+            "schema": "patch-raccoon/routing-policy/v1", "default_owner": "triage", "tags": {},
+            "rules": [{"id": "retire", "fix_kind": "retirement", "owner": "registry",
+                       "labels": [], "issue_type": "Task", "destination": "github:sample-org/review"}]})
+        private = self.root / "private"
+        private.mkdir(mode=0o700)
+        self.save(private / "team.json", {"format": SETUP_FORMAT, "destinations": [DEST],
+                                         "source": {"type": "file", "file": "source.json"}})
+        common = ["--findings", str(self.root / "source.json"), "--workloads", str(workloads),
+                  "--as-of", AS_OF.isoformat(), "--retirement-scope", str(directory),
+                  "--ecr-image-evidence", str(evidence)]
+        env = {"PATH": "", "HOME": str(self.root), "PYTHONPATH": str(ROOT)}
+        def run(module, *args):
+            result = subprocess.run([sys.executable, "-S", "-m", module, *args], cwd=self.root,
+                                    env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        run("patchqueue", *common, "--format", "json", "--output", "private/queue.json")
+        run("patchqueue", *common, "--routing-policy", str(policy), "--format", "routing-json",
+            "--output", "private/routes.json")
+        run("contrib.ticket_plan", "team", "--only", "github:sample-org/review",
+            "--queue", "private/queue.json", "--routing", "private/routes.json",
+            "--retirement", "--require-owner", "--out", "retirement")
+        generated = json.loads((private / "ticket-review-retirement.json").read_text())
+        self.assertEqual([(i["kind"], i["owner"]) for i in generated["issues"]],
+                         [("retirement", "registry")])
         report["ecr_image_evidence"]["images"][0]["protection_state"] = "matched"
         self.assertFalse(build_plan(report, DEST, routing=routing, retirement=True)["issues"])
 
@@ -182,6 +207,18 @@ class PlannerTests(unittest.TestCase):
         env = {"PATH": "", "HOME": str(self.root), "PYTHONPATH": str(ROOT)}
         def run(*args):
             return subprocess.run([*cmd, *args], cwd=self.root, env=env, text=True, capture_output=True)
+        for extra, expected in (
+            (("--routing", "does-not-exist.json"), "--routing: expected a readable"),
+            (("--routing", str(self.save("routes.json", {"schema": "patch-raccoon/routing-policy/v1"}))),
+             "not the routing policy"),
+            (("--retirement",), "requires a matching --routing"),
+            (("--require-owner",), "a proposed issue has no owner"),
+        ):
+            bad = run(*extra)
+            self.assertEqual(bad.returncode, 2, bad.stderr)
+            self.assertIn(expected, bad.stderr)
+            self.assertNotIn("does-not-exist.json", bad.stderr)
+            self.assertFalse((private / "ticket-review-review.json").exists())
         result = run()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(ACCOUNT, result.stdout)

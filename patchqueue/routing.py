@@ -19,9 +19,10 @@ PREVIEW = "patch-raccoon/routing-preview/v1"
 ECR_REPOSITORY = "AWS_ECR_REPOSITORY"
 KINDS = {EC2, ECR_REPOSITORY, ECR}
 COVERAGE = {"complete", "partial", "unsupported", "not_requested"}
-FIX_KINDS = {"app_dependency", "base_rebuild", "host_patch", "bundled_binary", "retirement", "no_fix"}
+FIX_KINDS = {"app_dependency", "base_rebuild", "likely_base_image", "host_patch", "bundled_binary", "retirement", "no_fix"}
 ASSET_FIELDS = ("kind", "account", "region", "id")
-SEMANTICS = {"owner", "team", "app", "environment", "criticality"}
+OWNER_ROLES = ("owner", "team", "app")
+SEMANTICS = {*OWNER_ROLES, "environment", "criticality"}
 ENVIRONMENTS = {"prod", "nonprod"}
 CRITICALITIES = {"crown_jewel", "standard"}
 MAX_RESOURCES = 50_000
@@ -199,10 +200,14 @@ class ResourceTags:
 
 def read_rules(path):
     data = fields(read_json(path), "routing policy", required=("schema", "default_owner"),
-                  optional=("tags", "rules"))
+                  optional=("tags", "rules", "owner_precedence"))
     if data["schema"] != POLICY:
         raise InputError("routing policy: unsupported schema")
     default = named(data["default_owner"], "default owner")
+    precedence = data.get("owner_precedence")
+    if "owner_precedence" in data and (not isinstance(precedence, list) or len(precedence) != len(OWNER_ROLES)
+            or any(not isinstance(role, str) for role in precedence) or set(precedence) != set(OWNER_ROLES)):
+        raise InputError("routing policy: owner_precedence must list owner, team and app once each")
     tags = fields(data.get("tags", {}), "tag mappings", optional=FIX_KINDS | {"default"})
     for config in tags.values():
         config = fields(config, "fix kind tag mappings", optional=SEMANTICS)
@@ -241,7 +246,7 @@ def read_rules(path):
         selector = fields(rule.get("match", {}), "rule selector", optional=(*ASSET_FIELDS, "resource_kind", "resource_id"))
         if any(not matches(value, SELECTOR) or value != value.strip() for value in selector.values()):
             raise InputError("routing policy: invalid exact scope selector")
-    return default, tags, rules
+    return default, tags, rules, precedence
 
 
 def verified_asset(row):
@@ -251,7 +256,7 @@ def verified_asset(row):
             and row["remediation_evidence"]["basis"] in BOUND_BASES)
 
 
-def classify(row):
+def classify(row, verified_base=False):
     if not verified_asset(row):
         return "unclassified"
     if row["action"] in {"MITIGATE", "VERIFY_FIX"}:
@@ -264,6 +269,10 @@ def classify(row):
         row["evidence_kind"] in {"installed", "declared_manifest"} and (row["manager"] or "").upper() in LANGUAGES
     ):
         return "app_dependency"
+    if (not verified_base and row["action"] == "PATCH" and row["scanner"] == "inspector"
+            and row["asset"]["kind"] == ECR and row["remediation_surface"] == "ecr_image_build"
+            and row["manager"] == "OS" and row["evidence_kind"] in {"os_database", "unknown"}):
+        return "likely_base_image"
     return "unclassified"
 
 
@@ -321,7 +330,7 @@ def action_scopes(group):
     return scopes
 
 
-def propose(scope, kind, config, rules, tags, default, review):
+def propose(scope, kind, config, rules, tags, default, review, precedence):
     asset = scope.details()
     resource = asset_resource(asset) if scope.verified else None
     if resource is not None:
@@ -334,13 +343,24 @@ def propose(scope, kind, config, rules, tags, default, review):
     rule_owners = {rule["owner"] for rule in matches}
     triage, conflict = False, len(routes) > 1 or len(rule_owners) > 1
     tag_state, raw = ("not_applicable", {}) if scope.base else tags.lookup(resource)
-    concepts = ("owner", "team", "app")
+    concepts = OWNER_ROLES
     owner_keys = {key for concept in concepts for key in config.get(concept, {})}
     if tag_state == "captured" and not tags.covers_keys(owner_keys, raw):
         owner_tag_state = "tag_keys_not_captured"
     else:
         owner_tag_state = tag_state
-    options, keys, unmapped = claims(config, concepts, raw if owner_tag_state == "captured" else {})
+    owner_tags = raw if owner_tag_state == "captured" else {}
+    details = [
+        {"role": role, "key": key, "value": owner_tags[key], "mapped_owner": values.get(owner_tags[key])}
+        for role in concepts for key, values in sorted(config.get(role, {}).items()) if key in owner_tags
+    ]
+    selected_role = next((role for role in precedence or () if any(t["role"] == role for t in details)), None)
+    options, keys, unmapped = claims(config, (selected_role,) if selected_role else concepts, owner_tags)
+    all_options = {tag["mapped_owner"] for tag in details if tag["mapped_owner"] is not None}
+    # Only expose explicitly mapped values when they explain a disagreement.
+    # Unknown raw strings may contain private information outside the policy allowlist.
+    disagreement = len(all_options) > 1 or bool(scope.owner and all_options - {scope.owner})
+    conflict_values = [tag for tag in details if tag["mapped_owner"] is not None] if disagreement else []
     owner, source = scope.owner, "base_lineage" if scope.base else "inventory"
     reasons = set()
     resolution_reasons = []
@@ -357,9 +377,14 @@ def propose(scope, kind, config, rules, tags, default, review):
             reasons.add("owner_tags_unmapped")
         elif not options:
             reasons.add("owner_tags_missing")
+    if len(options) > 1:
+        resolution_reasons.append("owner_tag_values_conflict")
+    if unmapped:
+        resolution_reasons.append("owner_tag_values_unmapped")
     if owner and not scope.base:
         if options - {owner}:
             reasons.add("owner_tags_conflict_with_inventory")
+            resolution_reasons.append("owner_tags_conflict_with_inventory")
         if len(options) > 1 or unmapped or options - {owner}:
             conflict = True
     if not owner:
@@ -391,12 +416,14 @@ def propose(scope, kind, config, rules, tags, default, review):
             "tag_resource": dict(zip(ASSET_FIELDS, resource, strict=True)) if resource and not scope.base else None,
             "tag_capture_state": owner_tag_state, "owner_tag_keys": keys, "owner_review_reasons": sorted(reasons),
             "resolution_reasons": resolution_reasons,
+            "owner_tag_resolution": {"selected_role": selected_role, "conflicting_values": conflict_values,
+                                     "unmapped_keys": sorted(unmapped)},
             "environment": metadata("environment", scope.environment),
             "criticality": metadata("criticality", scope.criticality)}
 
 
 def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None):
-    default, configs, rules = read_rules(policy_path)
+    default, configs, rules, precedence = read_rules(policy_path)
     tags = ResourceTags.load(tag_directory, report["policy"], expected_scope_sha256)
     review, items = defaultdict(set), []
     scope_count = 0
@@ -407,7 +434,7 @@ def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None)
         if len(items) >= MAX_ITEMS or scope_count > MAX_ITEMS:
             raise InputError("routing preview exceeds its item or scoped proposal limit; narrow the input")
         config = configs.get("default", {}) | configs.get(kind, {})
-        scoped = [propose(scope, kind, config, rules, tags, default, review) for scope in scopes]
+        scoped = [propose(scope, kind, config, rules, tags, default, review, precedence) for scope in scopes]
         owners = {row["owner"] for row in scoped}
         sources = {row["owner_source"] for row in scoped}
         routes = {canonical_hash(row["route"]) for row in scoped}
@@ -420,18 +447,35 @@ def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None)
             reasons.append("scope_route_conflict")
         if any(row["status"] == "conflict" for row in scoped):
             reasons.append("scope_review_required")
+        status = "conflict" if conflict else "triage" if triage else "resolved"
+        if kind == "likely_base_image":
+            reasons.append("base_lineage_unverified")
+            extra["lineage_verified"] = False
+            extra["review_next_step"] = "Ask the image owner to trace this OS package to its build layer."
+
+            # Retain the proposed destination for manual review, but it is not a resolved delivery route.
+            if status == "resolved":
+                status = "review_required"
         items.append({"id": id_, "fix_kind": kind, "priority": priority,
-                      "status": "conflict" if conflict else "triage" if triage else "resolved",
+                      "status": status,
                       "owner": scoped[0]["owner"] if len(owners) == 1 else None,
                       "owner_source": scoped[0]["owner_source"] if len(sources) == 1 else "mixed",
                       "route": None if conflict or triage else scoped[0]["route"],
                       "rule_ids": sorted({id_ for row in scoped for id_ in row["rule_ids"]}),
                       "review_reasons": reasons, "scopes": scoped, **extra})
 
+    builds = report.get("base_layers", {}).get("rebuild_recommendations", ())
+    def component_key(row, layer):
+        fields = ("finding_ref", "package", "reported_version", "arch", "epoch", "release", "path", "fixed_version")
+        return asset_key(row["asset"]), layer, *(row[field] for field in fields)
+
+    verified_components = {component_key(row, build["source_layer_hash"])
+                           for build in builds for row in build["components"]}
     for group in report["queue"]:
-        kinds = {classify(row) for row in group["evidence"]}
+        kinds = {classify(row, component_key(row, row.get("source_layer_hash")) in verified_components)
+                 for row in group["evidence"]}
         add(group["id"], next(iter(kinds)) if len(kinds) == 1 else "unclassified", group["priority"], action_scopes(group))
-    for build in report.get("base_layers", {}).get("rebuild_recommendations", ()):
+    for build in builds:
         key = [build[field] for field in ("base_manifest_digest", "source_layer_hash", "base_target", "base_owner")]
         scopes = dict.fromkeys(Scope(asset_key(row["asset"]), True, build["base_owner"], base=True)
                               for row in build["components"])

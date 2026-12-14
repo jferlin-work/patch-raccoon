@@ -137,10 +137,10 @@ def main(argv=None):
         parser.error("--retirement-scope requires explicit --workloads and finding inputs")
     if args.expect_total is not None and (args.expect_total < 0 or args.demo):
         parser.error("--expect-total requires Inspector input and a nonnegative count")
-    if args.ecr_image_evidence and (args.demo or args.format not in {None, "json", "brief", "text", "markdown", "csv"}
+    if args.ecr_image_evidence and (args.demo or args.format not in {None, "json", "brief", "text", "markdown", "csv", "routing-json"}
                                     or not args.output):
         parser.error("--ecr-image-evidence requires explicit findings and private --output PATH "
-                     "with json, brief, text, markdown or csv")
+                     "with json, brief, text, markdown, csv or routing-json")
     if args.demo:
         if args.workloads or args.kev or args.epss or args.coverage or args.as_of or args.base_lineage or args.package_graph:
             parser.error("--demo uses fixed synthetic inputs; do not mix it with external files or --as-of")

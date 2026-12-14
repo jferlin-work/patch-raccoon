@@ -7,7 +7,7 @@ umask 077
 python3 start.py connect --source file --file examples/portable.json \
   --target github:sample-org/review --save review-demo
 python3 start.py run review-demo
-# Use the private/run-* path from that command.
+# Set RUN to the private/run-* path printed by that command.
 python3 -m contrib.ticket_plan review-demo --only github:sample-org/review \
   --queue "$RUN/queue.json" --minimum-priority P2 --cap 10 --out first
 ```
@@ -27,6 +27,42 @@ No routing file means drafts are prepared locally for the one explicitly chosen 
 The existing scheduled delivery workflow uses its own plan and ignores these limits;
 do not use that workflow expecting these grouped limits to apply.
 
+## Worked routing-to-plan example
+
+Run from a fresh checkout. The example uses synthetic findings and sends nothing.
+
+```sh
+umask 077
+mkdir -p private
+cat > private/rules-demo.json <<'JSON'
+{"schema":"patch-raccoon/routing-policy/v1","default_owner":"triage","tags":{},"rules":[
+  {"id":"host","fix_kind":"host_patch","owner":"platform","labels":["patch"],
+   "issue_type":"Task","destination":"github:sample-org/review"}
+]}
+JSON
+python3 start.py connect --source file --file examples/inspector.json \
+  --target github:sample-org/review --save routed-demo
+AS_OF=$(cat examples/as-of.txt)
+python3 -m patchqueue --findings examples/inspector.json --as-of "$AS_OF" \
+  --format json --output private/routed-queue.json
+python3 -m patchqueue --findings examples/inspector.json --as-of "$AS_OF" \
+  --routing-policy private/rules-demo.json --format routing-json --output private/routed-preview.json
+python3 -m contrib.ticket_plan routed-demo --only github:sample-org/review \
+  --queue private/routed-queue.json --routing private/routed-preview.json \
+  --require-owner --out routed-demo
+```
+
+Pass the **generated preview** to `--routing`, not `rules-demo.json`. Generate both views
+with the same evaluation time, evidence inputs and ranking options so the queue
+fingerprint matches. A different destination holds affected actions; it never redirects
+them. Check `held_actions` in the private review for such omissions.
+
+Use `--require-owner` for a destination where ownerless issues are not acceptable.
+It rejects the local draft before writing output if any eligible proposed issue
+has no owner, even if the cap would have hidden it. Use a resolved routing owner
+or owned workload evidence. An owner label in a draft is not a provider account
+or a remote assignment.
+
 ## Exceptions and unused artifacts
 
 For an explicitly unavailable, undisputed fix, use this operator-owned file with
@@ -43,7 +79,10 @@ and patchable actions do not qualify. Unmatched historical records are listed fo
 not assumed remediated. The planner does not grant exceptions or suppress findings.
 
 `--retirement` requires an exact reviewed retirement candidate, resolved destination, workload
-inventory, and fresh same-image ECR evidence without a protection-tag match. A missing
+inventory, and fresh same-image ECR evidence without a protection-tag match. Give
+**both** `patchqueue` commands the same `--workloads`, `--retirement-scope`, and
+`--ecr-image-evidence` inputs; add `--retirement` to the planner invocation. The
+routing policy must resolve the `retirement` kind at the selected destination. A missing
 workload alone is insufficient. The draft supplies push and recorded pull ages, lifecycle
 state and ownership evidence. It is a review request, not a deletion recommendation.
 

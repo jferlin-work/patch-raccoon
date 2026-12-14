@@ -231,6 +231,47 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.preview(scan, ok=False).returncode, 2)
         self.assertEqual(self.output.read_bytes(), baseline)
 
+    def test_tag_precedence_preserves_conflict_detail_and_blocks_unmapped_winner(self):
+        self.receipt(repos={"web": {"Owner": "owner_code", "Team": "alternate_code"}})
+        strict = self.preview([app(1)])["items"][0]
+        self.assertEqual(strict["status"], "conflict")
+        self.assertEqual(strict["scopes"][0]["owner_tag_resolution"]["conflicting_values"], [
+            {"role": "owner", "key": "Owner", "value": "owner_code", "mapped_owner": "app-team"},
+            {"role": "team", "key": "Team", "value": "alternate_code", "mapped_owner": "other-team"},
+        ])
+        self.config["owner_precedence"] = ["owner", "team", "app"]
+        chosen = self.preview([app(1)])["items"][0]
+        self.assertEqual((chosen["status"], chosen["owner"]), ("resolved", "app-team"))
+        self.assertEqual(chosen["scopes"][0]["owner_tag_resolution"]["selected_role"], "owner")
+        self.receipt(repos={"web": {"Owner": "unexpected-value", "Team": "team_code"}})
+        blocked = self.preview([app(1)])["items"][0]
+        self.assertEqual(blocked["status"], "conflict")
+        self.assertEqual(blocked["scopes"][0]["owner_tag_resolution"]["unmapped_keys"], ["Owner"])
+        self.assertNotIn("unexpected-value", self.output.read_text())
+        self.config["owner_precedence"] = ["owner", "owner", "app"]
+        self.assertIn("owner_precedence", self.preview([app(1)], ok=False).stderr)
+
+    def test_likely_base_review_routes_without_becoming_delivery_candidate(self):
+        from contrib.ticket_plan import select_route
+
+        self.config["rules"].append(rule("likely_base_image"))
+        self.receipt(repos={"example-base": {"Owner": "owner_code"}})
+        image = finding(1, BASE, kind=ECR, manager="OS", package="sample-os")
+        host = finding(2, HOST_1, kind=EC2, manager="OS", package="sample-os")
+        baseline = self.preview([image, host], raw=True)
+        preview = self.preview([image, host])
+        items = {item["fix_kind"]: item for item in preview["items"]}
+        self.assertEqual(preview["queue_sha256"], self.preview([image, host], tags=False)["queue_sha256"])
+        self.assertFalse(baseline["base_layers"]["rebuild_recommendations"])
+        self.assertIn("host_patch", items)
+        item = items["likely_base_image"]
+        self.assertEqual((item["status"], item["owner"]), ("review_required", "app-team"))
+        self.assertFalse(item["lineage_verified"])
+        self.assertEqual(item["route"]["destination"], "jira:DEMO")
+        held = {}
+        self.assertIsNone(select_route({item["id"]: item}, None, item["id"], set(), held))
+        self.assertEqual(held[item["id"]], "route_not_resolved")
+
     def test_base_build_retirement_and_bundle_are_distinct_existing_decisions(self):
         base = finding(1, BASE, kind=ECR, manager="OS", package="sample-os")
         base["packageVulnerabilityDetails"]["vulnerablePackages"][0]["sourceLayerHash"] = LAYER
