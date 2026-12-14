@@ -2,6 +2,8 @@
 
 The optional collector calls AWS CLI v2 using its normal credential chain. The ranking CLI only reads local files. Run collection on an authorized workstation or private runner, from the repository root, with a short-lived IAM Identity Center session or workload role. The collector needs `inspector2:ListFindings`. A separate identity obtaining an Inspector aggregation also needs `inspector2:ListFindingAggregations`. Give the ranking process only filesystem access to the captured inputs. Keep CLI history and shell tracing disabled during collection. [AWS CLI authentication](https://docs.aws.amazon.com/cli/latest/userguide/cli-chap-authentication.html) · [Inspector permissions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_inspector2.html)
 
+For more than one account or region, use [verified capture indexes](multi-account-captures.md). Collect each approved scope separately and make missing scopes visible in the offline report.
+
 ## Start from a checkout
 
 `python3 start.py` runs the fictional demo. For a complete local export, run `python3 start.py local FILE`. Both paths work without an AWS CLI or credentials. For a new Inspector capture, begin with this offline plan.
