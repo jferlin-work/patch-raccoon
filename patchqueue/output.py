@@ -417,6 +417,14 @@ def work_closing(report, groups, work):
     return reviewed, potential
 
 
+def work_breakdown(work):
+    categories = {row["category"]: row["actions"] for row in work["categories"]}
+    hosts = categories.get("host_patch", 0)
+    checks = categories.get("verify_fix", 0)
+    potential = categories.get("mitigation_no_fix", 0)
+    return work["distinct_actions"] - hosts - potential - checks, checks, hosts
+
+
 def print_work_summary(report, groups, has_inventory, patches, stream, *, markdown=False):
     work = work_summary(groups, has_inventory, report.get("inventory_matching"))
     if not work["categories"]:
@@ -453,9 +461,7 @@ def print_work_summary(report, groups, has_inventory, patches, stream, *, markdo
     else:
         print("No grouped patch candidate has enough observed or platform-inferred workload evidence.", file=stream)
     reviewed, potential = work_closing(report, groups, work)
-    host = categories.get("host_patch", 0)
-    checks = categories.get("verify_fix", 0)
-    changes = work["distinct_actions"] - host - potential - checks
+    changes, checks, host = work_breakdown(work)
 
     def count(number, noun, plural=None):
         return f"{number} {noun if number == 1 else plural or noun + 's'}"
@@ -530,7 +536,7 @@ def summary_csv(groups, has_inventory, stream, *, report=None):
                "observed_workloads", "inferred_only_workloads", "findings", "critical", "untriaged",
                "known_exploited", "kev_unknown", "queue_position", "action_id", "package", "fixed_version",
                "work_category", "actions", "distinct_findings", "reviewed_retirement_candidates",
-               "mitigations_for_exception_review")
+               "mitigations_for_exception_review", "fix_checks", "host_patches")
     writer = csv.writer(stream, quoting=csv.QUOTE_ALL, lineterminator="\n")
     writer.writerow(columns)
     report = report or {}
@@ -541,10 +547,11 @@ def summary_csv(groups, has_inventory, stream, *, report=None):
         writer.writerow([spreadsheet_cell(row.get(key)) for key in columns])
     if groups:
         reviewed, potential = work_closing(report, groups, work)
-        host = next((row["actions"] for row in work["categories"] if row["category"] == "host_patch"), 0)
+        changes, checks, host = work_breakdown(work)
         closing = {"row_type": "work_closing", "reviewed_retirement_candidates": reviewed,
                    "mitigations_for_exception_review": potential,
-                   "actions": work["distinct_actions"] - host - potential, "distinct_findings": work["distinct_findings"]}
+                   "actions": changes, "fix_checks": checks, "host_patches": host,
+                   "distinct_findings": work["distinct_findings"]}
         writer.writerow([spreadsheet_cell(closing.get(key)) for key in columns])
     for row in scopes:
         writer.writerow(["scope", *(spreadsheet_cell(row.get(key)) for key in columns[1:])])
