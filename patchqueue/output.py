@@ -446,8 +446,11 @@ def print_work_summary(report, groups, has_inventory, patches, stream, *, markdo
         print("No grouped patch candidate has enough observed or platform-inferred workload evidence.", file=stream)
     reviewed, potential = work_closing(report, groups, work)
     retirement_label = str(reviewed) if reviewed is not None else "unknown (no reviewed scope)"
-    print(f"Closing review: reviewed retirement candidates in this selection: {retirement_label}; "
-          f"no-fix mitigations to consider for an exception: {potential} (not approved exceptions).", file=stream)
+    host = next((row["actions"] for row in work["categories"] if row["category"] == "host_patch"), 0)
+    print(f"Closing review: {work['distinct_findings']} distinct ranked findings come down to "
+          f"{work['distinct_actions'] - host} other proposed changes or checks, "
+          f"{retirement_label} reviewed retirement candidates, {potential} potential exception reviews, "
+          f"and {host} host patches. Exception reviews are not approved exceptions.", file=stream)
     if markdown:
         print(file=stream)
 
@@ -519,8 +522,10 @@ def summary_csv(groups, has_inventory, stream, *, report=None):
         writer.writerow([spreadsheet_cell(row.get(key)) for key in columns])
     if groups:
         reviewed, potential = work_closing(report, groups, work)
+        host = next((row["actions"] for row in work["categories"] if row["category"] == "host_patch"), 0)
         closing = {"row_type": "work_closing", "reviewed_retirement_candidates": reviewed,
-                   "mitigations_for_exception_review": potential}
+                   "mitigations_for_exception_review": potential,
+                   "actions": work["distinct_actions"] - host, "distinct_findings": work["distinct_findings"]}
         writer.writerow([spreadsheet_cell(closing.get(key)) for key in columns])
     for row in scopes:
         writer.writerow(["scope", *(spreadsheet_cell(row.get(key)) for key in columns[1:])])
@@ -595,8 +600,8 @@ def handoff(report, format_, stream, route_filter=None):
         writer.writerow(columns)
     else:
         print("# Patch queue\n", file=stream)
-        print_protected_image_findings(report, stream, groups)
         print_impact(report, stream, groups=groups, markdown=True, filtered=route_filter is not None)
+        print_protected_image_findings(report, stream, groups)
         if groups:
             grouped = counted_groups(groups)
             noun = "change" if grouped == 1 else "changes"
@@ -693,6 +698,7 @@ def text_rows(report):
 
 
 def summary(report, out):
+    print_impact(report, out)
     if "delta" in report:
         changes = report["delta"]["counts"]
         print("Finding changes: " + ", ".join(f"{key}={count}" for key, count in changes.items()), file=out)
@@ -710,7 +716,6 @@ def summary(report, out):
     print(f"KEV snapshot: {report['sources']['kev']['state']}; "
           f"EPSS snapshot: {report['sources']['epss']['state']}; "
           f"coverage: {report['sources']['coverage']['state']}.", file=out)
-    print_impact(report, out)
     print_coverage_gaps(report, out)
     print_suppression_review(report, out)
     print_protected_image_findings(report, out)
@@ -1352,6 +1357,7 @@ def decision_units(report, format_, *, route_filter=None):
 
 
 def brief(report, stream):
+    print_impact(report, stream)
     actions = len(report["queue"])
     action_noun = "change" if actions == 1 else "changes"
     card_sets, sections, selected, headings = brief_selection(report)
@@ -1368,7 +1374,6 @@ def brief(report, stream):
           f"Findings per proposed change: {ratio}.", file=stream)
     if actions > 1:
         print(FINDING_OVERLAP_NOTE, file=stream)
-    print_impact(report, stream)
     suppressed = report["diagnostics"].get("excluded_suppressed", 0)
     print(f"Suppressed finding records excluded from these inputs: {suppressed}.", file=stream)
     if suppressed:
