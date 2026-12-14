@@ -43,6 +43,82 @@ Check `urgent_blockers` against the queue and resolve each gap. This draft uses 
 different schema and cannot be approved or applied. Without urgent holds,
 non-urgent actions can still be held and reported in `held_actions`.
 
+### Reproduce an urgent hold and an unverified base-image suggestion
+
+Run this from the root of a source checkout. It works in a fresh temporary
+directory using a fictional Trivy OS package on an exact image digest. No
+tracker or cloud connection is opened. The synthetic known-exploited catalog
+raises this fix to P1. The input has no shared layer hash or build-lineage file.
+
+<!-- urgent-routing-demo-start -->
+```sh
+(
+  set -eu
+  umask 077
+  REPO="$PWD"
+  DEMO="$(mktemp -d)"
+  trap 'rm -rf "$DEMO"' EXIT
+  export PYTHONPATH="$REPO"
+  cd "$DEMO"
+  mkdir -m 700 private
+
+  SCAN="$REPO/examples/review-demos/urgent-trivy-os.json"
+  KEV="$REPO/examples/kev.json"
+  AS_OF="$(cat "$REPO/examples/as-of.txt")"
+  python3 "$REPO/start.py" connect --source file --file "$SCAN" \
+    --target github:example-org/fictional-review --save urgent-demo
+  cat > private/demo-rules.json <<'JSON'
+{"schema":"patch-raccoon/routing-policy/v1","default_owner":"triage","rules":[
+  {"id":"image-owner","fix_kind":"likely_base_image","owner":"image-team","labels":[],
+   "issue_type":"Task","destination":"github:example-org/fictional-review"}
+]}
+JSON
+
+  python3 -m patchqueue --findings "$SCAN" --kev "$KEV" --as-of "$AS_OF" \
+    --format json --output private/queue.json
+  python3 -m patchqueue --findings "$SCAN" --kev "$KEV" --as-of "$AS_OF" \
+    --routing-policy private/demo-rules.json --format routing-json --output private/routing.json
+
+  plan() {
+    python3 -m contrib.ticket_plan urgent-demo --only github:example-org/fictional-review \
+      --queue private/queue.json --routing private/routing.json "$@"
+  }
+  status=0
+  plan --out blocked || status=$?
+  test "$status" -eq 2
+  test ! -e private/ticket-review-blocked.json
+
+  plan --preview-only --out diagnostic
+  python3 - <<'PYDEMO'
+import json
+from pathlib import Path
+
+def read(name):
+    return json.loads(Path("private", name).read_text())
+
+action, = read("queue.json")["queue"]
+route, = read("routing.json")["items"]
+preview = read("ticket-review-diagnostic.json")
+assert action["priority"].startswith("P1_")
+assert route["id"] == action["id"]
+assert route["fix_kind"] == "likely_base_image"
+assert route["status"] == "review_required"
+assert route["lineage_verified"] is False and route["owner"] == "image-team"
+assert preview["schema"] == "patch-raccoon/non-deliverable-ticket-review/v1"
+assert preview["urgent_blockers"] == {action["id"]: "route_not_resolved"}
+print("Confirmed:", action["priority"], route["fix_kind"], route["status"], route["owner"])
+PYDEMO
+)
+```
+<!-- urgent-routing-demo-end -->
+
+The owner is a **manual follow-up suggestion**, not a verified base rebuild
+or a dispatchable route. The normal invocation prints an opaque action ID and
+`route_not_resolved` on stderr, returns 2, and writes no delivery plan. The
+second invocation writes a non-deliverable diagnostic only. The directory is
+removed when the example exits. It does not demonstrate live provider behavior
+or prove lineage for a real workload.
+
 ## Worked routing-to-plan example
 
 Run from a fresh checkout. The example uses synthetic findings and sends nothing.
