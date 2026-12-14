@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add configurable owner, team and application tag precedence and private conflict details. Route likely base-image fixes to the image owner for manual review without claiming verified lineage or enabling delivery.
+
 - Make grouped planner input failures actionable, support matching routing previews for retirement, and add an opt-in owner requirement plus a worked offline example.
 
 - Add a [private, evidence-gated remediation note preview](docs/ticket-remediation-proof.md) for an exact reviewed ECS Python patch. Neither missing nor CLOSED findings authorize a note by themselves; no command sends this note or closes the issue.
