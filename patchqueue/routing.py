@@ -269,9 +269,15 @@ def classify(row, verified_base=False):
         row["evidence_kind"] in {"installed", "declared_manifest"} and (row["manager"] or "").upper() in LANGUAGES
     ):
         return "app_dependency"
-    if (not verified_base and row["action"] == "PATCH" and row["scanner"] == "inspector"
-            and row["asset"]["kind"] == ECR and row["remediation_surface"] == "ecr_image_build"
-            and row["manager"] == "OS" and row["evidence_kind"] in {"os_database", "unknown"}):
+    manager = (row["manager"] or "").upper()
+    scanner_os_package = (row["scanner"] == "inspector" and manager == "OS") or (
+        row["scanner"] == "trivy" and (row.get("package_context") or {}).get("trivy_package_class") == "os-pkgs"
+    )
+    if (not verified_base and row["action"] == "PATCH" and manager not in LANGUAGES
+            and row["asset"]["kind"] in {ECR, "CONTAINER_IMAGE"}
+            and row["remediation_surface"] in {"ecr_image_build", "container_image_build"}
+            and (row["evidence_kind"] == "os_database"
+                 or (row["evidence_kind"] == "unknown" and scanner_os_package))):
         return "likely_base_image"
     return "unclassified"
 
@@ -410,7 +416,9 @@ def propose(scope, kind, config, rules, tags, default, review, precedence):
                     "state": "tag_keys_not_captured"}
         return field_preview(value, config, semantic, raw)
 
-    return {"asset": asset, "workload": scope.workload, "owner": owner, "owner_source": source,
+    selected_mapped = [tag for tag in details if tag["mapped_owner"] is not None
+                       and (selected_role is None or tag["role"] == selected_role)]
+    proposal = {"asset": asset, "workload": scope.workload, "owner": owner, "owner_source": source,
             "status": "conflict" if conflict else "triage" if triage else "resolved",
             "route": route, "rule_ids": sorted(rule["id"] for rule in matches),
             "tag_resource": dict(zip(ASSET_FIELDS, resource, strict=True)) if resource and not scope.base else None,
@@ -420,6 +428,7 @@ def propose(scope, kind, config, rules, tags, default, review, precedence):
                                      "unmapped_keys": sorted(unmapped)},
             "environment": metadata("environment", scope.environment),
             "criticality": metadata("criticality", scope.criticality)}
+    return proposal, selected_mapped
 
 
 def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None):
@@ -434,7 +443,8 @@ def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None)
         if len(items) >= MAX_ITEMS or scope_count > MAX_ITEMS:
             raise InputError("routing preview exceeds its item or scoped proposal limit; narrow the input")
         config = configs.get("default", {}) | configs.get(kind, {})
-        scoped = [propose(scope, kind, config, rules, tags, default, review, precedence) for scope in scopes]
+        scoped, selected_tags = zip(*(propose(scope, kind, config, rules, tags, default, review, precedence)
+                                      for scope in scopes), strict=True)
         owners = {row["owner"] for row in scoped}
         sources = {row["owner_source"] for row in scoped}
         routes = {canonical_hash(row["route"]) for row in scoped}
@@ -443,6 +453,10 @@ def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None)
         reasons = []
         if len(owners) > 1:
             reasons.append("scope_owner_conflict")
+            # The same key can be valid and unambiguous within each scope but disagree across scopes.
+            # Expose only mapped winning-role evidence here, not arbitrary values from the tag receipt.
+            for row, tags_in_scope in zip(scoped, selected_tags, strict=True):
+                row["owner_tag_resolution"]["scope_owner_values"] = tags_in_scope
         if len(routes) > 1:
             reasons.append("scope_route_conflict")
         if any(row["status"] == "conflict" for row in scoped):
@@ -462,7 +476,7 @@ def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None)
                       "owner_source": scoped[0]["owner_source"] if len(sources) == 1 else "mixed",
                       "route": None if conflict or triage else scoped[0]["route"],
                       "rule_ids": sorted({id_ for row in scoped for id_ in row["rule_ids"]}),
-                      "review_reasons": reasons, "scopes": scoped, **extra})
+                      "review_reasons": reasons, "scopes": list(scoped), **extra})
 
     builds = report.get("base_layers", {}).get("rebuild_recommendations", ())
     def component_key(row, layer):

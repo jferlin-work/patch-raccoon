@@ -272,6 +272,54 @@ class RoutingTests(unittest.TestCase):
         self.assertIsNone(select_route({item["id"]: item}, None, item["id"], set(), held))
         self.assertEqual(held[item["id"]], "route_not_resolved")
 
+    def test_same_owner_key_disagrees_across_grouped_scopes(self):
+        from patchqueue.routing import preview
+
+        self.config["owner_precedence"] = ["owner", "team", "app"]
+        self.receipt(repos={"web": {"Owner": "owner_code"}, "example-worker": {"Owner": "other_code"}})
+        report = self.preview([app(1), app(2, DARK)], raw=True)
+        first, second = report["queue"]
+        first["evidence"].extend(second["evidence"])
+        report["queue"] = [first]
+        self.write(self.rules, self.config)
+        item, = preview(report, self.rules, self.tags, SCOPE_PIN)["items"]
+        self.assertEqual(item["status"], "conflict")
+        self.assertIsNone(item["route"])
+        self.assertIn("scope_owner_conflict", item["review_reasons"])
+        values = [tag for scope in item["scopes"]
+                  for tag in scope["owner_tag_resolution"]["scope_owner_values"]]
+        self.assertEqual({(tag["key"], tag["value"], tag["mapped_owner"]) for tag in values},
+                         {("Owner", "owner_code", "app-team"), ("Owner", "other_code", "other-team")})
+
+    def test_alternate_image_formats_require_os_evidence_and_exact_identity(self):
+        from patchqueue.routing import preview
+
+        image = "example.org/demo@sha256:" + "a" * 64
+        vulns = [{"VulnerabilityID": "CVE-2099-9910", "Severity": "HIGH", "PkgName": "fiction-openssl",
+                  "InstalledVersion": "1.0", "FixedVersion": "1.1"}]
+        trivy = {"SchemaVersion": 2, "ArtifactType": "container_image", "ArtifactName": image,
+                 "Metadata": {"RepoDigests": [image]}, "Results": [
+                     {"Class": "os-pkgs", "Type": "debian", "Vulnerabilities": vulns},
+                     {"Class": "lang-pkgs", "Type": "npm", "Vulnerabilities": [
+                         dict(vulns[0], PkgName="fiction-npm", VulnerabilityID="CVE-2099-9911")]},
+                 ]}
+        self.config["rules"].append(rule("likely_base_image"))
+        self.write(self.rules, self.config)
+        def route_file(path):
+            report = json.loads(cli("--findings", path, "--as-of", AS_OF.isoformat()).stdout)
+            return preview(report, self.rules)["items"]
+        trivy_path = self.write(self.root / "trivy.json", trivy)
+        items = route_file(trivy_path)
+        candidate, = [item for item in items if item["fix_kind"] == "likely_base_image"]
+        self.assertEqual(candidate["status"], "review_required")
+        self.assertFalse(candidate["lineage_verified"])
+        self.assertEqual(candidate["owner"], "fallback")
+        self.assertNotIn("likely_base_image", [item["fix_kind"] for item in
+                         route_file(self.write(trivy_path, dict(trivy, Metadata={})))])
+        portable = Path(__file__).resolve().parents[1] / "examples" / "portable.json"
+        candidate, = route_file(portable)
+        self.assertEqual(candidate["fix_kind"], "likely_base_image")
+
     def test_base_build_retirement_and_bundle_are_distinct_existing_decisions(self):
         base = finding(1, BASE, kind=ECR, manager="OS", package="sample-os")
         base["packageVulnerabilityDetails"]["vulnerablePackages"][0]["sourceLayerHash"] = LAYER
