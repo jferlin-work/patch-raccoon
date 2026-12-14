@@ -448,9 +448,9 @@ def print_work_summary(report, groups, has_inventory, patches, stream, *, markdo
     retirement_label = str(reviewed) if reviewed is not None else "unknown (no reviewed scope)"
     host = next((row["actions"] for row in work["categories"] if row["category"] == "host_patch"), 0)
     print(f"Closing review: {work['distinct_findings']} distinct ranked findings come down to "
-          f"{work['distinct_actions'] - host} other proposed changes or checks, "
+          f"{work['distinct_actions'] - host - potential} other proposed changes or checks, "
           f"{retirement_label} reviewed retirement candidates, {potential} potential exception reviews, "
-          f"and {host} host patches. Exception reviews are not approved exceptions.", file=stream)
+          f"and {host} host patches. Retirement is a separate asset review; exception reviews are not approvals.", file=stream)
     if markdown:
         print(file=stream)
 
@@ -525,7 +525,7 @@ def summary_csv(groups, has_inventory, stream, *, report=None):
         host = next((row["actions"] for row in work["categories"] if row["category"] == "host_patch"), 0)
         closing = {"row_type": "work_closing", "reviewed_retirement_candidates": reviewed,
                    "mitigations_for_exception_review": potential,
-                   "actions": work["distinct_actions"] - host, "distinct_findings": work["distinct_findings"]}
+                   "actions": work["distinct_actions"] - host - potential, "distinct_findings": work["distinct_findings"]}
         writer.writerow([spreadsheet_cell(closing.get(key)) for key in columns])
     for row in scopes:
         writer.writerow(["scope", *(spreadsheet_cell(row.get(key)) for key in columns[1:])])
