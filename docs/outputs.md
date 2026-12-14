@@ -121,6 +121,15 @@ A manifest can warrant a source patch. Its version may differ from the installed
 
 **Migrating private consumers from v2.** Read `reported_version` wherever you need the original scanner value. Read `installed_version` only when your consumer requires evidence of installation. Distinct kinds now form separate change groups, and recognized kinds can change action IDs and Trivy finding references. Replay the same snapshot in both versions and reconcile any open Git or Jira work before adopting a new ID. A missing old ID cannot establish that a change shipped. The aggregate JSONL contract retains its v1 fields.
 
+### Reconcile Trivy action IDs
+
+Trivy now preserves significant spaces in `PkgPath` and in `Target` when used as a file path. Placeholder manager or architecture values cannot justify grouping where those fields are required. An old action can acquire a new ID or split even if the source scan has not changed.
+
+1. Save the old action-to-ticket mapping. Run the old and new versions offline against the **same saved snapshot**, inventory, policy, reference data and as-of time. Keep both private JSON outputs and record both tool revisions.
+2. Compare evidence membership by full asset identity, advisory, package, version, manager, architecture and exact path. Check the original scan for path distinctions the older output lost. Compare workload membership separately: one finding can appear under several workloads. Count distinct action IDs, not expanded rows. Finding references can change too.
+3. Mark an action **unchanged** only when the ID and membership agree. A **rekey** is the same work under a new ID. A **split** sends an old action’s members to multiple new IDs. For example, serving two workloads from one copy does not by itself prove a split. Flag any changed or ambiguous membership for manual review.
+4. Retain the old ticket references beside the proposed mapping and review each split with the owner. A missing ID is not proof of a fix. Do not close, create or sync live tickets until the mapping has been reviewed.
+
 ## Package-location diagnostics
 
 Private `package_diagnostics` counts package observations before workload joins. Each code includes a next check. Rows with a matching observation carry `diagnostic_codes`.
