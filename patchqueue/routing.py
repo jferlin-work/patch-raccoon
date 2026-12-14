@@ -1,0 +1,450 @@
+"""Private ownership preview over an immutable ranked queue. Never delivers work."""
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import timedelta
+from hashlib import sha256
+import json
+import re
+
+from .adapters import INSPECTOR_LANGUAGE_MANAGERS, NODE_MANAGERS, PYTHON_MANAGERS, UNKNOWN_VALUE
+from .ecr_evidence import ACCOUNT, REPOSITORY
+from .impact import BOUND_BASES
+from .inputs import AWS_ARN, AWS_REGION, DIGEST, EC2, ECR, InputError, fresh, obj, read_json, rows, time
+
+MANIFEST = "patch-raccoon/resource-tags-manifest/v1"
+RESOURCES = "patch-raccoon/resource-tags/v1"
+POLICY = "patch-raccoon/routing-policy/v1"
+PREVIEW = "patch-raccoon/routing-preview/v1"
+ECR_REPOSITORY = "AWS_ECR_REPOSITORY"
+KINDS = {EC2, ECR_REPOSITORY, ECR}
+COVERAGE = {"complete", "partial", "unsupported", "not_requested"}
+FIX_KINDS = {"app_dependency", "base_rebuild", "host_patch", "bundled_binary", "retirement", "no_fix"}
+ASSET_FIELDS = ("kind", "account", "region", "id")
+SEMANTICS = {"owner", "team", "app", "environment", "criticality"}
+ENVIRONMENTS = {"prod", "nonprod"}
+CRITICALITIES = {"crown_jewel", "standard"}
+MAX_RESOURCES = 50_000
+MAX_ITEMS = 50_000
+MAX_TAGS = 64
+MAX_RULES = 128
+MAX_LABELS = 16
+HASH = re.compile(r"[0-9a-f]{64}")
+INSTANCE = re.compile(r"i-(?:[0-9a-f]{8}|[0-9a-f]{17})")
+TAG_KEY = re.compile(r"[^\x00-\x1f\x7f]{1,128}")
+LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/ -]{0,95}")
+SELECTOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/@ -]{0,511}")
+LANGUAGES = INSPECTOR_LANGUAGE_MANAGERS | PYTHON_MANAGERS | NODE_MANAGERS | {
+    "PYTHON", "GO", "PYPI", "MAVEN", "NPM", "GEM", "PIP", "RUBYGEMS", "PACKAGIST",
+}
+
+
+def fields(value, label, *, required=(), optional=()):
+    value = obj(value, label)
+    if not set(required) <= value.keys() or value.keys() - set(required) - set(optional):
+        raise InputError(f"{label}: unexpected or missing fields")
+    return value
+
+
+def matches(value, pattern):
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def named(value, label):
+    if (not matches(value, LABEL) or value != value.strip()
+            or value.casefold() in UNKNOWN_VALUE | {"unassigned"}):
+        raise InputError(f"{label}: expected a known, printable label")
+    return value
+
+
+def canonical_hash(data):
+    digest = sha256()
+    encoder = json.JSONEncoder(sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    for chunk in encoder.iterencode(data):
+        digest.update(chunk.encode("utf-8"))
+    return digest.hexdigest()
+
+
+def asset_key(asset):
+    return tuple(asset[k] for k in ASSET_FIELDS)
+
+
+def asset_resource(asset):
+    """Resolve resource tag identity from an already verified scanner asset."""
+    kind, account, region, identity = asset_key(asset)
+    if not matches(account, ACCOUNT) or not matches(region, AWS_REGION):
+        return None
+    if kind == ECR:
+        repository, _, digest = identity.partition("@")
+        if matches(repository, REPOSITORY) and matches(digest, DIGEST):
+            return ECR_REPOSITORY, account, region, repository
+    if kind == EC2:
+        arn = AWS_ARN.fullmatch(identity)
+        if arn and arn.group(2, 3, 4) == ("ec2", region, account) and arn[5].startswith("instance/"):
+            identity = arn[5].removeprefix("instance/")
+        if matches(identity, INSTANCE):
+            return EC2, account, region, identity
+    return None
+
+
+@dataclass
+class ResourceTags:
+    info: dict
+    by_resource: dict
+    captured_keys: frozenset | None = None
+
+    @classmethod
+    def load(cls, directory, policy, expected_scope_sha256=None):
+        if expected_scope_sha256 is not None and (directory is None or not matches(expected_scope_sha256, HASH)):
+            raise InputError("tag scope pin requires a tag receipt and a lowercase SHA-256")
+        if directory is None:
+            return cls({"state": "not_supplied"}, {})
+        if any((directory / name).is_symlink() for name in ("manifest.json", "resources.json")):
+            raise InputError("tag receipt files must not be symbolic links")
+        manifest = fields(read_json(directory / "manifest.json"), "tag manifest",
+                          required=("schema", "account", "region", "observed_at", "resources_sha256",
+                                    "resource_count", "complete", "coverage"),
+                          optional=("requested", "sources", "tag_keys", "scope_sha256"))
+        account, region = manifest["account"], manifest["region"]
+        checksum, count = manifest["resources_sha256"], manifest["resource_count"]
+        if (manifest["schema"] != MANIFEST or not matches(account, ACCOUNT) or not matches(region, AWS_REGION)
+                or not matches(checksum, HASH) or type(count) is not int or not 0 <= count <= MAX_RESOURCES):
+            raise InputError("tag manifest: invalid schema, scope, checksum or resource count")
+        scope_sha256 = manifest.get("scope_sha256")
+        if "scope_sha256" in manifest and not matches(scope_sha256, HASH):
+            raise InputError("tag manifest: invalid scope SHA-256")
+        if expected_scope_sha256 is not None and scope_sha256 != expected_scope_sha256:
+            raise InputError("tag manifest: scope SHA-256 differs from the reviewed roster pin")
+        coverage = fields(manifest["coverage"], "tag coverage", required=KINDS)
+        if any(not isinstance(value, str) or value not in COVERAGE for value in coverage.values()):
+            raise InputError("tag manifest: unknown coverage state")
+        if coverage[ECR] not in {"not_requested", "unsupported"}:
+            raise InputError("tag manifest: ECR image reference labels are not AWS resource tags")
+        complete = all(value in {"complete", "not_requested"} for value in coverage.values())
+        if manifest["complete"] is not complete:
+            raise InputError("tag manifest: completeness disagrees with coverage")
+        observed_at = time(manifest["observed_at"], "tag manifest observed_at")
+        captured_keys = None
+        if "tag_keys" in manifest:
+            keys = manifest["tag_keys"]
+            if (not isinstance(keys, list) or len(keys) > MAX_TAGS or
+                    any(not matches(key, TAG_KEY) for key in keys) or len(set(keys)) != len(keys)):
+                raise InputError("tag manifest: invalid reviewed tag keys")
+            captured_keys = frozenset(keys)
+
+        data = fields(read_json(directory / "resources.json", expected_sha256=checksum),
+                      "tag resources", required=("schema", "resources"))
+        if data["schema"] != RESOURCES or not isinstance(data["resources"], list) or len(data["resources"]) != count:
+            raise InputError("tag resources: invalid schema or count differs from manifest")
+        by_resource = {}
+        received = Counter()
+        for row in rows(data["resources"], "tag resources"):
+            fields(row, "tag resource", required=("kind", "id", "tags"))
+            kind, identity = row["kind"], row["id"]
+            patterns = {EC2: INSTANCE, ECR_REPOSITORY: REPOSITORY}
+            if (not isinstance(kind, str) or kind not in patterns or not matches(identity, patterns[kind])
+                    or coverage[kind] not in {"complete", "partial"}):
+                raise InputError("tag resources: unsupported or uncovered resource identity")
+            tags = obj(row["tags"], "resource tags")
+            if len(tags) > MAX_TAGS or any(
+                not matches(key, TAG_KEY) or not isinstance(value, str) or len(value) > 256
+                for key, value in tags.items()
+            ) or (captured_keys is not None and tags.keys() - captured_keys):
+                raise InputError("tag resources: invalid or oversized tag map")
+            key = kind, account, region, identity
+            if key in by_resource:
+                raise InputError("tag resources: duplicate scoped resource")
+            by_resource[key] = tags
+            received[kind] += 1
+        if "requested" in manifest:
+            requested = fields(manifest["requested"], "requested tag resources", required=KINDS)
+            for kind, total in requested.items():
+                state = coverage[kind]
+                if (type(total) is not int or not 0 <= total <= MAX_RESOURCES or total < received[kind]
+                        or (state == "complete" and (total != received[kind] or not total))
+                        or (state == "not_requested" and total != 0)
+                        or (state in {"partial", "unsupported"} and total == 0)):
+                    raise InputError("tag manifest: requested counts disagree with coverage or captured rows")
+        if "sources" in manifest:
+            methods = {EC2: "ec2:DescribeInstances", ECR_REPOSITORY: "ecr:ListTagsForResource"}
+            sources = fields(manifest["sources"], "tag sources", optional=methods)
+            if any(operation != methods[kind] for kind, operation in sources.items()):
+                raise InputError("tag manifest: source API does not match resource kind")
+        now = time(policy["as_of"], "analysis time")
+        state = ("fresh" if fresh(observed_at, now, timedelta(hours=policy["max_context_age_hours"]))
+                 else "future" if observed_at > now else "stale")
+        return cls({"state": state, "account": account, "region": region,
+                    "observed_at": observed_at.isoformat(), "resource_count": count,
+                    "coverage": coverage, "resources_sha256": checksum, "scope_sha256": scope_sha256,
+                    "scope_pin_state": "matched" if expected_scope_sha256 is not None else "unpinned"},
+                   by_resource, captured_keys)
+
+    def lookup(self, resource):
+        if self.info["state"] != "fresh":
+            return self.info["state"], {}
+        if self.info["scope_pin_state"] != "matched":
+            return "scope_unpinned", {}
+        if resource is None:
+            return "resource_identity_unavailable", {}
+        kind, account, region, _ = resource
+        if (account, region) != (self.info["account"], self.info["region"]):
+            return "outside_capture_scope", {}
+        if self.info["coverage"][kind] != "complete":
+            return self.info["coverage"][kind], {}
+        return ("captured", self.by_resource[resource]) if resource in self.by_resource else ("not_captured", {})
+
+    def covers_keys(self, keys, raw):
+        return keys <= (self.captured_keys if self.captured_keys is not None else raw.keys())
+
+
+def read_rules(path):
+    data = fields(read_json(path), "routing policy", required=("schema", "default_owner"),
+                  optional=("tags", "rules"))
+    if data["schema"] != POLICY:
+        raise InputError("routing policy: unsupported schema")
+    default = named(data["default_owner"], "default owner")
+    tags = fields(data.get("tags", {}), "tag mappings", optional=FIX_KINDS | {"default"})
+    for config in tags.values():
+        config = fields(config, "fix kind tag mappings", optional=SEMANTICS)
+        for semantic, mapping in config.items():
+            mapping = obj(mapping, "semantic tag mapping")
+            if len(mapping) > MAX_TAGS:
+                raise InputError("routing policy: too many tag keys")
+            for key, values in mapping.items():
+                if not matches(key, TAG_KEY):
+                    raise InputError("routing policy: invalid tag key")
+                values = obj(values, "tag value mapping")
+                if not 0 < len(values) <= 256 or any(not raw or len(raw) > 256 for raw in values):
+                    raise InputError("routing policy: invalid or oversized tag value mapping")
+                for value in values.values():
+                    value = named(value, "mapped tag value")
+                    if ((semantic == "environment" and value not in ENVIRONMENTS)
+                            or (semantic == "criticality" and value not in CRITICALITIES)):
+                        raise InputError("routing policy: invalid environment or criticality")
+    rules = data.get("rules", [])
+    if not isinstance(rules, list) or len(rules) > MAX_RULES:
+        raise InputError("routing policy: invalid or oversized rules")
+    seen = set()
+    for rule in rows(rules, "routing rules"):
+        fields(rule, "routing rule",
+               required=("id", "fix_kind", "owner", "labels", "issue_type", "destination"), optional=("match",))
+        id_ = named(rule["id"], "rule ID")
+        if id_ in seen or not isinstance(rule["fix_kind"], str) or rule["fix_kind"] not in FIX_KINDS:
+            raise InputError("routing policy: duplicate rule ID or unknown fix kind")
+        seen.add(id_)
+        for label in ("owner", "issue_type", "destination"):
+            named(rule[label], f"rule {label}")
+        labels = rule["labels"]
+        if not isinstance(labels, list) or len(labels) > MAX_LABELS:
+            raise InputError("routing policy: rule labels must be a bounded array")
+        rule["labels"] = sorted({named(label, "issue label") for label in labels})
+        selector = fields(rule.get("match", {}), "rule selector", optional=(*ASSET_FIELDS, "resource_kind", "resource_id"))
+        if any(not matches(value, SELECTOR) or value != value.strip() for value in selector.values()):
+            raise InputError("routing policy: invalid exact scope selector")
+    return default, tags, rules
+
+
+def verified_asset(row):
+    # A Scanner can preserve an image surface and digest-shaped identity even when its bindings disagree.
+    return ("unverified_resource" not in row
+            and row["remediation_surface"] != "verify_artifact_source"
+            and row["remediation_evidence"]["basis"] in BOUND_BASES)
+
+
+def classify(row):
+    if not verified_asset(row):
+        return "unclassified"
+    if row["action"] in {"MITIGATE", "VERIFY_FIX"}:
+        return "no_fix"
+    if row["evidence_kind"] == "binary" or "dependency_bundled_in_npm" in row.get("diagnostic_codes", ()):
+        return "bundled_binary"
+    if row["remediation_surface"] in {"ec2_instance_package", "host_package"}:
+        return "host_patch"
+    if row["remediation_surface"] == "application_dependency" or (
+        row["evidence_kind"] in {"installed", "declared_manifest"} and (row["manager"] or "").upper() in LANGUAGES
+    ):
+        return "app_dependency"
+    return "unclassified"
+
+
+def claims(mapping, concepts, tags):
+    values, keys = set(), set()
+    mapped_keys = {key for concept in concepts for key in mapping.get(concept, {})}
+    found = mapped_keys.intersection(tags)
+    for concept in concepts:
+        for key, allowed in mapping.get(concept, {}).items():
+            if tags.get(key) in allowed:
+                keys.add(key)
+                values.add(allowed[tags[key]])
+    return values, sorted(keys), found - keys
+
+
+def field_preview(value, mapping, semantic, tags):
+    options, keys, unmapped = claims(mapping, [semantic], tags)
+    if value != "unknown":
+        return {"value": value, "source": "inventory",
+                **({"state": "conflict"} if options - {value} else {})}
+    if unmapped or len(options) > 1:
+        return {"value": "unknown", "source": None, "state": "conflict" if len(options) > 1 else "unmapped"}
+    if options:
+        return {"value": next(iter(options)), "source": "tag", "keys": keys}
+    return {"value": "unknown", "source": None}
+
+
+def known_owner(value):
+    return value if value and value.strip().casefold() not in UNKNOWN_VALUE | {"unassigned", ""} else None
+
+
+@dataclass(frozen=True)
+class Scope:
+    asset: tuple
+    verified: bool
+    owner: str | None = None
+    environment: str = "unknown"
+    criticality: str = "unknown"
+    workload: str | None = None
+    base: bool = False
+
+    def details(self):
+        return dict(zip(ASSET_FIELDS, self.asset, strict=True))
+
+
+def action_scopes(group):
+    scopes = {}
+    for row in group["evidence"]:
+        asset = asset_key(row["asset"])
+        scope = Scope(asset, False)
+        if verified_asset(row):
+            scope = Scope(asset, True, known_owner(row["owner"]), row["environment"], row["criticality"],
+                          row["workload"] if row["context_state"] == "fresh" else None)
+        scopes[scope] = None
+    return scopes
+
+
+def propose(scope, kind, config, rules, tags, default, review):
+    asset = scope.details()
+    resource = asset_resource(asset) if scope.verified else None
+    if resource is not None:
+        selector = {**asset, "resource_kind": resource[0], "resource_id": resource[3]}
+    else:
+        selector = asset
+    matches = [rule for rule in rules if scope.verified and rule["fix_kind"] == kind and
+               all(selector.get(key) == value for key, value in rule.get("match", {}).items())]
+    routes = {(rule["destination"], rule["issue_type"], tuple(rule["labels"])) for rule in matches}
+    rule_owners = {rule["owner"] for rule in matches}
+    triage, conflict = False, len(routes) > 1 or len(rule_owners) > 1
+    tag_state, raw = ("not_applicable", {}) if scope.base else tags.lookup(resource)
+    concepts = ("owner", "team", "app")
+    owner_keys = {key for concept in concepts for key in config.get(concept, {})}
+    if tag_state == "captured" and not tags.covers_keys(owner_keys, raw):
+        owner_tag_state = "tag_keys_not_captured"
+    else:
+        owner_tag_state = tag_state
+    options, keys, unmapped = claims(config, concepts, raw if owner_tag_state == "captured" else {})
+    owner, source = scope.owner, "base_lineage" if scope.base else "inventory"
+    reasons = set()
+    resolution_reasons = []
+    if len(rule_owners) > 1:
+        resolution_reasons.append("routing_rule_owners_conflict")
+    if len(routes) > 1:
+        resolution_reasons.append("routing_rule_destinations_or_fields_conflict")
+    if not scope.base and owner_keys:
+        if owner_tag_state != "captured":
+            reasons.add("owner_tags_unavailable")
+        elif len(options) > 1:
+            reasons.add("owner_tags_conflicting")
+        elif unmapped:
+            reasons.add("owner_tags_unmapped")
+        elif not options:
+            reasons.add("owner_tags_missing")
+    if owner and not scope.base:
+        if options - {owner}:
+            reasons.add("owner_tags_conflict_with_inventory")
+        if len(options) > 1 or unmapped or options - {owner}:
+            conflict = True
+    if not owner:
+        if len(options) > 1 or unmapped:
+            owner, source, conflict = None, None, True
+        elif options:
+            owner, source = next(iter(options)), "tag"
+        elif len(rule_owners) > 1:
+            owner, source, conflict = None, None, True
+        elif rule_owners:
+            owner, source = next(iter(rule_owners)), "rule"
+        else:
+            owner, source, triage = default, "default", True
+    route = None
+    if not conflict and not triage and routes:
+        destination, issue_type, labels = next(iter(routes))
+        route = {"destination": destination, "issue_type": issue_type, "labels": list(labels)}
+    if reasons:
+        review[scope.asset].update(reasons)
+    def metadata(semantic, value):
+        if tag_state == "captured" and not tags.covers_keys(set(config.get(semantic, {})), raw):
+            return {"value": value, "source": "inventory" if value != "unknown" else None,
+                    "state": "tag_keys_not_captured"}
+        return field_preview(value, config, semantic, raw)
+
+    return {"asset": asset, "workload": scope.workload, "owner": owner, "owner_source": source,
+            "status": "conflict" if conflict else "triage" if triage else "resolved",
+            "route": route, "rule_ids": sorted(rule["id"] for rule in matches),
+            "tag_resource": dict(zip(ASSET_FIELDS, resource, strict=True)) if resource and not scope.base else None,
+            "tag_capture_state": owner_tag_state, "owner_tag_keys": keys, "owner_review_reasons": sorted(reasons),
+            "resolution_reasons": resolution_reasons,
+            "environment": metadata("environment", scope.environment),
+            "criticality": metadata("criticality", scope.criticality)}
+
+
+def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None):
+    default, configs, rules = read_rules(policy_path)
+    tags = ResourceTags.load(tag_directory, report["policy"], expected_scope_sha256)
+    review, items = defaultdict(set), []
+    scope_count = 0
+
+    def add(id_, kind, priority, scopes, **extra):
+        nonlocal scope_count
+        scope_count += len(scopes)
+        if len(items) >= MAX_ITEMS or scope_count > MAX_ITEMS:
+            raise InputError("routing preview exceeds its item or scoped proposal limit; narrow the input")
+        config = configs.get("default", {}) | configs.get(kind, {})
+        scoped = [propose(scope, kind, config, rules, tags, default, review) for scope in scopes]
+        owners = {row["owner"] for row in scoped}
+        sources = {row["owner_source"] for row in scoped}
+        routes = {canonical_hash(row["route"]) for row in scoped}
+        conflict = len(owners) != 1 or len(routes) != 1 or any(row["status"] == "conflict" for row in scoped)
+        triage = any(row["status"] == "triage" for row in scoped)
+        reasons = []
+        if len(owners) > 1:
+            reasons.append("scope_owner_conflict")
+        if len(routes) > 1:
+            reasons.append("scope_route_conflict")
+        if any(row["status"] == "conflict" for row in scoped):
+            reasons.append("scope_review_required")
+        items.append({"id": id_, "fix_kind": kind, "priority": priority,
+                      "status": "conflict" if conflict else "triage" if triage else "resolved",
+                      "owner": scoped[0]["owner"] if len(owners) == 1 else None,
+                      "owner_source": scoped[0]["owner_source"] if len(sources) == 1 else "mixed",
+                      "route": None if conflict or triage else scoped[0]["route"],
+                      "rule_ids": sorted({id_ for row in scoped for id_ in row["rule_ids"]}),
+                      "review_reasons": reasons, "scopes": scoped, **extra})
+
+    for group in report["queue"]:
+        kinds = {classify(row) for row in group["evidence"]}
+        add(group["id"], next(iter(kinds)) if len(kinds) == 1 else "unclassified", group["priority"], action_scopes(group))
+    for build in report.get("base_layers", {}).get("rebuild_recommendations", ()):
+        key = [build[field] for field in ("base_manifest_digest", "source_layer_hash", "base_target", "base_owner")]
+        scopes = dict.fromkeys(Scope(asset_key(row["asset"]), True, build["base_owner"], base=True)
+                              for row in build["components"])
+        add("base:" + canonical_hash(key)[:20], "base_rebuild", None, scopes, base_target=build["base_target"])
+    for candidate in report.get("retirement_review", {}).get("candidates", ()):
+        key = asset_key(candidate["asset"])
+        add("retire:" + canonical_hash(key)[:20], "retirement", None, [Scope(key, True)])
+
+    review_items = [{"asset": dict(zip(ASSET_FIELDS, key, strict=True)), "reasons": sorted(reasons)}
+                    for key, reasons in sorted(review.items())]
+    return {"schema": PREVIEW, "as_of": report["policy"]["as_of"], "queue_sha256": canonical_hash(report["queue"]),
+            "resource_tags": tags.info, "items": items, "owner_review": review_items,
+            "counts": {"items": len(items), "by_status": dict(sorted(Counter(row["status"] for row in items).items())),
+                       "owner_review_assets": len(review_items),
+                       "owner_review_by_reason": dict(sorted(Counter(
+                           reason for row in review_items for reason in row["reasons"]).items()))}}

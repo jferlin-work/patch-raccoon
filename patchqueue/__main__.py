@@ -13,6 +13,7 @@ from .age import parse_sla
 from .gate import PRESET, run_gate
 from .inputs import InputError, number, time
 from .output import render, terminal
+from .routing import preview as routing_preview
 
 
 def error_detail(value):
@@ -69,6 +70,9 @@ def main(argv=None):
     parser.add_argument("--ecr-image-evidence", type=Path,
                         help="local ECR facts; private JSON, brief, text, Markdown or flat CSV only")
     parser.add_argument("--workloads", type=Path, help="local workload and ownership evidence JSON")
+    parser.add_argument("--routing-policy", type=Path, help="local rules for a private routing preview")
+    parser.add_argument("--resource-tags-dir", type=Path, help="verified private AWS resource tag receipt")
+    parser.add_argument("--resource-tag-scope-sha256", help="independently reviewed resource tag roster SHA-256")
     parser.add_argument("--retirement-scope", type=Path, help="private reviewed ECR digest allowlist bound to the workload inventory")
     parser.add_argument("--package-graph", type=Path, help="local reviewed image and installed dependency graph receipts")
     parser.add_argument("--base-lineage", type=Path, help="local immutable ECR image-layer to base build bindings")
@@ -89,8 +93,8 @@ def main(argv=None):
     parser.add_argument("--top", type=positive_int, default=20,
                         help="limit brief cards, text action rows, and the severity-baseline comparison")
     parser.add_argument("--format", choices=("json", "brief", "text", "metrics-jsonl", "markdown", "csv", "csv-detail",
-                                           "summary-csv", "snapshot-json"),
-                        help="private brief, JSON, text, Markdown, action CSV, summary-csv or legacy csv-detail")
+                                           "summary-csv", "snapshot-json", "routing-json"),
+                        help="private brief, JSON, text, Markdown, action CSV, summary-csv or routing-json preview")
     route = parser.add_mutually_exclusive_group()
     route.add_argument("--handoff-owner", help="export only actions for this exact owner (Markdown or CSV)")
     route.add_argument("--handoff-target", help="export only actions for this exact change target (Markdown or CSV)")
@@ -103,6 +107,13 @@ def main(argv=None):
         parser.error("--gate emits its own aggregate result; run a separate command for a report")
     if args.gate_max_kev_age_hours is not None and not args.gate:
         parser.error("--gate-max-kev-age-hours requires --gate")
+    routing = args.format == "routing-json"
+    if routing and (not args.routing_policy or not args.output or args.demo):
+        parser.error("routing-json requires explicit findings, --routing-policy and private --output PATH")
+    if not routing and (args.routing_policy or args.resource_tags_dir or args.resource_tag_scope_sha256 is not None):
+        parser.error("routing policy and tag receipt options require --format routing-json")
+    if args.resource_tag_scope_sha256 is not None and not args.resource_tags_dir:
+        parser.error("--resource-tag-scope-sha256 requires --resource-tags-dir")
     if args.format == "snapshot-json" and (not args.findings_dir or not args.output):
         parser.error(
             "private snapshot-json requires --findings-dir CAPTURE and --output FILE; "
@@ -148,7 +159,9 @@ def main(argv=None):
             args.as_of = (demo / "as-of.txt").read_text(encoding="ascii").strip()
         inputs = [*(args.findings or []), *args.coverage, args.workloads, args.kev, args.epss,
                   args.digest_map, args.base_lineage, args.package_graph, args.previous, args.retirement_scope,
-                  args.ecr_image_evidence, args.suppression_review]
+                  args.ecr_image_evidence, args.suppression_review, args.routing_policy]
+        if args.resource_tags_dir:
+            inputs.extend(args.resource_tags_dir / name for name in ("manifest.json", "resources.json"))
         if args.package_graph and args.output and args.output.resolve().is_relative_to(
                 (args.package_graph.parent / "sha256").resolve()):
             raise InputError("output would overwrite the graph evidence directory")
@@ -185,7 +198,12 @@ def main(argv=None):
         if warnings:
             print("patchqueue: finding freshness warning: " + ", ".join(warnings), file=sys.stderr)
         if args.output:
-            atomic_output(args.output, report, format_, route_filter)
+            if routing:
+                patch_plan = routing_preview(report, args.routing_policy, args.resource_tags_dir,
+                                             expected_scope_sha256=args.resource_tag_scope_sha256)
+                atomic_output(args.output, patch_plan, "json")
+            else:
+                atomic_output(args.output, report, format_, route_filter)
         else:
             render(report, format_, sys.stdout, route_filter=route_filter)
     except BrokenPipeError:
