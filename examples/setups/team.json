@@ -4,6 +4,6 @@
   "destinations": [
     {"type": "github", "repo": "sample-org/review"},
     {"type": "gitlab", "repo": "sample-group/tools/review"},
-    {"type": "jira", "site": "sample-team.atlassian.net", "key": "DEMO", "issue_type_id": "10001"}
+    {"type": "jira", "site": "sample-team.atlassian.net", "key": "DEMO", "issue_type_id": "10001", "security_level_id": "10021"}
   ]
 }

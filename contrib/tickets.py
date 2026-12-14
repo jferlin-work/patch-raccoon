@@ -15,6 +15,7 @@ from patchqueue.triage import P0, P1, P2, P3
 from .connections import ScopeParser, SetupError, load_config, target_name, target_spec, targets
 from .issue_api import DeliveryError, IssueAPI
 from .private_files import private_directory
+from .ticket_privacy import opaque_delivery, opaque_title, ticket_detail_lines, ticket_evidence, validate_ticket_evidence
 
 STEPS = {
     "PATCH": "Review the candidate update and verify the affected workload after rollout.",
@@ -22,26 +23,38 @@ STEPS = {
     "VERIFY_FIX": "Confirm whether a fixed version exists for this package copy before changing it.",
 }
 FORMAT = "patch-raccoon/ticket-plan/v1"
+EVIDENCE_FORMAT = "patch-raccoon/ticket-plan/v2"
+
+
+def uses_evidence(destinations):
+    return any(d.get("detail", "reference-only") != "reference-only" for d in destinations)
 
 
 def make_plan(configured, report):
-    return {"format": FORMAT, "destinations": configured, "as_of": report["policy"]["as_of"], "actions": [
+    include = uses_evidence(configured)
+    return {"format": EVIDENCE_FORMAT if include else FORMAT, "destinations": configured,
+            "as_of": report["policy"]["as_of"], "actions": [
         {"id": row["id"], "priority": row["priority"], "action": row["action"],
          "sla": ("unconfigured" if row["overdue_findings"] is None else
-                 "past limit" if row["overdue_findings"] else "none confirmed overdue")}
+                 "past limit" if row["overdue_findings"] else "none confirmed overdue"),
+         **({"evidence": ticket_evidence(row)} if include else {})}
         for row in report["queue"]]}
 
 
 def validate_plan(plan):
-    if plan.get("format") != FORMAT or not isinstance(plan.get("actions"), list):
+    if plan.get("format") not in (FORMAT, EVIDENCE_FORMAT) or not isinstance(plan.get("actions"), list):
         raise DeliveryError("Unsupported private ticket plan.")
-    targets({"destinations": plan.get("destinations")})
+    configured = targets({"destinations": plan.get("destinations")})
+    include = uses_evidence(configured)
+    if include != (plan["format"] == EVIDENCE_FORMAT):
+        raise DeliveryError("The selected disclosure level requires a newly generated private plan.")
+    fields = {"id", "priority", "action", "sla"} | ({"evidence"} if include else set())
     stamp = datetime.fromisoformat(plan["as_of"])
     if stamp.utcoffset() is None:
         raise DeliveryError("Missing plan timestamp offset.")
     seen = set()
     for a in plan["actions"]:
-        if (not isinstance(a, dict) or set(a) != {"id", "priority", "action", "sla"}
+        if (not isinstance(a, dict) or set(a) != fields or (include and not validate_ticket_evidence(a["evidence"]))
                 or not isinstance(a["id"], str) or not re.fullmatch("[0-9a-f]{20}", a["id"])
                 or a["id"] in seen or a["priority"] not in {P0, P1, P2, P3} or a["action"] not in STEPS
                 or a["sla"] not in {"unconfigured", "past limit", "none confirmed overdue"}):
@@ -55,7 +68,8 @@ def choose_targets(configured, selection):
         raise SetupError("Set up at least one issue destination first.")
     if selection is None:
         return configured
-    lookup = {label.casefold(): d for d in configured for label in (target_name(d), target_spec(d))}
+    lookup = {label.casefold(): d for d in configured
+              for label in (target_name(d), target_spec(d), target_spec(d).partition(";")[0])}
     if not selection or any(v.casefold() not in lookup for v in selection):
         raise SetupError("Select a configured target by its provider and full scope.")
     result = [lookup[v.casefold()] for v in selection]
@@ -73,9 +87,20 @@ def observation(dest, a):
     marker = "Patch Raccoon reference: " + ref
     title = f"Review {a['action']} · {ref}"
     body = "\n".join((marker, f"Priority: {a['priority']}", f"Action: {a['action']}", f"Team SLA: {a['sla']}",
+                      *ticket_detail_lines(dest, a),
                       STEPS[a["action"]], "Use this reference in the team's private ticket plan to find the evidence."))
     fingerprint = digest(body)
+    if opaque_delivery(dest):
+        # Never publish the private digest: priority/action/SLA have only a few possible values.
+        return opaque_title(ref), marker, marker, fingerprint
     return title, body + "\nObservation: " + fingerprint, marker, fingerprint
+
+
+def receipt_lines(dest, marker, version, receipt):
+    required = {marker, receipt}
+    if not opaque_delivery(dest):
+        required.add("Observation: " + version)
+    return required
 
 
 @contextmanager
@@ -137,7 +162,7 @@ def deliver_action(db, api, a, stamp):
     else:
         remote = api.create(title, body)
         _, returned = api.inspect(remote, marker)
-        if not {"Observation: " + version, receipt} <= set(returned):
+        if not receipt_lines(api.dest, marker, version, receipt) <= set(returned):
             raise DeliveryError("Created issue could not be verified. Reconcile before retrying.")
         outcome = "created"
     with db:
@@ -195,13 +220,14 @@ def reconcile(dest, ref, issue, comment, absent):
             return
         remote = api.issue_id(issue)
         marker = "Patch Raccoon reference: " + ref
-        revision = "Observation: " + row["pending"]
+        revision = None if opaque_delivery(dest) else "Observation: " + row["pending"]
+        receipt = row["receipt"]  # The ledger stores the full receipt line.
         _, returned = api.inspect(remote, marker)
         if row["remote"]:
             if remote != row["remote"] or not comment:
                 raise DeliveryError("Supply the mapped issue and its pending comment receipt.")
-            api.confirm_comment(remote, comment, marker, revision, row["receipt"])
-        elif comment or not {revision, row["receipt"]} <= set(returned):
+            api.confirm_comment(remote, comment, marker, revision, receipt)
+        elif comment or not receipt_lines(dest, marker, row["pending"], receipt) <= set(returned):
             raise DeliveryError("Issue does not match the pending create.")
         with db:
             db.execute("UPDATE actions SET remote=?, sent=pending, pending=NULL WHERE action=?", (remote, row["action"]))

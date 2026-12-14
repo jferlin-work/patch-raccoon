@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 GITHUB = "github:sample-org/review"
 GITLAB = "gitlab:sample/tools/review"
 JIRA = "jira:example.atlassian.net/DEMO/10001"
-SCOPES = (GITHUB, GITLAB, JIRA)
+JIRA_RESTRICTED = JIRA + ";security_level_id=10021"
+SCOPES = (GITHUB, GITLAB, JIRA_RESTRICTED)
 
 
 class TicketTests(unittest.TestCase):
@@ -96,9 +97,24 @@ class TicketTests(unittest.TestCase):
 
     def test_interactive_fanout_matches_noninteractive_template(self):
         self.cli("connect",stdin="file\ngithub,gitlab,jira\nfinding.json\nsample-org/review\nsample/tools/review\nexample.atlassian.net\nDEMO\n10001\n\ninteractive\n")
-        self.setup_config()
+        self.setup_config((GITHUB, GITLAB, JIRA))
         self.assertEqual(json.loads((self.private/"team.json").read_text()),
                          json.loads((self.private/"interactive.json").read_text()))
+
+    @unittest.skipUnless(os.name == "posix", "executable stand-ins")
+    def test_elevated_preview_stays_offline_and_matches_explicit_private_delivery(self):
+        self.setup_config([GITHUB + ";detail=package-and-fix"])
+        run = self.run_local()
+        preview = self.replay(run)
+        self.assertIn("Package: fictional-private-package", preview)
+        self.assertIn("Candidate fix:", preview)
+        self.assertNotIn("CVE-", preview)
+        self.assertFalse(self.calls())
+        self.replay(run, "--apply")
+        write, = self.writes()
+        self.assertIn("Package: fictional-private-package", write[3]["body"])
+        for private in ("CVE-", "sample-adapter", "ghcr.io", "/lib/apk"):
+            self.assertNotIn(private, write[3]["body"])
 
     @unittest.skipUnless(os.name == "posix","executable stand-ins")
     def test_create_noop_then_comment_all_without_overwriting_human_edits(self):
@@ -119,7 +135,8 @@ class TicketTests(unittest.TestCase):
         self.overdue()
         newer = self.run_local("--sync-tickets")
         self.assertEqual(len(self.writes()),6)
-        self.assertIn("past limit", json.dumps(self.writes()[-1]))
+        self.assertIn("past limit", self.writes()[3][3]["body"])
+        self.assertNotIn("past limit", json.dumps(self.writes()[-2:]))
         self.replay(run,"--apply")
         self.replay(newer,"--apply")
         self.assertEqual(len(self.writes()),6)
@@ -151,6 +168,35 @@ class TicketTests(unittest.TestCase):
         self.replay(run,"--only",GITLAB,"--reconcile",ref,"--issue","1","--comment","1")
         self.replay(run,"--only",GITLAB,"--apply")
         self.assertEqual(len(self.writes()),4)
+
+    @unittest.skipUnless(os.name == "posix", "executable stand-ins")
+    def test_jira_origin_mismatch_never_authenticates_or_leaks_provider_body(self):
+        self.setup_config([JIRA_RESTRICTED])
+        self.fault("curl-other-origin")
+        run = self.run_local("--sync-tickets", rc=2)
+        self.assertEqual(self.calls(), [["curl", "GET", "anonymous-serverInfo", None]])
+        failure = self.replay(run, "--apply", rc=2)
+        self.assertNotIn("other.invalid", failure)
+        self.assertNotIn("private-server-diagnostic", failure)
+        self.assertEqual(self.calls(), [["curl", "GET", "anonymous-serverInfo", None]] * 2)
+
+    @unittest.skipUnless(os.name == "posix", "executable stand-ins")
+    def test_silent_confidentiality_downgrade_holds_opaque_creation_without_retry(self):
+        for provider, scope in (("glab", GITLAB), ("curl", JIRA_RESTRICTED)):
+            with self.subTest(provider=provider):
+                if not (self.private / "team.json").exists():
+                    self.setup_config([GITLAB, JIRA_RESTRICTED])
+                self.fault(provider + "-downgrade")
+                run = self.run_local("--sync-to", scope, rc=2)
+                first = [c for c in self.writes() if c[0] == provider]
+                self.assertEqual(len(first), 1)
+                raw = json.dumps(first)
+                self.assertIn("Patch Raccoon reference", raw)
+                self.assertIn("Delivery receipt:", raw)
+                for withheld in ("fictional-private-package", "Priority:", "Team SLA:", "Review PATCH", "Observation:"):
+                    self.assertNotIn(withheld, raw)
+                self.replay(run, "--only", scope, "--apply", rc=2)
+                self.assertEqual([c for c in self.writes() if c[0] == provider], first)
 
     @unittest.skipUnless(os.name == "posix","executable stand-ins")
     def test_private_visibility_closed_and_tampered_plan(self):

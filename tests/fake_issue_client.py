@@ -15,6 +15,17 @@ fault = fault_path.read_text() if fault_path.exists() else ""
 assert client in {"gh", "glab", "curl"}
 if client == "curl":
     url = next(x for x in args if x.startswith("https://"))
+    if url == "https://example.atlassian.net/rest/api/2/serverInfo":
+        assert "--netrc-file" not in args and args[0] == "--disable" and "--no-location" in args
+        info = {"deploymentType": "Cloud", "baseUrl": "https://example.atlassian.net",
+                "serverTitle": "private-server-diagnostic"}
+        if fault == "curl-other-origin":
+            info["baseUrl"] = "https://other.invalid"
+        with (root / "calls").open("a") as stream:
+            print(json.dumps([client, "GET", "anonymous-serverInfo", None]), file=stream)
+        print(json.dumps(info))
+        sys.stdout.write("200")
+        sys.exit(0)
     assert url.startswith("https://example.atlassian.net/rest/api/3/")
     path = url.split("/rest/api/3/")[1]
     if "--write-out" in args:
@@ -47,11 +58,16 @@ if path == project_path and method == "GET":
               "visibility":"private", "private":True, "has_issues":True, "issues_access_level":"enabled"}
     if fault == client+"-public":
         result.update(visibility="public", private=False)
+elif client == "curl" and path == project_path + "/securitylevel" and method == "GET":
+    result = {"levels": [{"id": "10021"}]}
 elif path == collection and method == "POST":
     assert not state["issues"], "duplicate issue created"
     if client == "curl":
         assert payload["fields"]["project"] == {"id":"101"} and payload["fields"]["issuetype"] == {"id":"10001"}
         assert payload["fields"]["description"]["type"] == "doc"
+        assert payload["fields"]["security"] == {"id": "10021"}
+    if client == "glab":
+        assert payload["confidential"] is True
     state["issues"][key] = payload
     result = {"key":key,"number":1,"iid":1}
 elif path.split("?")[0] == issue_path and method == "GET":
@@ -62,6 +78,10 @@ elif path.split("?")[0] == issue_path and method == "GET":
                   state="closed" if closed else ("opened" if client=="glab" else "open"))
     if "fields" in result:
         result["fields"] = dict(result["fields"],status={"statusCategory":{"key":"done" if closed else "new"}})
+        if fault == "curl-downgrade":
+            result["fields"].pop("security", None)
+    if fault == "glab-downgrade":
+        result["confidential"] = False
     if fault == "gh-pr":
         result["pull_request"] = {}
 elif path == issue_path + notes and method == "POST":
