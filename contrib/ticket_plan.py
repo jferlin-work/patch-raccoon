@@ -18,6 +18,8 @@ from .tickets import choose_targets, make_plan, validate_plan
 from .ticket_remediation import read_remediation
 
 PRIORITIES = tuple(tier[:2] for tier in TIERS)
+URGENT_TIERS = {"P0", "P1"}
+DIAGNOSTIC_REVIEW = "patch-raccoon/non-deliverable-ticket-review/v1"
 ASSET = ("kind", "account", "region", "id")
 EXCEPTIONS = "patch-raccoon/ticket-exceptions/v1"
 REVIEWED_OWNER_SOURCES = {"tag", "rule", "inventory", "base_lineage", "mixed"}
@@ -75,10 +77,12 @@ def select_route(routes, destination, key, scopes, held):
         held[key] = "route_not_resolved"
         return None
     route = item["route"]
-    if (set(route) != {"destination", "issue_type", "labels"}
-            or route["destination"] not in {target_name(destination), target_spec(destination),
-                                            target_spec(destination).partition(";")[0]}):
-        held[key] = "route_shape_or_destination_mismatch"
+    if set(route) != {"destination", "issue_type", "labels"}:
+        held[key] = "invalid_route_fields"
+        return None
+    if route["destination"] not in {target_name(destination), target_spec(destination),
+                                    target_spec(destination).partition(";")[0]}:
+        held[key] = "route_targets_another_destination"
         return None
     if any(s["owner"] != item["owner"] or s["route"] != route or s["status"] != "resolved"
            for s in item["scopes"]):
@@ -214,7 +218,7 @@ def retirement_drafts(report, destination, routes, held):
 
 
 def build_plan(report, destination, *, routing=None, minimum_priority="P3", cap=20, exceptions=None,
-               retirement=False, history=None, require_owner=False):
+               retirement=False, history=None, require_owner=False, preview_only=False):
     """Return private review data for one approved destination, never an outbound request."""
     if (type(cap) is not int or cap < 0 or minimum_priority not in PRIORITIES
             or report.get("schema_version") != 3 or type(retirement) is not bool):
@@ -248,12 +252,29 @@ def build_plan(report, destination, *, routing=None, minimum_priority="P3", cap=
                 held[draft["action_ids"][0]] = "below_minimum_priority"
             else:
                 groups[draft["id"]] = draft
-    if require_owner and any(not known(issue["owner"]) for issue in groups.values()):
-        raise PlannerInputError("--require-owner: a proposed issue has no owner. Provide matching routing or owned workload evidence.")
     ordered = sorted(groups.values(), key=lambda item: item["priority"])
     selected = ordered[:cap]
     for item in ordered[cap:]:
         held.update(dict.fromkeys(item["action_ids"], "issue_cap"))
+    selected_by_action = {key: item for item in selected for key in item["action_ids"]}
+    urgent_blockers = {}
+    for action in legacy["actions"]:
+        if action["priority"][:2] not in URGENT_TIERS:
+            continue
+        key = action["id"]  # validate_plan has already verified exact opaque hexadecimal IDs.
+        item = selected_by_action.get(key)
+        if key in held:
+            urgent_blockers[key] = held[key]
+        elif item is None or not item["route"]:
+            urgent_blockers[key] = "route_missing"
+        elif not known(item["owner"]) or item["owner_source"] not in REVIEWED_OWNER_SOURCES:
+            urgent_blockers[key] = "owner_not_reviewed"
+    if urgent_blockers and not preview_only:
+        lines = (f"{key}: {reason}" for key, reason in sorted(urgent_blockers.items()))
+        raise PlannerInputError("Urgent actions are held; no delivery plan was saved. "
+                                "Resolve the listed holds or use --preview-only to inspect.\n" + "\n".join(lines))
+    if require_owner and any(not known(issue["owner"]) for issue in groups.values()):
+        raise PlannerInputError("--require-owner: a proposed issue has no owner. Provide matching routing or owned workload evidence.")
     summaries = {a["id"]: a for a in legacy["actions"]}
     for issue in selected:
         issue["finding_refs"] = sorted(issue["finding_refs"])
@@ -262,7 +283,8 @@ def build_plan(report, destination, *, routing=None, minimum_priority="P3", cap=
     if history is not None:
         notes, skipped = verified_notes(report, destination, current_ids=current_ids, **history)
     slots = cap - len(selected)
-    return {"schema": REVIEW, "destination": destination, "as_of": legacy["as_of"],
+    return {"schema": DIAGNOSTIC_REVIEW if preview_only else REVIEW,
+            "urgent_blockers": urgent_blockers, "destination": destination, "as_of": legacy["as_of"],
             "report_sha256": fingerprint(report), "cap": cap, "minimum_priority": minimum_priority,
             "issues": selected, "held_actions": held, "overdue_exceptions": overdue,
             "unmatched_exceptions": sorted(exceptions_by_id),
@@ -292,6 +314,8 @@ def main(argv=None):
     parser.add_argument("--minimum-priority", choices=PRIORITIES, default="P3")
     parser.add_argument("--cap", type=int, default=20)
     parser.add_argument("--routing", type=Path, help="matching --format routing-json output, not policy")
+    parser.add_argument("--preview-only", action="store_true",
+                        help="include urgent holds in a non-deliverable private draft")
     parser.add_argument("--require-owner", action="store_true",
                         help="refuse the draft if any proposed issue lacks an owner")
     parser.add_argument("--exceptions", type=Path)
@@ -325,7 +349,8 @@ def main(argv=None):
                           minimum_priority=args.minimum_priority, cap=args.cap,
                           routing=read_planner_input(args.routing, "--routing") if args.routing else None,
                           exceptions=read_planner_input(args.exceptions, "--exceptions") if args.exceptions else None,
-                          retirement=args.retirement, history=history, require_owner=args.require_owner)
+                          retirement=args.retirement, history=history, require_owner=args.require_owner,
+                          preview_only=args.preview_only)
         stage = "private output"
         path = save_new(name, lambda stream: json.dump(plan, stream, indent=2, allow_nan=False))
     except PlannerInputError as exc:

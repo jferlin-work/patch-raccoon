@@ -27,6 +27,22 @@ No routing file means drafts are prepared locally for the one explicitly chosen 
 The existing scheduled delivery workflow uses its own plan and ignores these limits;
 do not use that workflow expecting these grouped limits to apply.
 
+## What happens when an urgent action can't be routed
+
+The planner exits with an error and does not write a delivery plan when any
+P0 or P1 action is held. The error reports each opaque action ID once with a
+fixed reason, such as missing routing, another destination, the priority filter
+or the issue cap. It never includes account names, digests or destination details
+in that diagnostic. A route for a different destination is not proof that
+someone else received the action, even when that destination is configured.
+For separate destination reviews, first produce and verify separately scoped
+queues; do not filter an unsent urgent action out of a delivery plan.
+
+Use `--preview-only` to inspect a private diagnostic draft despite urgent holds.
+Check `urgent_blockers` against the queue and resolve each gap. This draft uses a
+different schema and cannot be approved or applied. Without urgent holds,
+non-urgent actions can still be held and reported in `held_actions`.
+
 ## Worked routing-to-plan example
 
 Run from a fresh checkout. The example uses synthetic findings and sends nothing.

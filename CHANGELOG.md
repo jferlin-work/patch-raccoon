@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refuse grouped delivery plans that hold P0 or P1 actions; report opaque action IDs and hold reasons, and offer a non-deliverable diagnostic preview.
+
 - Support explicitly approved grouped ticket apply on private GitLab and supported Jira installations. Enterprise deliveries use the opaque reference only, enforce confidentiality before sending, and verify every receipt. No unattended or live setup changes.
 
 - Add configurable owner, team and application tag precedence and private conflict details. Route likely base-image fixes to the image owner for manual review without claiming verified lineage or enabling delivery.
