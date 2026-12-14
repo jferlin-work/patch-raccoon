@@ -37,8 +37,22 @@ def checked_labels(values):
     return sorted(values)
 
 
-def group_summary_lines(dest, issue, actions, *, legacy=False):
-    if legacy or len(actions) <= MAX_GROUP_SUMMARIES:
+def group_display_settings(dest, value):
+    if (not isinstance(value, dict) or set(value) - {"actions", "distinct_findings"}
+            or any(type(v) is not int or not 1 <= v <= 10_000_000 for v in value.values())):
+        raise InputError("Group display thresholds must be integers from 1 through 10,000,000.")
+    if value and (dest["type"] != "github" or dest.get("detail", "reference-only") == "reference-only"):
+        raise InputError("Group display thresholds require elevated private GitHub detail.")
+    return value
+
+
+def group_summary_lines(dest, issue, actions, *, legacy=False, display=None):
+    display = display or {}
+    action_count = len(actions)
+    finding_count = len(set(issue["finding_refs"])) if "distinct_findings" in display else None
+    large = (action_count >= display.get("actions", MAX_GROUP_SUMMARIES + 1)
+             or (finding_count is not None and finding_count >= display["distinct_findings"]))
+    if legacy or (not large and action_count <= MAX_GROUP_SUMMARIES):
         summaries = list(dict.fromkeys(tuple(ticket_detail_lines(dest, action)) for action in actions))
         return [line for summary in summaries[:5] for line in summary] + (
             ["Additional change details remain in the private plan."] if len(summaries) > 5 else [])
@@ -50,9 +64,11 @@ def group_summary_lines(dest, issue, actions, *, legacy=False):
         rank = (action["priority"], -action["evidence"]["findings"], summary)
         summary_ranks[summary] = min(rank, summary_ranks.get(summary, rank))
     summaries = sorted(summary_ranks, key=summary_ranks.get)
-    lines = [f"Grouped actions: {len(actions)}."]
-    if dest["detail"] == "full-evidence":
-        lines.append(f"Distinct input findings across this group: {len(set(issue['finding_refs']))}.")
+    lines = []
+    if large:
+        lines.append(f"Grouped actions: {action_count}.")
+        if dest["detail"] == "full-evidence":
+            lines.append(f"Distinct input findings across this group: {len(set(issue['finding_refs']))}.")
     shown = min(MAX_GROUP_SUMMARIES, len(summaries))
     lines.append(f"Showing {shown} of {len(summaries)} distinct action summaries; full group in the private plan.")
     for i, summary in enumerate(summaries[:shown], 1):
@@ -61,7 +77,7 @@ def group_summary_lines(dest, issue, actions, *, legacy=False):
     return lines
 
 
-def draft(dest, issue, approved_labels, as_of, *, legacy=False):
+def draft(dest, issue, approved_labels, as_of, *, legacy=False, display=None):
     kind = issue["kind"]
     if kind not in KINDS or issue["priority"] not in TIERS:
         raise InputError("Unknown issue kind or priority.")
@@ -127,7 +143,7 @@ def draft(dest, issue, approved_labels, as_of, *, legacy=False):
                 body.append(f"Review owner code: {owner}")
             body.append("Review only; this issue does not grant a risk exception or suppress a finding.")
         if detail:
-            body.extend(group_summary_lines(dest, issue, actions, legacy=legacy))
+            body.extend(group_summary_lines(dest, issue, actions, legacy=legacy, display=display))
     body.append("Use the group reference to find the detailed evidence in the approved private plan.")
     version = fingerprint([body, requested_labels, sorted(ids), issue["finding_refs"]])
     if dest["type"] in OPAQUE_PROVIDERS:
@@ -147,7 +163,8 @@ def require_urgent_coverage(plan):
         raise InputError("Regenerate the ticket plan to verify urgent coverage before approving or applying.")
 
 
-def make_approval(plan, dest, project, selected, labels, *, legacy=False, recovery=False):
+def make_approval(plan, dest, project, selected, labels, *, legacy=False, recovery=False, display=None):
+    display = group_display_settings(dest, {} if display is None else display)
     if dest["type"] not in {"github", *OPAQUE_PROVIDERS} or dest.get("visibility", "confidential") != "confidential":
         raise SetupError("Grouped writes require a confidential issue destination.")
     if dest["type"] in OPAQUE_PROVIDERS and dest.get("detail", "reference-only") != "reference-only":
@@ -170,12 +187,15 @@ def make_approval(plan, dest, project, selected, labels, *, legacy=False, recove
         raise InputError("Select one to 50 issues within the plan cap.")
     labels = checked_labels(labels)
     stamp = time(plan["as_of"], "as_of")
-    writes = [draft(dest, item, labels, stamp, legacy=legacy) for key, item in index.items() if key in selected]
+    writes = [draft(dest, item, labels, stamp, legacy=legacy, display=display) for key, item in index.items() if key in selected]
     membership = [x for item in writes for x in item["action_ids"]]
     if len(membership) != len(set(membership)):
         raise InputError("Selected drafts contain overlapping actions.")
-    return {"schema": APPROVAL, "plan_sha256": fingerprint(plan), "destination": dest,
-            "project_id": integer_id(project), "issue_ids": selected, "approved_labels": labels, "writes": writes}
+    result = {"schema": APPROVAL, "plan_sha256": fingerprint(plan), "destination": dest,
+              "project_id": integer_id(project), "issue_ids": selected, "approved_labels": labels, "writes": writes}
+    if display:
+        result["group_display"] = display
+    return result
 
 
 def verify_approval(plan, dest, approved, sha256, command):
@@ -183,11 +203,12 @@ def verify_approval(plan, dest, approved, sha256, command):
         raise InputError("Approval does not match the exact plan, scope or selection.")
     inputs = (plan, dest, approved["project_id"], approved["issue_ids"], approved["approved_labels"])
     recovery = command in {"reconcile", "receipts"}
-    if approved == make_approval(*inputs, recovery=recovery):
+    display = approved.get("group_display", {})
+    if approved == make_approval(*inputs, recovery=recovery, display=display):
         return
     # Read-only recovery may verify an already approved old body. Apply never
     # changes the user's approved payload, retries it, or skips pending state.
-    if recovery and approved == make_approval(*inputs, legacy=True, recovery=True):
+    if recovery and not display and approved == make_approval(*inputs, legacy=True, recovery=True):
         return
     raise InputError("Approval does not match the current payload. Re-prepare and review before applying.")
 
@@ -347,6 +368,8 @@ def main(argv=None):
     parser.add_argument("--project-id")
     parser.add_argument("--issue", action="append", default=[])
     parser.add_argument("--allow-label", action="append", default=[])
+    parser.add_argument("--large-group-actions", type=int)
+    parser.add_argument("--large-group-findings", type=int)
     parser.add_argument("--item")
     parser.add_argument("--remote")
     parser.add_argument("--comment")
@@ -357,14 +380,16 @@ def main(argv=None):
         plan = private_read(args.plan)
         approval_file = "group-approval-" + field("name", args.approval) + ".json"
         repair = any((args.item, args.remote, args.comment))
+        display = {key: value for key, value in (("actions", args.large_group_actions),
+                   ("distinct_findings", args.large_group_findings)) if value is not None}
         if args.command == "prepare":
             if repair or args.out or args.sha256 != fingerprint(plan):
                 raise InputError("Prepare requires the exact plan SHA and explicit issue selection.")
-            approval = make_approval(plan, dest, args.project_id, args.issue, args.allow_label)
+            approval = make_approval(plan, dest, args.project_id, args.issue, args.allow_label, display=display)
             path = dump(approval_file, approval)
             print(f"Review exact outbound fields: {path}. Approval SHA-256: {fingerprint(approval)}. No provider calls.")
             return 0
-        if (args.project_id or args.issue or args.allow_label or
+        if (args.project_id or args.issue or args.allow_label or display or
                 (repair and args.command != "reconcile") or (args.out and args.command != "receipts") or
                 (args.command == "reconcile" and not (args.item and args.remote)) or
                 (args.command == "receipts" and not args.out)):

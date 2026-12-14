@@ -49,7 +49,16 @@ at most three distinct summaries, ranked by priority and then per-action finding
 count. Summaries are selected from the existing disclosure allowlist. At
 `full-evidence`, the group also shows its distinct input finding count: it is not
 the sum of overlapping per-action counts. The full membership and evidence
-remain in the private plan, with no issue splitting. Reference-only bodies do not
+remain in the private plan, with no issue splitting.
+During `prepare`, `--large-group-actions N` sets the inclusive action
+threshold (default: 4), and `--large-group-findings N` adds an optional inclusive
+threshold for distinct input findings (default: off). Either threshold triggers
+the counted summary layout. Both accept whole numbers from 1 to 10,000,000.
+The three-summary cap applies even if both thresholds are above the measured
+counts. These flags only affect elevated GitHub presentation, never group
+membership or destination privacy. Review the settings and rendered payload in
+the resulting approval; `apply` and recovery use that exact approval and do not
+accept threshold flags. Reference-only bodies do not
 gain any details. Older elevated approvals that would render a different body
 must be re-prepared and explicitly approved before applying. Exact old approvals
 remain valid for read-only reconciliation and receipts; this does not retry a
