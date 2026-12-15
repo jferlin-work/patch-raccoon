@@ -5,7 +5,7 @@
 Supply a locally prepared ECR metadata file to make image ages, lifecycle-policy evidence and matching retention tags visible alongside an Inspector report. Patch Raccoon makes no AWS calls for this feature. These observations neither recommend cleanup nor change a finding’s rank or fix. The separate [reviewed retirement scope](#retirement-review) remains required for retirement candidates.
 
 ```sh
-python3 -m patchqueue --findings inspector.json --kev kev.json \
+patch-raccoon rank --findings inspector.json --kev kev.json \
   --ecr-image-evidence ecr-images.json --format json --output private-report.json
 ```
 
@@ -65,7 +65,7 @@ Synthetic example (`keep*` is illustrative, not a default):
 Use a digest map when a workload names an image index or a mutable tag and the scan identifies a runnable child manifest. Collect registry and runtime observations in your own environment. The ranking process only reads local files.
 
 ```sh
-python3 -m patchqueue --findings private/findings.json \
+patch-raccoon rank --findings private/findings.json \
   --workloads private/workloads.json --digest-map private/digest-map.json \
   --output private/queue.json
 ```
@@ -160,7 +160,7 @@ The following synthetic scope illustrates the format. Replace the example hash w
 
 ```sh
 umask 077
-python3 -m patchqueue --findings-dir private/capture \
+patch-raccoon rank --findings-dir private/capture \
   --workloads private/workloads.json \
   --retirement-scope private/review-scope.json \
   --output private/review.json

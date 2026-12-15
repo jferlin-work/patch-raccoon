@@ -6,11 +6,11 @@ Produce a private draft without calling a provider:
 
 ```sh
 umask 077
-python3 start.py connect --source file --file examples/portable.json \
+patch-raccoon connect --source file --file examples/portable.json \
   --target github:sample-org/review --save review-demo
-python3 start.py run review-demo
+patch-raccoon run review-demo
 # Set RUN to the private/run-* path printed by that command.
-python3 -m contrib.ticket_plan review-demo --only github:sample-org/review \
+patch-raccoon plan review-demo --only github:sample-org/review \
   --queue "$RUN/queue.json" --minimum-priority P2 --cap 10 --out first
 ```
 
@@ -78,13 +78,13 @@ raises this fix to P1. The input has no shared layer hash or build-lineage file.
 ]}
 JSON
 
-  python3 -m patchqueue --findings "$SCAN" --kev "$KEV" --as-of "$AS_OF" \
+  patch-raccoon rank --findings "$SCAN" --kev "$KEV" --as-of "$AS_OF" \
     --format json --output private/queue.json
-  python3 -m patchqueue --findings "$SCAN" --kev "$KEV" --as-of "$AS_OF" \
+  patch-raccoon rank --findings "$SCAN" --kev "$KEV" --as-of "$AS_OF" \
     --routing-policy private/demo-rules.json --format routing-json --output private/routing.json
 
   plan() {
-    python3 -m contrib.ticket_plan urgent-demo --only github:example-org/fictional-review \
+    patch-raccoon plan urgent-demo --only github:example-org/fictional-review \
       --queue private/queue.json --routing private/routing.json "$@"
   }
   status=0
@@ -152,14 +152,14 @@ cat > private/rules-demo.json <<'JSON'
    "issue_type":"Task","destination":"github:sample-org/review"}
 ]}
 JSON
-python3 start.py connect --source file --file examples/inspector.json \
+patch-raccoon connect --source file --file examples/inspector.json \
   --target github:sample-org/review --save routed-demo
 AS_OF=$(cat examples/as-of.txt)
-python3 -m patchqueue --findings examples/inspector.json --as-of "$AS_OF" \
+patch-raccoon rank --findings examples/inspector.json --as-of "$AS_OF" \
   --format json --output private/routed-queue.json
-python3 -m patchqueue --findings examples/inspector.json --as-of "$AS_OF" \
+patch-raccoon rank --findings examples/inspector.json --as-of "$AS_OF" \
   --routing-policy private/rules-demo.json --format routing-json --output private/routed-preview.json
-python3 -m contrib.ticket_plan routed-demo --only github:sample-org/review \
+patch-raccoon plan routed-demo --only github:sample-org/review \
   --queue private/routed-queue.json --routing private/routed-preview.json \
   --require-owner --out routed-demo
 ```

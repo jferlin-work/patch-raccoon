@@ -11,7 +11,7 @@ For more than one account or region, use [verified capture indexes](#multiple-ac
 Already have a file? Use the [local walkthrough](README.md#use-your-first-export). For a new Inspector capture, first print an offline plan:
 
 ```sh
-python3 start.py aws
+patch-raccoon aws
 ```
 
 1. Choose an existing AWS CLI v2 IAM Identity Center **role profile** with read-only Inspector access. Use a private workstation that you control. The collecting role needs `inspector2:ListFindings`. Your administrator controls what else that role permits. Refresh an expired session yourself with `aws sso login --profile "$PROFILE"`. [AWS CLI SSO profiles](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html)
@@ -19,7 +19,7 @@ python3 start.py aws
 3. Set the four shell variables below to your own verified selections on that workstation. Only `--run` starts collection. Add `--workloads path/to/workloads.json` if you already have a local inventory.
 
 ```sh
-python3 start.py aws --run --profile "$PROFILE" --region "$REGION" \
+patch-raccoon aws --run --profile "$PROFILE" --region "$REGION" \
   --account "$ACCOUNT" --expect-total "$EXPECTED_TOTAL"
 ```
 
@@ -27,7 +27,7 @@ The live path checks the named profile's local SSO role setting through the AWS 
 
 Open the printed `private/run-…/brief.txt` on your workstation. A successful AWS run also retains its verified `capture/` next to the brief for offline replay. Keep the working directory and its storage private. On POSIX the new run directory is mode 0700 and its files are 0600. On Windows use a user-private directory with restrictive ACLs. Interrupted processes can leave temporary `.start-*` staging directories. Remove them only after collection has stopped.
 
-For an unsupported local file, check the [input formats](inputs.md) and supply a complete export. For detailed validation errors, keep native CLI stderr private as well. For example, in a private shell with `umask 077` and an existing `private/` directory, run `python3 -m patchqueue --findings "$FILE" --format brief --output private/debug-brief.txt 2>private/rank-error.txt`. Add the same inventory if supplied. A missing inventory leaves deployment unconfirmed unless the source has its own deployment evidence. Inventory or image use alone cannot prove that a particular package executed.
+For an unsupported local file, check the [input formats](inputs.md) and supply a complete export. For detailed validation errors, keep native CLI stderr private as well. For example, in a private shell with `umask 077` and an existing `private/` directory, run `patch-raccoon rank --findings "$FILE" --format brief --output private/debug-brief.txt 2>private/rank-error.txt`. Add the same inventory if supplied. A missing inventory leaves deployment unconfirmed unless the source has its own deployment evidence. Inventory or image use alone cannot prove that a particular package executed.
 
 The commands below use the advanced collector for operators supplying their own filter file and credential chain.
 
@@ -58,10 +58,10 @@ umask 077
 : "${AWS_REGION:?set the collection region}"
 : "${EXPECTED_TOTAL:?set the independently verified count}"
 RUN="private/runs/$(date -u +%Y%m%dT%H%M%SZ)"
-python3 -m contrib.collect_inspector \
+patch-raccoon collect \
   --region "$AWS_REGION" --filters private/filters.json \
   --expect-total "$EXPECTED_TOTAL" --destination "$RUN"
-python3 -m patchqueue --findings-dir "$RUN" --expect-total "$EXPECTED_TOTAL" \
+patch-raccoon rank --findings-dir "$RUN" --expect-total "$EXPECTED_TOTAL" \
   --output "$RUN.queue.json"
 ```
 
@@ -134,7 +134,7 @@ cat > "private/$REPO-filters.json" <<JSON
 }
 JSON
 : "${EXPECTED_TOTAL:?set the independently verified repository count}"
-AWS_PROFILE="$PROFILE" python3 -m contrib.collect_inspector --region "$AWS_REGION" \
+AWS_PROFILE="$PROFILE" patch-raccoon collect --region "$AWS_REGION" \
   --filters "private/$REPO-filters.json" --expect-total "$EXPECTED_TOTAL" \
   --destination "private/runs/$REPO-$(date -u +%Y%m%dT%H%M%SZ)"
 ```
@@ -199,11 +199,11 @@ For each approved scope, save this filter shape in a private file using the targ
 }
 ```
 
-From the source checkout, after setting the approved values and creating a private batch directory:
+After setting the approved values and creating a private batch directory:
 
 ```sh
 umask 077
-python3 -m contrib.collect_inspector \
+patch-raccoon collect \
   --profile "$PROFILE" --region "$REGION" --filters "$PRIVATE_FILTERS" \
   --expect-total "$INDEPENDENT_TOTAL" --destination "$PRIVATE_BATCH/member-east"
 ```
@@ -245,7 +245,7 @@ An account can appear once per region. A capture directory cannot be reused for 
 ### Verify the batch and read the receipt
 
 ```sh
-python3 -m contrib.capture_index --index "$PRIVATE_BATCH/index.json" \
+patch-raccoon fleet index --index "$PRIVATE_BATCH/index.json" \
   --output "$PRIVATE_BATCH/verified-scopes.json"
 ```
 
@@ -268,7 +268,7 @@ For grouped impact and cross-environment evidence, use the [private fleet rollup
 The fleet rollup reads a native [Inspector capture index](#multiple-accounts-and-regions). It does not accept an already-generated JSON report as proof of completeness. It verifies each requested scope and builds its diagnostic projection from that same local read. No cloud or ticket endpoint is contacted.
 
 ```sh
-python3 -m contrib.fleet_rollup --index /private/captures/index.json \
+patch-raccoon fleet rollup --index /private/captures/index.json \
   --group-by account --as-of 2099-04-01T12:00:00Z --output /private/reports/fleet.json
 ```
 

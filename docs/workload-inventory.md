@@ -7,10 +7,10 @@ An ECR finding identifies an image, not where it runs. Match runtime observation
 | ECS task descriptions | [Convert existing exports](#convert-existing-describetasks-exports-offline) or [capture one approved cluster](#capture-one-cluster-with-the-aws-cli). |
 | Kubernetes Pods, including EKS | [Convert an existing Pod list](#convert-an-existing-pod-list-offline) or [capture one approved namespace](#capture-pods-in-one-approved-namespace). |
 
-Use Python 3.11+ from a source checkout. Record the UTC observation time during collection; don't substitute file modification time or replay time. Keep raw inputs and generated inventory private. After conversion pass that inventory to the ranker, using a new private output path:
+Use the installed `patch-raccoon` command in a private working directory. Record the UTC observation time during collection; don't substitute file modification time or replay time. Keep raw inputs and generated inventory private. After conversion pass that inventory to the ranker, using a new private output path:
 
 ```sh
-python3 -m patchqueue --findings private/findings.json \
+patch-raccoon rank --findings private/findings.json \
   --workloads private/workloads.json --output private/queue.json
 ```
 
@@ -23,7 +23,7 @@ ECS works for tasks on Fargate or EC2 and for cross-account registry pulls. It d
 Pass complete responses from one collection window, using its start time for multiple batches.
 
 ```sh
-python3 -m contrib.ecs_inventory \
+patch-raccoon convert ecs \
   --observed-at "$(cat private/capture/observed-at.txt)" \
   --listed-tasks private/capture/listed.json \
   --output private/workloads.json private/capture/describe-*.json
@@ -105,7 +105,7 @@ In `example:7 (2), example:8 (1), revision unreported (1)`, four running tasks s
 Supply the complete v1 Pod list, not a table, Watch event stream or partial page. The converter sees only the Pods supplied. It cannot verify the scope your identity could read or whether the cluster label is correct. It writes workload rows only to the destination, and prints aggregate counts.
 
 ```sh
-python3 -m contrib.kube_inventory private/capture/pods.json \
+patch-raccoon convert kubernetes private/capture/pods.json \
   --cluster review-cluster --observed-at "$(cat private/capture/observed-at.txt)" \
   --output private/workloads.json
 ```
@@ -122,7 +122,7 @@ Use an [approved Pod reader](#kubernetes-one-namespace-first), the intended kube
   capture_dir=$(mktemp -d private/kube.XXXXXXXX)
   date -u +%Y-%m-%dT%H:%M:%SZ > "$capture_dir/observed-at.txt"
   kubectl --context review-context -n "${NAMESPACE:?set an approved namespace}" get pods -o json > "$capture_dir/pods.json"
-  python3 -m contrib.kube_inventory "$capture_dir/pods.json" \
+  patch-raccoon convert kubernetes "$capture_dir/pods.json" \
     --cluster review-cluster --observed-at "$(cat "$capture_dir/observed-at.txt")" \
     --output "$capture_dir/workloads.json"
   printf 'Inventory saved to %s\n' "$capture_dir/workloads.json"

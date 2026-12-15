@@ -7,10 +7,13 @@ Which package should we change, where does it run, and how will we know the fix 
 ```sh
 git clone https://github.com/jferlin-work/patch-raccoon.git
 cd patch-raccoon
-python3 start.py
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+patch-raccoon demo
 ```
 
-Look for **Act now (P0)**. The same fictional service needs two different responses: review a library update and investigate a second library with no reported fix. No accounts, cloud calls or ticket writes.
+The commands above use a POSIX shell. Want to try it without installing? From the checkout run `python3 start.py`. Look for **Act now (P0)**. The same fictional service needs two different responses: review a library update and investigate a second library with no reported fix. The demo needs no account and makes no cloud or ticket calls. If build tools are not installed, pip may fetch them; see the [offline wheel build](docs/inputs.md#build-and-install-locally).
 
 **[Walkthrough: from a scan to an owner handoff](docs/README.md)** · [Skip to your first export](docs/README.md#use-your-first-export)
 

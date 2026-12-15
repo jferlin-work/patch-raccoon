@@ -37,7 +37,7 @@ Brief and text use the whole ranked queue. Private Markdown and `summary-csv` fi
 ```sh
 umask 077
 mkdir -p private
-python3 -m patchqueue --findings examples/inspector.json --workloads examples/workloads.json \
+patch-raccoon rank --findings examples/inspector.json --workloads examples/workloads.json \
   --as-of "$(cat examples/as-of.txt)" --kev examples/kev.json --format summary-csv --output private/summary.csv
 ```
 
@@ -197,9 +197,9 @@ For a shared change, the heading gives the overall priority. Markdown’s scope 
 To send a smaller private handoff, export one exact owner or change target at a time:
 
 ```sh
-python3 -m patchqueue --findings private/findings.json --workloads private/workloads.json \
+patch-raccoon rank --findings private/findings.json --workloads private/workloads.json \
   --format csv --handoff-owner 'example-platform' --output private/out/platform.csv
-python3 -m patchqueue --findings private/findings.json --workloads private/workloads.json \
+patch-raccoon rank --findings private/findings.json --workloads private/workloads.json \
   --format markdown --handoff-target 'example/base-image' --output private/out/base-image.md
 ```
 
@@ -214,7 +214,7 @@ A blank workload is not a zero count or proof of safety. Check its status and ne
 ## Aggregate-only JSON Lines
 
 ```sh
-python3 -m patchqueue --demo --format metrics-jsonl
+patch-raccoon rank --demo --format metrics-jsonl
 ```
 
 The CLI emits one newline-terminated JSON object per run with `schema: "patch-raccoon.metrics.v1"`. The record contains an ISO UTC `as_of` timestamp and nonnegative aggregate counts.

@@ -1,16 +1,15 @@
 # Walkthrough: from a scan to an owner handoff
 
-Start at the root of a [source checkout](../README.md#try-it) with Python 3.11+.
+Install `patch-raccoon` using the [README](../README.md#try-it) and start in the checkout so the example files are at the paths shown.
 All commands on this page use fictional inputs, write locally or print to the terminal,
 and need no credentials. Use a private working directory even for practice.
-The installed wheel lacks `start.py` and `contrib`; its demo is `patch-raccoon --demo --top 2`.
 
 ## See what changes your decision
 
-Already ran `python3 start.py`? Keep that output. Otherwise run it now.
+Already ran `patch-raccoon demo`? Keep that output. Otherwise run it now.
 
 ```sh
-python3 start.py
+patch-raccoon demo
 ```
 
 Find **Showing 2 of 28 proposed changes**, then the two **Act now (P0)** cards for `web-prod`.
@@ -27,7 +26,7 @@ The second finding ranks **24th in the severity-first comparison**. The supplied
 Try a smaller case: one image, one library. This command writes only a brief.
 
 ```sh
-python3 start.py local examples/portable.json
+patch-raccoon local examples/portable.json
 ```
 
 Open the **exact** `private/run-…/brief.txt` path printed. Look for:
@@ -47,9 +46,9 @@ umask 077
 mkdir -p private
 trial=$(mktemp -d private/walkthrough.XXXXXXXX)
 as_of=$(cat examples/as-of.txt)
-python3 -m patchqueue --findings examples/portable.json --as-of "$as_of" \
+patch-raccoon rank --findings examples/portable.json --as-of "$as_of" \
   --format brief --output "$trial/before.txt"
-python3 -m patchqueue --findings examples/portable.json --as-of "$as_of" \
+patch-raccoon rank --findings examples/portable.json --as-of "$as_of" \
   --workloads examples/workloads.json --format brief --output "$trial/after.txt"
 grep -E 'image patches:|Where:|Change target:' "$trial"/before.txt "$trial"/after.txt
 ```
@@ -63,9 +62,9 @@ For real inputs use **fresh observations**, never the example clock. Add `--work
 Optional: save once under an unused name. Repeat **only the last command** to get a new report. This separate example goes back to the original export without inventory.
 
 ```sh
-python3 start.py connect --source file --file examples/portable.json \
+patch-raccoon connect --source file --file examples/portable.json \
   --destination none --save first-review
-python3 start.py run first-review
+patch-raccoon run first-review
 ```
 
 Match the brief's action ID to `queue[].id` in the adjacent `queue.json`. Read `evidence[].advisory` and the reported path. Compare files **within this run**: a changed target can change the ID. [Setup options and read-only checks](setup.md#save-and-reuse-a-setup)
@@ -85,7 +84,7 @@ python3 -S -m unittest discover -s tests -p test_weekly.py -k guided_two_preview
 In the same shell, prepare a private Markdown file for the fictional `shop` owner from the **after** run's inputs:
 
 ```sh
-python3 -m patchqueue --findings examples/portable.json --as-of "$as_of" \
+patch-raccoon rank --findings examples/portable.json --as-of "$as_of" \
   --workloads examples/workloads.json --format markdown \
   --handoff-owner shop --output "$trial/shop.md"
 cat "$trial/shop.md"

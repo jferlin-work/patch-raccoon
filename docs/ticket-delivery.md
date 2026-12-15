@@ -13,27 +13,27 @@ A setup pairs one findings source and an optional team policy with **zero or mor
 Use the wizard, copy the [fictional setup template](../examples/setups/team.json) to a new `private/NAME.json`, or generate the same structure with flags. Remove destinations you do not use. An empty `destinations` list runs locally. Existing single-`destination` setups continue to work.
 
 ```sh
-python3 start.py connect --source file --file examples/portable.json \
+patch-raccoon connect --source file --file examples/portable.json \
   --target github:sample-org/review --target gitlab:sample-group/tools/review \
   --target 'jira:sample-team.atlassian.net/DEMO/10001;security_level_id=10021' --save team
-python3 start.py run team
+patch-raccoon run team
 ```
 
 The run directory holds the detailed `draft.md` and the smaller `tickets.json` used for delivery. Set `RUN` to that directory. **Preview only**:
 
 ```sh
-python3 start.py tickets team --run-dir "$RUN"
+patch-raccoon tickets team --run-dir "$RUN"
 ```
 
 **Writes to a tracker.** Stop here unless the audience, payload and destination are approved. First verify the [writer identity](#bring-an-approved-issue-identity) and [persistent ledger](#retries-and-ambiguous-outcomes). For individual tickets, send only that reviewed run to the chosen destination:
 
 ```sh
-python3 start.py tickets team --run-dir "$RUN" --only github:sample-org/review --apply
+patch-raccoon tickets team --run-dir "$RUN" --only github:sample-org/review --apply
 ```
 
-Alternatively, for separately approved future runs, `python3 start.py run team --sync-to github:sample-org/review --sync-to gitlab:sample-group/tools/review` generates and sends a **new** plan. This is not a preview or a retry. These options do not enforce grouped limits.
+Alternatively, for separately approved future runs, `patch-raccoon run team --sync-to github:sample-org/review --sync-to gitlab:sample-group/tools/review` generates and sends a **new** plan. This is not a preview or a retry. These options do not enforce grouped limits.
 
-To deliver to **all configured destinations** in your scheduled workflow, use `python3 start.py run team --sync-tickets`. The same flags work with the existing AWS collection or offline capture options. Configure the job to run from the same directory with the same persistent state. Run directories and plans stay available when a destination fails. Delivery returns nonzero for a partial failure, continues to the other destinations and can replay just the failed target.
+To deliver to **all configured destinations** in your scheduled workflow, use `patch-raccoon run team --sync-tickets`. The same flags work with the existing AWS collection or offline capture options. Configure the job to run from the same directory with the same persistent state. Run directories and plans stay available when a destination fails. Delivery returns nonzero for a partial failure, continues to the other destinations and can replay just the failed target.
 
 ## What is sent
 
@@ -61,7 +61,7 @@ The first observation creates an issue. A changed observation adds a comment or 
 
 Use lowercase DNS hosts without scheme, port, user info or path in self-managed targets. The instance must serve its issue API at the HTTPS origin root, use a certificate trusted by the local runtime, and not require a redirect or proxy for this path. Put the single PAT in an owner-only POSIX file named `HOST.token` under the absolute directory set by `PATCH_RACCOON_GITLAB_TOKEN_DIR` or `PATCH_RACCOON_JIRA_TOKEN_DIR`. Do not paste tokens into a target or CLI argument. The self-managed transports reject redirects and symlinked token files. Public Cloud transport configuration is unchanged.
 
-Run `python3 start.py connect --config team --check destination` to explicitly check selected credentials and project read access. Jira also starts **each apply or reconciliation invocation** with an unauthenticated `GET /rest/api/2/serverInfo`: reported edition and base URL must agree with your configured HTTPS host before any authenticated request. An ambiguous result stops the operation; the client does not try another host. Connectivity checks do not certify issue creation permissions or the actual audience. Offline setup, report and preview do not contact destinations.
+Run `patch-raccoon connect --config team --check destination` to explicitly check selected credentials and project read access. Jira also starts **each apply or reconciliation invocation** with an unauthenticated `GET /rest/api/2/serverInfo`: reported edition and base URL must agree with your configured HTTPS host before any authenticated request. An ambiguous result stops the operation; the client does not try another host. Connectivity checks do not certify issue creation permissions or the actual audience. Offline setup, report and preview do not contact destinations.
 
 Confidential delivery requires exact private project metadata and enabled issues for GitHub and GitLab. GitHub uses repository privacy; GitLab also submits `confidential=true` and verifies it before accepting a created issue or adding a note. For Jira, approve the issue security level in your project, record that ID as `security_level_id`, and grant the delivery identity permission to set it. Jira delivery requires an authenticated project read, denial of anonymous project access, and the exact configured level in `GET project/KEY/securitylevel`. Create requests explicitly set that level; receipts and existing issue reads must confirm it before further writes. An opaque reference is defense in depth, not permission to write to an unknown or public audience. Missing or unverified capability stops the default write; it does not fall back to public. A receipt with changed or missing confidentiality remains pending and must not be resent automatically. Jira setups without a level remain usable for offline previews. The checks cannot audit all tenant roles, future sharing changes or site administrator access. Some Jira projects need additional required fields or screen configuration; a failed creation is not assumed successful.
 
@@ -76,7 +76,7 @@ Keep and back up `private/ticket-state/` on a persistent local filesystem. Each 
 After checking the destination privately for the reference in the failure message, supply the issue number, GitLab project-local IID or Jira issue key. For an uncertain comment, also supply its provider comment ID. The writer checks the issue scope, reference and the unique receipt before acknowledging it locally.
 
 ```sh
-python3 start.py tickets team --run-dir "$RUN" --only "$TARGET" \
+patch-raccoon tickets team --run-dir "$RUN" --only "$TARGET" \
   --reconcile "$REFERENCE" --issue "$ISSUE"
 # For a comment, add: --comment "$COMMENT_ID"
 ```
@@ -101,7 +101,7 @@ counts, and compute the canonical hash of the parsed plan with `contrib.ticket_l
 Use owner-only files and an independently verified numeric project or repository ID. Plans created before urgent coverage was checked must be regenerated before approval or apply. Keep original plans and approvals for read-only receipt export or reconciliation.
 
 ```sh
-python3 -m contrib.group_ticket_apply prepare team --only github:example/review \
+patch-raccoon deliver prepare team --only github:example/review \
   --plan private/ticket-review-first.json --sha256 REVIEWED_PLAN_SHA \
   --issue 0123456789abcdef0123 --project-id 123 --approval first
 ```
@@ -114,7 +114,7 @@ Review the exact outbound payload in `private/group-approval-first.json` and use
 printed approval digest to opt in:
 
 ```sh
-python3 -m contrib.group_ticket_apply apply team --only github:example/review \
+patch-raccoon deliver apply team --only github:example/review \
   --plan private/ticket-review-first.json --sha256 REVIEWED_APPROVAL_SHA --approval first
 ```
 

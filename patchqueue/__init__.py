@@ -1,6 +1,6 @@
 """Offline package vulnerability remediation triage."""
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 from .api import diagnose
 from .inputs import InputError
