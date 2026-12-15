@@ -88,7 +88,7 @@ def verified_notes(report, destination, *, previous, prior_plan, receipts, proje
         seen_deliveries.add(row["delivery"])
         issue = issues[key]
         ids = issue["action_ids"]
-        if not ids or not set(ids) <= old["actions"].keys() or issue["kind"] == "retirement":
+        if not ids or not set(ids) <= old["actions"].keys() or issue["kind"] in {"retirement", "verify_base_image"}:
             raise InputError("Only prior active finding actions support lifecycle notes.")
         refs = sorted({ref for action in ids for ref in old["actions"][action]})
         if not refs or refs != issue["finding_refs"]:

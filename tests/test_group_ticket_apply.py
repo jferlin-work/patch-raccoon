@@ -91,6 +91,94 @@ class GroupApplyTests(unittest.TestCase):
         calls = self.remote / "calls"
         return [row for line in calls.read_text().splitlines() if (row := json.loads(line))[1] == "POST"] if calls.exists() else []
 
+    def verification_plan(self, dest):
+        from patchqueue.history import TIERS
+
+        plan = self.fixture("base-review", dest)
+        issue, = plan["issues"]
+        plan["verify_base_image_opt_in"] = True
+        issue.update(kind="verify_base_image", basis="verify_base_image", action="VERIFY_BASE_IMAGE",
+                     lineage_verified=False, review_only=True, priority=TIERS[0])
+        issue["route"]["labels"] = ["auto-patch"]
+        issue["actions"] = issue["actions"][:1]
+        issue["action_ids"] = issue["action_ids"][:1]
+        for action in issue["actions"]:
+            action.update(action="PATCH", priority=TIERS[0])
+        self.write("base-review.json", plan)
+        return plan
+
+    def test_urgent_base_verification_does_not_claim_fix_or_export_remediation_receipt(self):
+        dest = DEST | {"detail": "full-evidence"}
+        self.config(dest)
+        plan = self.verification_plan(dest)
+        self.prepare("base-review", dest=dest)
+        approved = json.loads((self.private / "group-approval-base-review-approval.json").read_bytes())
+        write, = approved["writes"]
+        self.assertTrue(write["title"].startswith("Verify base image"))
+        self.assertIn("Build lineage is unverified", write["body"])
+        self.assertNotIn("Candidate fix", write["body"])
+        self.assertNotIn("rebuild", write["body"].lower())
+        self.assertEqual(write["labels"], [])
+        self.assertEqual(json.loads(self.call("apply", name="base-review", dest=dest).stdout), {"created": 1})
+        self.assertEqual(json.loads(self.call("apply", name="base-review", dest=dest).stdout), {"unchanged": 1})
+        self.call("receipts", "--out", "base-review", name="base-review", dest=dest)
+        receipts = json.loads((self.private / "group-receipts-base-review.json").read_bytes())
+        self.assertEqual(receipts["tickets"], [])
+        issue, = plan["issues"]
+        del plan["verify_base_image_opt_in"], issue["lineage_verified"], issue["review_only"]
+        issue.update(kind="change", basis="change_target", action="PATCH")
+        issue["route"]["labels"] = []
+        self.write("intent-conflict.json", plan)
+        self.prepare("intent-conflict", dest=dest)
+        denied = self.call("apply", name="intent-conflict", dest=dest, expected=2)
+        self.assertIn("different review or remediation intent", denied.stderr)
+        self.assertEqual(len(self.posts()), 1)
+        issue["id"] = "f" * 20
+        self.write("separate-fix.json", plan)
+        self.prepare("separate-fix", dest=dest)
+        # The common mock permits only one issue per destination; this step
+        # explicitly permits a second issue and leaves the first untouched.
+        client = Path(self.env["PATH"]) / "gh"
+        client.write_text(client.read_text().replace(
+            'else "1"', 'else "2"').replace('assert not state["issues"]', 'assert key not in state["issues"]')
+            .replace('"number":1', '"number":2').replace('number=1', 'number=2'))
+        self.assertEqual(json.loads(self.call("apply", name="separate-fix", dest=dest).stdout), {"created": 1})
+        # Once actual remediation is tracked, do not post redundant verification.
+        redundant = self.call("apply", name="base-review", dest=dest, expected=2)
+        self.assertIn("already tracked by another issue", redundant.stderr)
+        self.assertEqual(len(self.posts()), 2)
+
+    def test_base_verification_requires_explicit_unverified_urgent_evidence(self):
+        from copy import deepcopy
+        from contrib.group_ticket_apply import make_approval
+        from patchqueue.history import TIERS
+        from patchqueue.inputs import InputError
+
+        plan = self.verification_plan(DEST)
+        issue, = plan["issues"]
+        for overrides in ({"lineage_verified": True}, {"action": "PATCH"}, {"basis": "change_target"},
+                          {"kind": "change"}, {"priority": TIERS[-1]}, {"review_only": False}):
+            invalid = deepcopy(plan)
+            invalid["issues"][0].update(overrides)
+            with self.assertRaises(InputError):
+                make_approval(invalid, DEST, "101", [issue["id"]], [])
+
+        del plan["verify_base_image_opt_in"]
+        with self.assertRaisesRegex(InputError, "explicitly opted-in"):
+            make_approval(plan, DEST, "101", [issue["id"]], [])
+
+    def test_enterprise_base_verification_payload_stays_opaque(self):
+        from contrib.group_ticket_apply import make_approval
+
+        dest = {"type": "gitlab", "repo": "group/review"}
+        plan = self.verification_plan(dest)
+        issue, = plan["issues"]
+        write, = make_approval(plan, dest, "101", [issue["id"]], [])["writes"]
+        self.assertEqual(write["body"], write["marker"])
+        self.assertRegex(write["body"], r"^Patch Raccoon reference: [0-9a-f]{24}$")
+        self.assertNotIn("Verify base image", write["title"])
+        self.assertEqual(write["labels"], [])
+
     def large_fixture(self, dest):
         plan = self.fixture("large", dest)
         issue = plan["issues"][0]

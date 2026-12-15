@@ -452,6 +452,11 @@ def print_work_summary(report, groups, has_inventory, patches, stream, *, markdo
                   file=stream)
     if categories.get("inferred_image_patch"):
         print("For inferred matches, verify the running image digest.", file=stream)
+    unmatched = categories.get("unmatched_image_review", 0)
+    if unmatched and unmatched >= max(categories.values()):
+        print("Next for unmatched images: supply a reviewed retirement scope and fresh evidence for the same image digest. "
+              "A missing workload match is not a reason to delete an image.", file=stream)
+
     if patches:
         patch = patches[0]
         match = "platform-inferred; verify the running digest" if patch["row_type"] == "platform_inferred_patch" else "observed"

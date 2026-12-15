@@ -286,6 +286,9 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(item["status"], "conflict")
         self.assertIsNone(item["route"])
         self.assertIn("scope_owner_conflict", item["review_reasons"])
+        self.assertEqual([entry["scope_number"] for entry in item["owner_conflicts"]], [1, 2])
+        self.assertEqual({v["value"] for entry in item["owner_conflicts"] for v in entry["mapped_values"]},
+                         {"owner_code", "other_code"})
         values = [tag for scope in item["scopes"]
                   for tag in scope["owner_tag_resolution"]["scope_owner_values"]]
         self.assertEqual({(tag["key"], tag["value"], tag["mapped_owner"]) for tag in values},
@@ -314,11 +317,27 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(candidate["status"], "review_required")
         self.assertFalse(candidate["lineage_verified"])
         self.assertEqual(candidate["owner"], "fallback")
-        self.assertNotIn("likely_base_image", [item["fix_kind"] for item in
-                         route_file(self.write(trivy_path, dict(trivy, Metadata={})))])
+        unbound = route_file(self.write(trivy_path, dict(trivy, Metadata={})))
+        self.assertTrue(all(item["fix_kind"] == "unclassified" and
+                            item["unclassified_reasons"] == ["artifact_identity_unverified"] for item in unbound))
         portable = Path(__file__).resolve().parents[1] / "examples" / "portable.json"
         candidate, = route_file(portable)
         self.assertEqual(candidate["fix_kind"], "likely_base_image")
+        source = json.loads(portable.read_bytes())
+        pkg = source["findings"][0]["package"]
+        for manager in ("RPM", "deb", "dpkg", "APK", "unknown", "NPM"):
+            with self.subTest(manager=manager):
+                pkg.update(manager=manager, evidence_kind="unknown")
+                item, = route_file(self.write(self.root / "portable.json", source))
+                if manager in {"RPM", "deb", "dpkg"}:
+                    self.assertEqual(item["fix_kind"], "likely_base_image")
+                    self.assertEqual(item["status"], "review_required")
+                else:
+                    self.assertEqual(item["fix_kind"], "unclassified")
+                    self.assertEqual(item["unclassified_reasons"], [
+                        "language_package_evidence_not_confirmed" if manager == "NPM"
+                        else "os_package_origin_not_established",
+                    ])
 
     def test_base_build_retirement_and_bundle_are_distinct_existing_decisions(self):
         base = finding(1, BASE, kind=ECR, manager="OS", package="sample-os")

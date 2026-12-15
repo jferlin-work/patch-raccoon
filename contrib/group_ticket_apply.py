@@ -25,7 +25,7 @@ ID = re.compile("[0-9a-f]{20}")
 LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,47}")
 SLA = {"unconfigured", "past limit", "none confirmed overdue"}
 KINDS = {"change": "Review remediation", "retirement": "Review artifact retirement",
-         "exception": "Review patch exception"}
+         "exception": "Review patch exception", "verify_base_image": "Verify base image"}
 MAX_WRITES = 50
 MAX_GROUP_SUMMARIES = 3
 
@@ -95,6 +95,16 @@ def draft(dest, issue, approved_labels, as_of, *, legacy=False, display=None):
     ) or min(a["priority"] for a in actions) != issue["priority"]):
         raise InputError("Underlying actions do not agree with selected draft.")
 
+    verify_base = kind == "verify_base_image"
+    if verify_base and (legacy or issue.get("basis") != kind or issue.get("action") != "VERIFY_BASE_IMAGE"
+                        or issue.get("lineage_verified") is not False or issue.get("review_only") is not True
+                        or issue.get("exception") is not None or len(actions) != 1
+                        or any(a["action"] != "PATCH" or a["priority"] not in TIERS[:2] for a in actions)):
+        raise InputError("Base image verification requires urgent PATCH evidence and explicitly unverified lineage.")
+    if not verify_base and (issue.get("basis") == "verify_base_image" or issue.get("action") == "VERIFY_BASE_IMAGE"
+                            or "lineage_verified" in issue or "review_only" in issue):
+        raise InputError("Base image verification evidence cannot be delivered as remediation.")
+
     route = issue["route"]
     if not route or not known(issue["owner"]) or issue.get("owner_source") not in REVIEWED_OWNER_SOURCES:
         raise SetupError("Grouped writes require a resolved, non-default owner and exact routing rule.")
@@ -102,13 +112,18 @@ def draft(dest, issue, approved_labels, as_of, *, legacy=False, display=None):
             target_name(dest), target_spec(dest), target_spec(dest).partition(";")[0]}):
         raise InputError("Issue route does not match the approved destination.")
     requested_labels = checked_labels(route["labels"])
+    if verify_base:
+        requested_labels = []  # Verification never emits labels that could trigger remediation automation.
     if set(requested_labels) - set(approved_labels):
         raise InputError("Required route label was not explicitly approved.")
     key = issue["id"]
     marker = "Patch Raccoon reference: group-" + key
     body = [marker, f"Priority: {issue['priority']}"]
     detail = dest.get("detail", "reference-only") != "reference-only"
-    if kind == "retirement":
+    if verify_base:
+        body.extend(("Verify which base image and build supplied the reported package.",
+                     "Build lineage is unverified. This is a verification request only."))
+    elif kind == "retirement":
         body.append("Review consumers, rollback and retention. This issue does not authorize deletion.")
         if detail:
             for field_, display in (("last_pushed", "Last push"), ("last_recorded_pull", "Last recorded pull")):
@@ -146,14 +161,15 @@ def draft(dest, issue, approved_labels, as_of, *, legacy=False, display=None):
             body.extend(group_summary_lines(dest, issue, actions, legacy=legacy, display=display))
     body.append("Use the group reference to find the detailed evidence in the approved private plan.")
     version = fingerprint([body, requested_labels, sorted(ids), issue["finding_refs"]])
+    intent = {"verify_base_image": True} if verify_base else {}
     if dest["type"] in OPAQUE_PROVIDERS:
         if requested_labels:
             raise SetupError("GitLab and Jira group writes do not send labels. Remove route labels to use opaque delivery.")
         ref = fingerprint(["group", key])[:24]
         return {"id": key, "marker": "Patch Raccoon reference: " + ref, "title": opaque_title(ref),
-                "version": version, "labels": [], "action_ids": ids, "body": "Patch Raccoon reference: " + ref}
+                "version": version, "labels": [], "action_ids": ids, "body": "Patch Raccoon reference: " + ref, **intent}
     return {"id": key, "marker": marker, "title": f"{KINDS[kind]} · group-{key}", "version": version,
-            "labels": requested_labels, "action_ids": ids, "body": "\n".join([*body, "Observation: " + version])}
+            "labels": requested_labels, "action_ids": ids, "body": "\n".join([*body, "Observation: " + version]), **intent}
 
 
 def require_urgent_coverage(plan):
@@ -181,6 +197,8 @@ def make_approval(plan, dest, project, selected, labels, *, legacy=False, recove
         key = item["id"]
         if not ID.fullmatch(key) or key in index:
             raise InputError("Invalid or duplicate group identifier.")
+        if item["kind"] == "verify_base_image" and plan.get("verify_base_image_opt_in") is not True:
+            raise InputError("Base image verification requires an explicitly opted-in ticket plan.")
         index[key] = item
     if (not 1 <= len(selected) <= MAX_WRITES or len(set(selected)) != len(selected)
             or not set(selected) <= index.keys()):
@@ -218,6 +236,7 @@ def state(db):
         plan TEXT, id TEXT, remote TEXT NOT NULL, delivery TEXT NOT NULL, accepted_at TEXT NOT NULL,
         PRIMARY KEY (plan, id))""")
     db.execute("CREATE TABLE IF NOT EXISTS grouped_pending (id TEXT PRIMARY KEY, approval TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS verify_base_groups (id TEXT PRIMARY KEY)")
 
 
 def mapping(db, key):
@@ -228,13 +247,27 @@ def group_key(id_):
     return "group/" + id_
 
 
+def membership_key(item, action):
+    return "verify-base/" + action if item.get("verify_base_image") is True else action
+
+
 def reserve(db, items):
     for item in items:
-        if (row := mapping(db, group_key(item["id"]))) and row["pending"]:
+        key = group_key(item["id"])
+        row = mapping(db, key)
+        if row and row["pending"]:
             raise DeliveryError("A selected group has an unresolved prior write. Reconcile first.")
+        verification = db.execute("SELECT 1 FROM verify_base_groups WHERE id=?", (key,)).fetchone()
+        if (verification and item.get("verify_base_image") is not True
+                or row and not verification and item.get("verify_base_image") is True):
+            raise DeliveryError("Group is already bound to a different review or remediation intent.")
         for action in item["action_ids"]:
-            current = db.execute("SELECT group_id FROM grouped_members WHERE action=?", (action,)).fetchone()
-            if mapping(db, action) or (current and current["group_id"] != item["id"]):
+            member = membership_key(item, action)
+            current = db.execute("SELECT group_id FROM grouped_members WHERE action=?", (member,)).fetchone()
+            existing_remediation = member != action and db.execute(
+                "SELECT 1 FROM grouped_members WHERE action=?", (action,)).fetchone()
+            if (mapping(db, action) or existing_remediation
+                    or (current and current["group_id"] != item["id"])):
                 raise DeliveryError("A selected action is already tracked by another issue.")
 
 
@@ -257,8 +290,10 @@ def pending(db, item, stamp, approval_hash):
     receipt = uuid4().hex
     with db:
         db.execute("INSERT INTO grouped_pending VALUES (?,?)", (key, approval_hash))
+        if item.get("verify_base_image") is True:
+            db.execute("INSERT OR IGNORE INTO verify_base_groups VALUES (?)", (key,))
         db.executemany("INSERT OR IGNORE INTO grouped_members VALUES (?,?)",
-                       [(action, item["id"]) for action in item["action_ids"]])
+                       [(membership_key(item, action), item["id"]) for action in item["action_ids"]])
         db.execute("""INSERT INTO actions(action,pending,observed,receipt) VALUES (?,?,?,?)
             ON CONFLICT(action) DO UPDATE SET pending=excluded.pending,
             observed=excluded.observed, receipt=excluded.receipt""",
@@ -307,6 +342,10 @@ def send(db, api, item, stamp, approval):
 
 def apply(db, api, plan, approval):
     require_urgent_coverage(plan)
+    if (plan.get("verify_base_image_opt_in") is True or any(
+            item.get("kind") == "verify_base_image" for item in plan["issues"])
+            or any(item.get("verify_base_image") is True for item in approval["writes"])):
+        verify_approval(plan, api.dest, approval, fingerprint(approval), "apply")
     stamp = time(plan["as_of"], "as_of")
     if stamp > datetime.now(UTC):
         raise InputError("The plan evaluation time is in the future.")
@@ -343,7 +382,7 @@ def reconcile(db, api, approval, id_, remote, comment):
 def receipt_doc(db, plan, approval):
     accepted = []
     plan_hash = approval["plan_sha256"]
-    eligible = {i["id"] for i in plan["issues"] if i["kind"] != "retirement"}
+    eligible = {i["id"] for i in plan["issues"] if i["kind"] not in {"retirement", "verify_base_image"}}
     for row in db.execute("SELECT * FROM group_acceptances WHERE plan=? ORDER BY id", (plan_hash,)):
         current = mapping(db, group_key(row["id"]))
         if (row["id"] in eligible and current and not current["pending"] and current["remote"] == row["remote"]

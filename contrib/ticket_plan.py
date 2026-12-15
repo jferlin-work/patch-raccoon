@@ -10,6 +10,7 @@ import sys
 from patchqueue.adapters import UNKNOWN_VALUE
 from patchqueue.history import TIERS
 from patchqueue.inputs import ECR, InputError, read_json, rows, string, time
+from patchqueue.routing import classify_group, verified_base_components
 from .connections import ScopeParser, SetupError, field, load_config, target_name, target_spec, targets
 from .issue_api import DeliveryError
 from .private_files import save_new
@@ -65,7 +66,7 @@ def route_index(routing, report):
     return result
 
 
-def select_route(routes, destination, key, scopes, held):
+def select_route(routes, destination, key, scopes, held, *, base_review=False):
     """A routing label may only select the already configured, explicit destination."""
     if routes is None:
         return {}
@@ -73,7 +74,10 @@ def select_route(routes, destination, key, scopes, held):
     if not item:
         held[key] = "route_missing"
         return None
-    if item["status"] != "resolved" or not known(item["owner"]) or not item["route"]:
+    if item["status"] != ("review_required" if base_review else "resolved") or not known(item["owner"]) or not item["route"]:
+        held[key] = "route_not_resolved"
+        return None
+    if item.get("fix_kind") == "likely_base_image" and not base_review:
         held[key] = "route_not_resolved"
         return None
     route = item["route"]
@@ -129,7 +133,8 @@ def change_key(action):
     return ("single_action", action["id"])
 
 
-def action_drafts(report, destination, routes, exceptions, held):
+def action_drafts(report, destination, routes, exceptions, held, *, verify_base_image=False):
+    components = verified_base_components(report) if verify_base_image else set()
     for action in report["queue"]:
         key, evidence = action["id"], action["evidence"]
         if not evidence or any(row["action"] != action["action"] or row["package"] != action["package"]
@@ -142,7 +147,22 @@ def action_drafts(report, destination, routes, exceptions, held):
                 "package_fix_reported_unavailable" in row["reasons"]
                 and "conflicting_fix_reports" not in row["reasons"] for row in evidence)):
             raise PlannerInputError("Exceptions need explicit, undisputed no-fix evidence.")
-        mapped = select_route(routes, destination, key, scopes, held)
+        route = (routes or {}).get(key, {})
+        base_review = (verify_base_image and route.get("fix_kind") == "likely_base_image"
+                       and route.get("lineage_verified") is False
+                       and route.get("owner_source") in REVIEWED_OWNER_SOURCES
+                       and route.get("priority") == action["priority"]
+                       and action["priority"][:2] in URGENT_TIERS
+                       and classify_group(action, components) == "likely_base_image")
+        if base_review:
+            if not route["scopes"] or any(scope.get("owner_source") not in REVIEWED_OWNER_SOURCES
+                                          for scope in route["scopes"]):
+                held[key] = "owner_not_reviewed"
+                continue
+            if not route.get("rule_ids") or any(not scope.get("rule_ids") for scope in route["scopes"]):
+                held[key] = "route_not_resolved"
+                continue
+        mapped = select_route(routes, destination, key, scopes, held, base_review=base_review)
         if mapped is None:
             continue
         owners = {e["owner"] for e in evidence if known(e["owner"])}
@@ -158,13 +178,15 @@ def action_drafts(report, destination, routes, exceptions, held):
         if not known(owner):
             owner = None
         audience = sorted({(row["asset"]["account"], row["asset"]["region"]) for row in evidence}, key=fingerprint)
-        kind = "exception" if exception else "change"
-        group = change_key(action)
+        kind = "verify_base_image" if base_review else "exception" if exception else "change"
+        group = (kind, key) if base_review else change_key(action)
         identity = [kind, destination_identity(destination), audience, owner,
                     route_identity(mapped.get("route"), destination), group,
                     exception["review_by"] if exception else None]
         yield {"id": fingerprint(identity)[:20], "kind": kind, "basis": group[0],
-               "action_ids": [key], "priority": action["priority"], "action": action["action"],
+               "action_ids": [key], "priority": action["priority"],
+               "action": "VERIFY_BASE_IMAGE" if base_review else action["action"],
+               **({"review_only": True, "lineage_verified": False} if base_review else {}),
                "owner": owner, "route": mapped.get("route"), "exception": exception,
                "owner_source": mapped.get("owner_source"),
                "finding_refs": {row["finding_ref"] for row in evidence}}
@@ -218,7 +240,7 @@ def retirement_drafts(report, destination, routes, held):
 
 
 def build_plan(report, destination, *, routing=None, minimum_priority="P3", cap=20, exceptions=None,
-               retirement=False, history=None, require_owner=False, preview_only=False):
+               retirement=False, history=None, require_owner=False, preview_only=False, verify_base_image=False):
     """Return private review data for one approved destination, never an outbound request."""
     if (type(cap) is not int or cap < 0 or minimum_priority not in PRIORITIES
             or report.get("schema_version") != 3 or type(retirement) is not bool):
@@ -227,10 +249,15 @@ def build_plan(report, destination, *, routing=None, minimum_priority="P3", cap=
     validate_plan(legacy)
     now = time(legacy["as_of"], "policy.as_of")
     routes = route_index(routing, report)
+    if verify_base_image and routes is None:
+        raise PlannerInputError("--verify-base-image requires a matching --routing preview.")
+    if verify_base_image and destination.get("visibility", "confidential") != "confidential":
+        raise PlannerInputError("--verify-base-image requires a confidential destination.")
     exceptions_by_id = exception_index(exceptions, now)
     overdue = sorted(key for key, row in exceptions_by_id.items() if row["overdue"])
     held, groups, current_ids = {}, {}, set()
-    for draft in action_drafts(report, destination, routes, exceptions_by_id, held):
+    for draft in action_drafts(report, destination, routes, exceptions_by_id, held,
+                               verify_base_image=verify_base_image):
         current_ids.add(draft["id"])
         if draft["priority"][:2] > minimum_priority:
             held[draft["action_ids"][0]] = "below_minimum_priority"
@@ -284,6 +311,7 @@ def build_plan(report, destination, *, routing=None, minimum_priority="P3", cap=
         notes, skipped = verified_notes(report, destination, current_ids=current_ids, **history)
     slots = cap - len(selected)
     return {"schema": DIAGNOSTIC_REVIEW if preview_only else REVIEW,
+            **({"verify_base_image_opt_in": True} if verify_base_image else {}),
             "urgent_blockers": urgent_blockers, "destination": destination, "as_of": legacy["as_of"],
             "report_sha256": fingerprint(report), "cap": cap, "minimum_priority": minimum_priority,
             "issues": selected, "held_actions": held, "overdue_exceptions": overdue,
@@ -320,6 +348,8 @@ def main(argv=None):
                         help="refuse the draft if any proposed issue lacks an owner")
     parser.add_argument("--exceptions", type=Path)
     parser.add_argument("--retirement", action="store_true")
+    parser.add_argument("--verify-base-image", action="store_true",
+                        help="include urgent, explicitly routed unverified image ownership reviews")
     for key in ("previous-queue", "previous-plan", "previous-capture", "capture", "receipts"):
         parser.add_argument("--" + key, type=Path, help="required with --project-id for lifecycle review")
     parser.add_argument("--project-id", help="independently verified immutable numeric tracker project ID")
@@ -350,7 +380,7 @@ def main(argv=None):
                           routing=read_planner_input(args.routing, "--routing") if args.routing else None,
                           exceptions=read_planner_input(args.exceptions, "--exceptions") if args.exceptions else None,
                           retirement=args.retirement, history=history, require_owner=args.require_owner,
-                          preview_only=args.preview_only)
+                          preview_only=args.preview_only, verify_base_image=args.verify_base_image)
         stage = "private output"
         path = save_new(name, lambda stream: json.dump(plan, stream, indent=2, allow_nan=False))
     except PlannerInputError as exc:

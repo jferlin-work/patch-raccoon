@@ -107,3 +107,20 @@ Provider references: [GitLab issues API](https://docs.gitlab.com/api/issues/),
 [GitLab confidential issues](https://docs.gitlab.com/user/project/issues/confidential_issues/),
 [Jira Cloud project security levels](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-project-permission-schemes/),
 [Jira Data Center REST API examples](https://developer.atlassian.com/server/jira/platform/jira-rest-api-examples/).
+
+### Urgent base-image verification
+
+A plan prepared with `--verify-base-image` can include a review-only request
+for an urgent action whose base-image lineage is not verified. It needs one
+existing P0/P1 patch action, a reviewed owner and exact routing, and the same
+explicit group selection and approval as other issues. On GitHub the outbound
+title asks the owner to verify the base image. It does not claim that a patch
+or rebuild is due, send a candidate fix, or transmit configured route labels.
+GitLab and Jira continue to send only the opaque reference and delivery receipt.
+
+These groups cannot later be reused as remediation issues and do not appear
+in the remediation receipt export or verified-gone workflows. A separately
+reviewed and approved remediation group can later track the original action.
+If remediation is already tracked, redundant verification is held. Local
+delivery state and uncertain-write recovery are retained normally; reconcile
+a pending write rather than retrying it.
