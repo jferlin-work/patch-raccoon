@@ -1,54 +1,104 @@
-# Patch Raccoon documentation
+# Walkthrough: from a scan to an owner handoff
+
+Start at the root of a [source checkout](../README.md#try-it) with Python 3.11+.
+All commands on this page use fictional inputs, write locally or print to the terminal,
+and need no credentials. Use a private working directory even for practice.
+The installed wheel lacks `start.py` and `contrib`; its demo is `patch-raccoon --demo --top 2`.
 
 ## See what changes your decision
 
-Run the offline demo from a checkout with Python 3.11 or newer. It uses fictional data, needs no account and installs nothing.
+Already ran `python3 start.py`? Keep that output. Otherwise run it now.
 
 ```sh
 python3 start.py
 ```
 
-The first view shows two actions for the same public-facing service, `web-prod`. Both advisories appear in the supplied catalog of vulnerabilities exploited in the wild. The inventory identifies which image is deployed. Package execution and an attack on this service remain unconfirmed.
+Find **Showing 2 of 28 proposed changes**, then the two **Act now (P0)** cards for `web-prod`.
 
-| What the scan reports | What the developer does | What would verify the result |
+| Card | What to do | What would count as proof |
 |---|---|---|
-| `demo-lib` 1.2.3 has a candidate fix in 1.2.4. | Find the build that supplies this copy and review the update. | Rescan the replacement image, then check that the service runs its digest. |
-| `no-patch-lib` 1.2.3 has no reported fix. | Check the installed release and its vendor advisory. If an applicable temporary protection exists, have the team review it. | If the team applies the control, verify its effective setting or behavior on the service. Otherwise protection stays unverified. |
+| `demo-lib` 1.2.3 | Find the build supplying the copy and review 1.2.4. | Rescan the replacement image, then verify its digest on the intended workload. |
+| `no-patch-lib` 1.2.3 | No fix reported. Check the installed release against the vendor advisory. | If an approved temporary control applies, verify its effect on that workload. Otherwise protection stays unverified. |
 
-A severity-first list puts the second finding at position 24. With the service and exploitation evidence, Patch Raccoon puts its mitigation check second. Across the fictional fixture, four of the five findings classified as urgent fall outside the severity list’s top 20. The metrics command below reports four outside the cutoff of 20. For the full comparison, use `python3 -m patchqueue --demo --format json`. In that output, `baseline.urgent_findings_total` is 5 and the second action’s `best_severity_baseline_rank` is 24. Whether this saves your team time or changes what you ship needs a human comparison on your own data. [Verification results](verification.md) · [Private pilot](pilot.md)
-
-```sh
-python3 -m patchqueue --demo --format metrics-jsonl
-```
+The second finding ranks **24th in the severity-first comparison**. The supplied catalog lists exploitation in the wild and the image is on a public-facing service. That makes investigation urgent, not proof of a local attack. [Reproduce the comparison](pilot.md#offline-verification).
 
 ## Use your first export
 
-From the checkout, try the bundled scanner-neutral example. Replace the file path with your own export when ready.
+Try a smaller case: one image, one library. This command writes only a brief.
 
 ```sh
 python3 start.py local examples/portable.json
 ```
 
-Open the printed `brief.txt` locally. The example proposes a package update and says **Workload unconfirmed**. If you have a recent inventory, add `--workloads PATH_TO_WORKLOADS.json` to identify a matching deployment. A stale or missing match leaves the workload unconfirmed. This one-shot command writes the brief. For a detailed queue as well, [save and run a setup](connections.md). To trace an action to the vendor advisory, match the brief’s action ID to `queue[].id` in its private `queue.json` and read each matching `evidence[].advisory`. [Inventory format](inputs.md) · [Output fields](outputs.md)
+Open the **exact** `private/run-…/brief.txt` path printed. Look for:
+
+- **Work to review:** one unknown-workload image patch. The demo above had 27 distinct findings but 28 proposed changes. One finding can cover multiple packages; don't sum finding counts across rows.
+- **Review (P2):** `example-lib` 1.2.3 was found in the OS package database. Review 1.2.4. **Workload unconfirmed** means you don't yet know where that image runs.
+- **Urgent changes beyond the card limit**, when present: the first cards are a sample. Inspect the full queue before deciding what can wait.
+
+For your own run replace `examples/portable.json` with a complete local Inspector, Trivy v2 or portable export. Keep inputs, reports and errors private. [Other formats and GCP conversion](read-only-setup.md#use-a-file-instead) · [Paged Inspector captures](collection.md)
+
+## Add deployment evidence
+
+Replay the **same** finding twice at the fixture's original time, changing only the inventory. Use a POSIX shell for the rest of the examples.
+
+```sh
+umask 077
+mkdir -p private
+trial=$(mktemp -d private/walkthrough.XXXXXXXX)
+as_of=$(cat examples/as-of.txt)
+python3 -m patchqueue --findings examples/portable.json --as-of "$as_of" \
+  --format brief --output "$trial/before.txt"
+python3 -m patchqueue --findings examples/portable.json --as-of "$as_of" \
+  --workloads examples/workloads.json --format brief --output "$trial/after.txt"
+grep -E 'image patches:|Where:|Change target:' "$trial"/before.txt "$trial"/after.txt
+```
+
+**Before:** no deployment confirmed. **After:** one observed image patch on `example-checkout`, target `checkout/container`. The version and P2 priority stay the same. Now the owner can verify a concrete rollout. The inventory says the image is deployed, not that this library ran.
+
+For real inputs use **fresh observations**, never the example clock. Add `--workloads FILE` to `start.py local`. For ECR, use the [ECS](ecs.md) or [Kubernetes](kubernetes.md) converter output to include capture scope, timestamp and skipped digests. An inferred platform match still needs the observed running digest. No match? Check scope and age before considering [retirement review](ecr-image-evidence.md#retirement-review).
+
+## Save a setup and inspect the evidence
+
+Optional: save once under an unused name. Repeat **only the last command** to get a new report. This separate example goes back to the original export without inventory.
+
+```sh
+python3 start.py connect --source file --file examples/portable.json \
+  --destination none --save first-review
+python3 start.py run first-review
+```
+
+Match the brief's action ID to `queue[].id` in the adjacent `queue.json`. Read `evidence[].advisory` and the reported path. Compare files **within this run**: a changed target can change the ID. [Setup options and read-only checks](connections.md)
+
+## Optional weekly Inspector preview
+
+Use [one guided setup per approved account and region](weekly-run.md#guided-pilot). The preview converts workload exports, checks tags, routes work and records a receipt at one evaluation time. It neither schedules a job nor contacts a tracker. If dev and prod share a scope, stop: names alone do not isolate their reports.
+
+To rehearse two weeks without AWS, run this synthetic check. It verifies one routed candidate covering two findings and checks that tampering invalidates the receipt. It does not measure real triage time or ticket closures.
+
+```sh
+python3 -S -m unittest discover -s tests -p test_weekly.py -k guided_two_previews -v
+```
+
+## Hand off one change
+
+In the same shell, prepare a private Markdown file for the fictional `shop` owner from the **after** run's inputs:
+
+```sh
+python3 -m patchqueue --findings examples/portable.json --as-of "$as_of" \
+  --workloads examples/workloads.json --format markdown \
+  --handoff-owner shop --output "$trial/shop.md"
+cat "$trial/shop.md"
+```
+
+Check for `Owner: shop`, the target and action ID from `after.txt`, and `CVE-2099-9000020` from the [source export](../examples/portable.json). For real data inspect the file privately, confirm the intended audience can see every included scope and send only approved details. Owner filtering selects whole actions; it is not access control. A ticket, rebuilt image or missing finding alone doesn't verify a rollout.
 
 ## Find the right guide
 
-| Task | Guide |
+| Question | Reference |
 |---|---|
-| Save a source, team policy or destination | [Saved setups](connections.md), [input formats](inputs.md), [reader roles and APIs](read-only-setup.md) |
-| Collect and verify Inspector exports | [Collection and independent counts](collection.md), [multi-account captures](multi-account-captures.md), [fleet rollup](fleet-rollup.md) |
-| Match findings to running workloads | [ECS](ecs.md), [Kubernetes](kubernetes.md), [digest maps](digest-map.md), [service flows](service-flows.md) |
-| Explain a package or shared layer | [Package updates](package-updates.md), [installed dependencies](installed-dependencies.md), [build provenance](build-provenance.md), [layers](layers.md), [other container evidence](container-evidence.md) |
-| Review evidence gaps and unused artifacts | [Scan coverage](scan-coverage.md), [ECR image evidence](ecr-image-evidence.md), [retirement review](retirement.md) |
-| Read or export a queue | [Output fields and private handoffs](outputs.md), [run history and suppressions](history.md), [offline CI gate](offline-gate.md), [Python API](api.md) |
-| Route work to owners | [Resource tags](resource-tags.md), [ownership routing](ownership-routing.md) |
-| Deliver or verify ticket work | [Delivery setup and privacy](ticket-delivery.md), [grouped planning](ticket-planning.md), [grouped apply](group-ticket-apply.md), [remediation proof](ticket-remediation-proof.md) |
-| Run repeatedly on private inputs | [Guided pilot](guided-pilot.md), [weekly preview and health](weekly-run.md), [operator runbook](operations.md) |
-| Measure decision quality | [Private pilot](pilot.md), [first-reader trial](reader-trial.md), [demo verification](verification.md), [related tools](prior-art.md) |
-
-## Design notes, not setup guides
-
-- [Ownership and operations design](ownership-operations-spec.md): original scope and acceptance criteria.
-- [Operator evidence roadmap](operator-evidence-roadmap.md) and [enrichment freshness design](enrichment-freshness.md): implemented boundaries and proposals. Proposed integrations are not shipped features.
-
-Keep detailed queues, configurations and ticket previews private. A ticket is proposed work, not evidence that a fix shipped.
+| What can I supply programmatically? | [Inputs, limits and Python API](inputs.md) · [Reader roles and APIs](read-only-setup.md) |
+| What did we miss or misclassify? | [Output fields and exports](outputs.md) · [Coverage, history and CI gates](history.md) |
+| Which package or build changes? | [Dependencies and base layers](installed-dependencies.md) · [Image identity and retention](ecr-image-evidence.md) |
+| Who should see this? | [Tags and routing](resource-tags.md) · [Plan privately](ticket-planning.md) · [Separate, approved delivery](ticket-delivery.md) |
+| Did the queue help? | [Compare actual decisions](pilot.md) · [First-reader trial](reader-trial.md) |

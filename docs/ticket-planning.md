@@ -1,5 +1,7 @@
 # Grouped issue reviews
 
+[Urgent holds](#urgent-routing-holds) · [Route to a plan](#worked-routing-to-plan-example) · [Exceptions](#exceptions-and-unused-artifacts) · [Capture comparison](#compare-verified-captures) · [Note preview](#verified-gone-note-preview)
+
 Produce a private draft without calling a provider:
 
 ```sh
@@ -27,7 +29,9 @@ No routing file means drafts are prepared locally for the one explicitly chosen 
 The existing scheduled delivery workflow uses its own plan and ignores these limits;
 do not use that workflow expecting these grouped limits to apply.
 
-## What happens when an urgent action can't be routed
+<a id="what-happens-when-an-urgent-action-cant-be-routed"></a>
+
+## Urgent routing holds
 
 The planner exits with an error and does not write a delivery plan when any
 P0 or P1 action is held. The error reports each opaque action ID once with a
@@ -125,7 +129,7 @@ classified as likely base-image work with a matching confidential route, reviewe
 owner and unverified lineage. It prepares a **verification-only** ticket, not a
 patch or rebuild instruction. The original action remains ranked and visible.
 The opt-in cannot resolve a missing/conflicting owner, mismatched route or
-unbound evidence. Real delivery still requires [separate exact approval](group-ticket-apply.md).
+unbound evidence. Real delivery still requires [separate exact approval](ticket-delivery.md#approved-grouped-delivery).
 
 
 The owner is a **manual follow-up suggestion**, not a verified base rebuild
@@ -209,6 +213,53 @@ A missing or suppressed finding never implies remediation. Explicit CLOSED alone
 because Inspector can close findings after scan eligibility expires. This command never
 writes issues, comments, or closures.
 
-A scoped, resolved group can enter [explicit confidential approval and delivery](group-ticket-apply.md). Unrouted, default-owner and unverified base-image proposals remain preview-only. GitLab and Jira use an opaque reference only and require additional destination checks before sending.
+A scoped, resolved group can enter [explicit confidential approval and delivery](ticket-delivery.md#approved-grouped-delivery). Unrouted or default-owner proposals cannot be sent. Unverified lineage cannot authorize a rebuild; a routed P0/P1 can instead enter a [verification-only review](ticket-delivery.md#urgent-base-image-verification) by explicit opt-in. GitLab and Jira use an opaque reference only and require additional destination checks before sending.
 
-A narrowly scoped, [independently reviewed remediation bundle](ticket-remediation-proof.md) can permit a local note proposal. The proposal is not sent and never closes an issue.
+A narrowly scoped, [independently reviewed remediation bundle](#verified-gone-note-preview) can permit a local note proposal. The proposal is not sent and never closes an issue.
+
+## Verified-gone note preview
+
+The optional note is an offline draft, not a write or an issue closure. Inspector may close findings when coverage
+expires or the old resource is removed. CLOSED alone and absence remain held. The supported case is one accepted
+ECS change on one service/container for one exact installed Python package and one observed old ECR digest.
+The successor digest must differ within the same account, region and repository; all listed replicas must already
+run it. Hosts, inferred digests, multiple surfaces, manifest-only paths and version guesses are not supported.
+
+Review native ECS DescribeServices, ListTasks and DescribeTasks exports from the same observation window. Confirm
+a completed deployment and the actual digest on every named container. Obtain the Inspector PACKAGE coverage row
+for the exact successor and confirm ACTIVE/SUCCESSFUL after rollout and before the new count-verified Inspector
+findings capture. Both native findings captures must use the same unrestricted regional account scope and explicitly
+include ACTIVE, CLOSED and SUPPRESSED via EQUALS. An omitted status filter is not valid proof scope. Each closure must
+still reference the exact original image. Any active or suppressed matching advisory with an ambiguous or missing
+resource locator blocks the note; legitimate findings on another identified resource do not.
+
+Independently verify installed Python distribution metadata on the exact replacement image and account for
+side-by-side or mounted copies. Record this reviewed evidence in an owner-only JSON file. It is an operator
+assertion, not a signature or vendor attestation; do not create it from a desired package manifest.
+
+```json
+{"schema":"patch-raccoon/installed-distribution-review/v1","method":"python-install-metadata",
+ "image":{"account":"111111111111","region":"us-east-1","repository":"example/app","digest":"sha256:<complete digest>"},
+ "inspected_at":"2027-01-15T15:20:00Z","distributions":[{"name":"fixture-lib","version":"1.2.4"}]}
+```
+
+Place native sources and installation evidence beside the private proof manifest. The proof file has schema
+`patch-raccoon/ticket-remediation-proof/v1`, `reviewed_by` (an operator code), `reviewed_at`,
+`change_completed_at`, `observed_at`, and exact `image` as above.
+Its `package` is `{name, prior_version, fixed_version}`. Its `approval` binds the confirmed group
+`issue_id`, `project_id`, `remote`, `delivery`, normalized UTC `accepted_at`,
+`prior_plan_sha256`, `previous_queue_sha256`, `current_queue_sha256`,
+`previous_manifest_sha256` and `current_manifest_sha256`. Hash JSON plans and queues with
+`contrib.ticket_lifecycle.fingerprint` on the parsed value; hash raw native manifests and source files
+over their exact bytes. The `artifacts` object contains `service`, `list_tasks`, `coverage`,
+`installed` and `describe_tasks`. Each source is `{filename, sha256}`, except `describe_tasks`
+is an array of such objects. Source paths are adjacent private basenames. An AWS response that
+reports a failed HTTP status is not usable evidence even if its rows look plausible.
+
+Run the [history workflow](ticket-planning.md#compare-verified-captures), adding
+`--remediation-proof private/proof/review.json --reviewed-proof-sha256 APPROVED_RAW_PROOF_SHA`.
+The approved proof hash must come from the reviewer, not an unchecked calculation just before emission.
+The queue evaluation time must be after review and no later than the actual emission clock. The entire
+post-change evidence window must be no more than 24 hours old at actual CLI emission, even when replaying
+a historical queue. A pending or accepted prior receipt suppresses the same proposal. Grouped apply
+refuses plans with closure notes. No command sends or closes the issue.

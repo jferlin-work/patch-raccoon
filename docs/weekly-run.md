@@ -6,7 +6,108 @@ can collect read-only Inspector pages or replay a local capture. It ranks the
 capture, compares it to the last successful preview and prepares private
 tickets. **It never contacts a tracker.** Delivery is a separate, gated stage.
 
-For a single command that prepares inventory, tags, and routing from a saved setup, use the [guided dev/prod pilot](guided-pilot.md).
+Choose **one** workflow. For an owner review with tags and workload exports, start with the [guided pilot](#guided-pilot). For a basic preview use the [baseline](#establish-a-baseline-once). Only after manual review consider [scheduling](#run-every-monday). [Read a receipt](#read-a-receipt-and-hand-off-to-delivery) · [Recover a failed run](#state-retention-and-recovery)
+
+## Guided pilot
+
+**Scope prerequisite:** dev and prod must have different, approved account/region
+pairs for this pilot. The weekly collector and `brief.txt` cover the whole saved
+pair, not just the inventory's cluster or the tag roster. If both environments
+share a pair, or the intended readers cannot see the entire pair, stop. Separate
+setup names do not provide isolation, and an unscoped brief is not safe to send.
+
+Set the approved profile, region and account. Use the [same capture requirements](#establish-a-baseline-once) but **do not bootstrap a basic preview first**. From the private checkout, save a new setup once per environment (dev shown):
+
+```sh
+umask 077
+python3 -S start.py connect --source aws --profile "$PROFILE" \
+  --region "$REGION" --account "$ACCOUNT" --destination none --save pilot-dev
+```
+
+Add a top-level `guided` field in `private/pilot-dev.json`, retaining the generated fields. This example shows only the addition:
+
+```json
+{
+  "guided": {
+    "provider": "ecs",
+    "tag_scope": "private/dev-tag-scope.json",
+    "routing_policy": "private/dev-routing.json",
+    "workload_context": "private/dev-context.json"
+  }
+}
+```
+
+Use `"provider": "kubernetes"` and add `"cluster": "reviewed-cluster-label"`
+for Kubernetes. Use the [reviewed tag roster](resource-tags.md) and
+[private routing policy](resource-tags.md#routing-and-owner-precedence). These files and the optional
+context are part of the setup identity; if the approved scope or routing rules
+change, use a new baseline rather than silently comparing unlike runs.
+A saved local `kev` path is optional; record its version and date each week.
+Missing KEV data cannot prove a finding is not known exploited. Do not set a
+separate `workloads` path with guided mode.
+
+`workload_context` is optional. Its shape is
+`{"workloads":[{"workload":"exact generated label","owner":"build-team","change_target":"reviewed/build"}]}`.
+Copy labels from the first private `workloads.json` or the converter's output
+and verify the owner and exact shared change target before signing off on the
+setup. Environment, criticality, exposure, and privileged may also be supplied as
+reviewed context. The overlay cannot set a digest, timestamp or deployment
+state and never invents a row. No shared change target is guessed from tags.
+If bootstrapping without the context to learn labels, use a separate scratch
+setup name so its result is not the pilot baseline.
+
+### Run the command
+
+For each scope, organize the fresh exports in a private per-run folder:
+
+- `capture.json` contains only `{"observed_at":"<real ISO timestamp with offset>"}`.
+- ECS: complete `describe-*.json` batches and optional `listed.json` from
+  [ListTasks/DescribeTasks](ecs.md). Include the list to reconcile scope.
+  Kubernetes: the complete `pods.json` from the [reviewed context and namespace scope](kubernetes.md).
+- Offline: `resource-tags/` contains the complete private collector receipt for
+  the reviewed roster. `--collect` runs the existing read-only Inspector and tag
+  collectors with the saved profile, but still consumes the supplied workload
+  exports. It requires a fresh independent count with `--expect-total`.
+
+For the first verified offline preview, use the new capture and inputs together:
+
+```sh
+python3 -S -m contrib.weekly run pilot-dev --bootstrap \
+  --capture private/dev-week1-inspector --guided-inputs private/dev-week1-inputs
+python3 -S -m contrib.weekly check pilot-dev --within-hours 1
+```
+
+Next week replace **both** paths with the new captures, reuse the setup and omit `--bootstrap`.
+Run dev and prod separately. Do not point either setup at the other's inputs.
+The receipt locates the hashed `brief.txt`, `workloads.json`, tag receipt,
+`routing.json` and `pilot-review.json`. The existing `contrib.weekly check`
+verifies their hashes and the saved setup. No apply-ready ticket file is made.
+
+### Two weekly runs, then decide
+
+1. Week 1: record the baseline for both scopes and time active triage. Review
+   dev first and inspect prod as a preview until its owner approves the exact
+   scope and delivery. Review coverage gaps, withheld routes and the exact
+   authorized audience before sharing a scope-specific brief privately.
+2. Review all P1s and at most one largest non-P0 group on digest-confirmed
+   running images per environment, ordered by distinct findings then images.
+   Every scope of that optional group must be digest-confirmed and its owner
+   and route resolved. If the largest is already P1 it appears once. Do not
+   substitute a platform inference. A conflict, missing route, or verification-only item needs
+   manual resolution or a review-only decision, never a silent downgrade.
+   P0 is surfaced separately for immediate human escalation outside this
+   limited batch, not dropped. The selected candidates are **not** approved
+   deliveries. A person authorizes and sends only the agreed shortlist.
+3. Week 2: repeat with fresh captures and the same scope. Record **distinct
+   findings on digest-confirmed running images**, **pilot tickets actually
+   closed**, and **active triage hours** per environment and week. Store actual
+   tracker closure receipts and verify replacement evidence separately.
+   ACTIVE-only rows disappearing, expired coverage, or a missing workload
+   match are not remediation or ticket closure. Blank means not measured.
+4. Stop after the second run; use owner feedback and measured outcomes to
+   decide whether to extend. Keep feature development frozen after this
+   guided workflow and the bundled Go component fix. Do not add features
+   on the strength of a synthetic run or more output alone.
 
 ## Establish a baseline once
 
@@ -27,8 +128,7 @@ For a delivery preview, replace `--destination none` at setup with a
 [configured private target](ticket-delivery.md), for example
 `--target github:sample-org/review`. Choose this before the baseline.
 Team policy, workload inventory and a digest map are optional. The helper
-rejects other saved inputs rather than silently ignoring them. The setup
-fingerprint covers the configuration, not the bytes of referenced files.
+rejects other saved inputs rather than silently ignoring them. For this basic setup the fingerprint covers the configuration, not the bytes of referenced files. Guided mode additionally binds its reviewed setup inputs.
 Publish new inputs atomically at the same paths; do not edit them during a run.
 
 The capture must have the exact filters generated by
@@ -41,6 +141,8 @@ A delegated reader can do this once per member. One green setup cannot
 stand in for a fleet; check every member against a separate expected roster.
 
 ## Run every Monday
+
+The following commands illustrate a basic setup (`team`). A guided setup also needs `--guided-inputs` with a fresh matching bundle on every run. Do not automate a pilot without approval.
 
 Set `SLOT` from the scheduler's **intended** Monday start, such as
 `2026-12-14T02:00:00Z`. Use the exact same UTC slot for a retry and for
@@ -139,7 +241,7 @@ result. A failed or interrupted slot can be retried under the same key. If the
 writer is busy or storage is unavailable, the failed attempt is reported to
 stdout only; watch the producer's exit too. Invalid command syntax exits 2
 before a run. `check` returns 0 for `ok` or 3 for `missing`, `incomplete`,
-`missed`, `stale` or `invalid`. It nests the latest receipt when available.
+`missed`, `stale` or `invalid`. Read the nested `latest.run_id` and match it to the producer’s receipt when available.
 
 **Optional separate sync stage.** Keep this disabled until the destination
 owner explicitly approves the audience, payload, grouping and cap. Require
@@ -206,4 +308,4 @@ for denominators and why an unknown share is not zero.
 
 The input health receipt also explains workload evidence gaps and retains the
 sanitized, converter-reported scope, observation time and unusable digest count
-when present. See [enrichment freshness and credential boundaries](enrichment-freshness.md).
+when present. A publisher date is not a download time. Record the date, hash and acquisition time of [local feeds](collection.md#3-supply-local-threat-intelligence); a failed refresh is not a negative finding. There is no automatic feed updater.

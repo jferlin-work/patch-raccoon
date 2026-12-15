@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- Simplify the README and group the documentation by task. Clarify supported destination setup and distinguish runbooks from design notes. No command behavior changed.
+- Replace duplicate entry points with [one offline walkthrough](docs/README.md) and consolidate the operator references. Separate individual ticket previews from live writes and default the Kubernetes example to one approved namespace. No CLI behavior changed.
+- Looking for an old link? The [pre-consolidation docs](https://github.com/jferlin-work/patch-raccoon/tree/ed1fb375291cddf72b9348193540af75f856d0d2/docs) preserve all original names, design proposals, prior art and examples. These are historical references, not current operator instructions.
 
-- Add the [guided weekly pilot](docs/guided-pilot.md): build scoped inventory, tags and routing in one private preview and shortlist P1 plus the largest observed grouped patch without sending tickets.
+- Add the [guided weekly pilot](docs/weekly-run.md#guided-pilot): build scoped inventory, tags and routing in one private preview and shortlist P1 plus the largest observed grouped patch without sending tickets.
 
 - Route executable-looking Inspector GENERIC observations to unverified bundled-tool review and point to upstream tool releases. Explain how to supply inventory capture scope in readable reports.
 
@@ -32,9 +33,9 @@
 
 - Make grouped planner input failures actionable, support matching routing previews for retirement, and add an opt-in owner requirement plus a worked offline example.
 
-- Add a [private, evidence-gated remediation note preview](docs/ticket-remediation-proof.md) for an exact reviewed ECS Python patch. Neither missing nor CLOSED findings authorize a note by themselves; no command sends this note or closes the issue.
+- Add a [private, evidence-gated remediation note preview](docs/ticket-planning.md#verified-gone-note-preview) for an exact reviewed ECS Python patch. Neither missing nor CLOSED findings authorize a note by themselves; no command sends this note or closes the issue.
 
-- Add [explicitly approved grouped private GitHub delivery](docs/group-ticket-apply.md), including verified repository identity, per-request receipts, and manual reconciliation. Unrouted drafts remain preview-only.
+- Add [explicitly approved grouped private GitHub delivery](docs/ticket-delivery.md#approved-grouped-delivery), including verified repository identity, per-request receipts, and manual reconciliation. Unrouted drafts remain preview-only.
 
 - Add an [offline grouped ticket review](docs/ticket-planning.md) with exact routing, priority and issue limits, dated exception reviews, and opt-in retirement drafts. This does not send tickets or infer closure from a scanner lifecycle status.
 
@@ -42,7 +43,7 @@
 
 - Add a [weekly Inspector preview](docs/weekly-run.md) with a verified previous snapshot, private per-run receipts, and a missed-run check. This does not send tickets or install a schedule.
 
-- Add a [private fleet rollup](docs/fleet-rollup.md) for verified scopes, with owner, team or account totals and evidence-backed environment comparisons.
+- Add a [private fleet rollup](docs/collection.md#fleet-rollup) for verified scopes, with owner, team or account totals and evidence-backed environment comparisons.
 
 - Verify multiple explicit Inspector account/region captures offline against pinned manifests and independent counts. Keep failed and unavailable scopes visible; never treat a partial run as a complete account list.
 
@@ -110,7 +111,7 @@
 
 - For Inspector, Trivy and portable inputs, the private brief retains multiple reported fix versions so a developer can check which applies to their release. An explicit Inspector denial also withholds a conflicting target on the same identified copy.
 
-- The private brief and detailed JSON show which packages pull in a vulnerable dependency when native Trivy reports the relationship. An explicit OS end-of-support flag prompts a vendor coverage check. [Package update guide](docs/package-updates.md)
+- The private brief and detailed JSON show which packages pull in a vulnerable dependency when native Trivy reports the relationship. An explicit OS end-of-support flag prompts a vendor coverage check. [Package update guide](docs/installed-dependencies.md)
 
 - The private brief explains catalog exploitation separately from a local attack and names the local reason for each shared change. The first-view trial now generates separate reader packets and a blank facilitator scorecard.
 
