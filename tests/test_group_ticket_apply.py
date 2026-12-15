@@ -436,3 +436,38 @@ class GroupApplyTests(unittest.TestCase):
                                 cwd=self.root, env=self.env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertEqual(len(self.posts()), 1)
+
+    def test_old_imports_keep_one_provider_and_one_approval_boundary(self):
+        from contrib import group_ticket_apply, issue_api, issue_transport, ticket_plan, tickets
+        from contrib.tickets import apply, observations, plan, preview
+        from contrib.tickets.providers import api, transport
+
+        self.assertEqual(tickets.__all__, ("plan", "preview", "apply"))
+        self.assertIs(ticket_plan, plan)
+        self.assertIs(group_ticket_apply, apply)
+        self.assertIs(group_ticket_apply.make_approval, preview.make_approval)
+        self.assertIs(group_ticket_apply.draft, preview.draft)
+        self.assertIs(tickets.main, observations.main)
+        self.assertIs(issue_api, api)
+        self.assertIs(issue_transport, transport)
+        self.assertIs(tickets.IssueAPI, api.IssueAPI)
+
+    def test_legacy_prepare_and_package_apply_share_approval_and_ledger(self):
+        from contrib.tickets import preview
+
+        self.prepare()
+        approval = json.loads((self.private / "group-approval-first-approval.json").read_bytes())
+        self.assertEqual(approval, preview.make_approval(self.plan, DEST, "101", [self.id], []))
+        self.assertFalse((self.remote / "calls").exists())
+        command = [sys.executable, "-S", "-m", "contrib.tickets.apply", "apply", "team",
+                   "--only", target_name(DEST), "--plan", "private/first.json",
+                   "--approval", "first-approval", "--sha256"]
+        denied = subprocess.run([*command, "0" * 64], cwd=self.root, env=self.env, text=True, capture_output=True)
+        self.assertEqual(denied.returncode, 2, denied.stdout + denied.stderr)
+        self.assertFalse((self.remote / "calls").exists())
+        applied = subprocess.run([*command, fingerprint(approval)], cwd=self.root,
+                                 env=self.env, text=True, capture_output=True)
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        self.assertEqual(json.loads(applied.stdout), {"created": 1})
+        self.assertEqual(json.loads(self.call("apply").stdout), {"unchanged": 1})
+        self.assertEqual(len(self.posts()), 1)

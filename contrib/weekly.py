@@ -17,9 +17,9 @@ from patchqueue.output import render
 from .collect_inspector import CollectionError, collect_selected, single_account_filters
 from .connections import ScopeParser, field, load_config, make_policy, targets, ticket_draft
 from .guided_inputs import GUIDED_FILES, assemble, capture_tags, checked, render_review, settings
-from .issue_api import DeliveryError
 from .private_files import private_directory, staged_run
-from .tickets import make_plan, validate_plan
+from .tickets.observations import make_plan, validate_plan
+from .tickets.providers.api import DeliveryError
 
 
 FORMAT = "patch-raccoon/weekly-preview/v1"
