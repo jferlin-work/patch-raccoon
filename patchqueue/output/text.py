@@ -75,6 +75,10 @@ def summary(report, out):
     if not report["queue"]:
         print("No supported active package findings in these inputs. Fleet coverage is not implied.", file=out)
         return
+    _print_actions(report, activity, out)
+
+
+def _print_actions(report, activity, out):
     displayed = text_rows(report)
     labels = asset_locations(displayed)
     by_component = rebuild_index(report)

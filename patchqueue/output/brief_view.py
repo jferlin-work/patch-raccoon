@@ -1,6 +1,7 @@
 """Human-readable cards with sampled scopes and shared checks."""
 
 from collections import Counter, defaultdict
+from typing import NamedTuple
 
 from ..diagnostics import BUNDLED_TOOL, BUNDLED_TOOL_NEXT, GUIDANCE, SURFACE_CHECKS
 from ..triage import P0, P1, P2, P3
@@ -76,33 +77,30 @@ def brief_capture(members, confirmed, stream):
         print("    Tasks by definition at capture: " + sample_labels(parts) + ".", file=stream)
 
 
-def brief_locations(group, scopes, shared, labels, stream, *, pooled_patch=False):
-    # Keep materially different scope evidence separate, but collapse the same facts on the same artifact.
-    locations = {}
-    live, inferred, uncertain, checks, notes = set(), set(), set(), set(), set()
-    for scope, members in scopes:
-        asset = scope["asset"]
-        verification = scope["verification"]
-        name, status = scope["workload"], scope["status"]
-        confirmed = status == "confirmed"
-        if confirmed:
-            observed = inferred if verification == INFERRED_CHILD_CHECK else live
-            observed.add((asset["account"], asset["region"], name))
-        else:
-            uncertain.add(asset_key(asset))
-        if verification:
-            checks.add(verification)
-        if note := image_deployment_note(scope, members):
-            notes.add(note)
-        omit = (STATUS_GAP_CODES[status],) if verification and status in STATUS_GAP_CODES else ()
-        rules = CARD_RULE_TEXT if group.get("multiple_fixes") else RULE_TEXT
-        reason = brief_why(group["priority"], members, omit_gaps=omit, rules=rules)
-        paths = tuple(sorted({row["path"] for row in members if row["path"] and row["path"].strip()}))
-        hints = tuple(dict.fromkeys(hint for row in members for hint in package_guidance(row)))
-        local_priority = min(row["priority"] for row in members)
-        key = (local_priority, asset_key(asset), status, verification, reason, paths, hints)
-        locations.setdefault(key, []).append((name, members))
+class _Location(NamedTuple):
+    """Merge workloads in the brief only when all displayed evidence agrees."""
 
+    priority: str
+    asset: tuple[str, ...]
+    status: str
+    verification: str | None
+    reason: str
+    paths: tuple[str, ...]
+    hints: tuple[str, ...]
+
+
+def _location_key(group, scope, members):
+    status, verification = scope["status"], scope["verification"]
+    omit = (STATUS_GAP_CODES[status],) if verification and status in STATUS_GAP_CODES else ()
+    rules = CARD_RULE_TEXT if group.get("multiple_fixes") else RULE_TEXT
+    reason = brief_why(group["priority"], members, omit_gaps=omit, rules=rules)
+    paths = tuple(sorted({row["path"] for row in members if row["path"] and row["path"].strip()}))
+    hints = tuple(dict.fromkeys(hint for row in members for hint in package_guidance(row)))
+    local_priority = min(row["priority"] for row in members)
+    return _Location(local_priority, asset_key(scope["asset"]), status, verification, reason, paths, hints)
+
+
+def _print_deployment(live, inferred, uncertain, location_count, stream):
     if len(live) > 1 or (live and inferred):
         print(f"  Deployed on {len(live)} workload{'s' if len(live) != 1 else ''}: "
               + workload_sample(live), file=stream)
@@ -111,39 +109,42 @@ def brief_locations(group, scopes, shared, labels, stream, *, pooled_patch=False
               + workload_sample(inferred), file=stream)
     if (live or inferred) and uncertain:
         print(f"  Deployment also unresolved for {len(uncertain)} asset(s) in this change.", file=stream)
-    elif not (live or inferred) and len(locations) > BRIEF_LIMIT:
+    elif not (live or inferred) and location_count > BRIEF_LIMIT:
         print("  Workload deployment is unconfirmed.", file=stream)
 
-    samples = sorted(locations.items(), key=lambda item: item[0][0])[:BRIEF_LIMIT]
+
+def _print_location_sample(locations, shared, labels, stream, *, summarize_names, pooled_patch):
+    # Deduplicate only within the visible sample; hidden rows cannot explain a printed scope marker.
+    samples = sorted(locations.items(), key=lambda item: item[0].priority)[:BRIEF_LIMIT]
     why_groups, hint_groups = defaultdict(list), defaultdict(list)
-    for index, ((_, _, _, _, reason, _, hints), _) in enumerate(samples, 1):
-        if reason:
-            why_groups[reason].append(index)
-        for hint in hints[:BRIEF_LIMIT]:
+    for index, (place, _) in enumerate(samples, 1):
+        if place.reason:
+            why_groups[place.reason].append(index)
+        for hint in place.hints[:BRIEF_LIMIT]:
             hint_groups[hint].append(index)
     repeated = [(label, wording, indices)
                 for label, groups in (("Why", why_groups), ("Where to look", hint_groups))
                 for wording, indices in groups.items() if len(indices) > 1]
     referenced = {index for _, _, indices in repeated for index in indices}
-    for index, ((_, asset, status, verification, reason, paths, hints), entries) in enumerate(samples, 1):
+    for index, (place, entries) in enumerate(samples, 1):
         names = sample_labels(terminal(name) for name, _ in entries if name is not None)
-        if len(entries) > 1 and len(locations) == 1 and (len(live) > 1 or inferred):
+        if len(entries) > 1 and summarize_names:
             names = "affected asset"
         marker = ""
-        if verification == INFERRED_CHILD_CHECK:
+        if place.verification == INFERRED_CHILD_CHECK:
             marker = " [platform-inferred digest]"
-        elif verification:
-            marker = " [" + status.replace("_", " ") + "]"
+        elif place.verification:
+            marker = " [" + place.status.replace("_", " ") + "]"
         elif PACKAGE_EXECUTION_CHECK in shared and any(
-            image_deployment_note({"status": status, "verification": None}, members) for _, members in entries
+            image_deployment_note({"status": place.status, "verification": None}, members) for _, members in entries
         ):
             marker = " [deployment observed]"
         scope_label = f" [scope {index}]" if index in referenced else ""
-        print(f"  Where: {names or 'Workload unconfirmed'} ({labels[asset]}){marker}{scope_label}", file=stream)
-        if reason and len(why_groups[reason]) == 1:
-            print(f"    Why: {reason}", file=stream)
-        if paths:
-            print("    Reported path: " + sample_labels(terminal(path, limit=None) for path in paths), file=stream)
+        print(f"  Where: {names or 'Workload unconfirmed'} ({labels[place.asset]}){marker}{scope_label}", file=stream)
+        if place.reason and len(why_groups[place.reason]) == 1:
+            print(f"    Why: {place.reason}", file=stream)
+        if place.paths:
+            print("    Reported path: " + sample_labels(terminal(path, limit=None) for path in place.paths), file=stream)
         if pooled_patch:
             advisories = sorted({row["advisory"] for _, members in entries for row in members})
             names = ", ".join(
@@ -152,13 +153,13 @@ def brief_locations(group, scopes, shared, labels, stream, *, pooled_patch=False
             if len(advisories) > BRIEF_LIMIT:
                 names += f" (+{len(advisories) - BRIEF_LIMIT} more in private JSON)"
             print("    Advisories: " + names, file=stream)
-        for hint in hints[:BRIEF_LIMIT]:
+        for hint in place.hints[:BRIEF_LIMIT]:
             if len(hint_groups[hint]) == 1:
                 print(f"    Where to look: {hint}", file=stream)
-        if len(hints) > BRIEF_LIMIT:
-            print(f"    {len(hints) - BRIEF_LIMIT} more package checks in private JSON.", file=stream)
+        if len(place.hints) > BRIEF_LIMIT:
+            print(f"    {len(place.hints) - BRIEF_LIMIT} more package checks in private JSON.", file=stream)
         if len(entries) == 1:
-            brief_capture(entries[0][1], status == "confirmed", stream)
+            brief_capture(entries[0][1], place.status == "confirmed", stream)
         elif any("observed_running_tasks" in row for _, members in entries for row in members):
             print("    Per-workload captures and task revisions are in private JSON.", file=stream)
 
@@ -168,6 +169,30 @@ def brief_locations(group, scopes, shared, labels, stream, *, pooled_patch=False
 
     if len(locations) > BRIEF_LIMIT:
         print(f"  {len(locations) - BRIEF_LIMIT} more scope groups in private JSON; match the action ID.", file=stream)
+
+
+def brief_locations(group, scopes, shared, labels, stream, *, pooled_patch=False):
+    locations = {}
+    live, inferred, uncertain, checks, notes = set(), set(), set(), set(), set()
+    for scope, members in scopes:
+        asset = scope["asset"]
+        verification = scope["verification"]
+        name, status = scope["workload"], scope["status"]
+        if status == "confirmed":
+            observed = inferred if verification == INFERRED_CHILD_CHECK else live
+            observed.add((asset["account"], asset["region"], name))
+        else:
+            uncertain.add(asset_key(asset))
+        if verification:
+            checks.add(verification)
+        if note := image_deployment_note(scope, members):
+            notes.add(note)
+        locations.setdefault(_location_key(group, scope, members), []).append((name, members))
+
+    _print_deployment(live, inferred, uncertain, len(locations), stream)
+    summarize_names = len(locations) == 1 and (len(live) > 1 or bool(inferred))
+    _print_location_sample(locations, shared, labels, stream, summarize_names=summarize_names,
+                           pooled_patch=pooled_patch)
     for check in sorted(checks - shared.keys()):
         print(f"    {check}", file=stream)
     if PACKAGE_EXECUTION_CHECK in shared:
@@ -245,6 +270,85 @@ def print_section_summary(sections, limit, stream):
         print(f"{title} (P2/P3): {changes} proposed {noun}. Showing {shown} of {len(section)} {unit}.", file=stream)
 
 
+def _next_step(group, bundled_tool):
+    if bundled_tool:
+        return BUNDLED_TOOL_NEXT
+    if group.get("multiple_fixes"):
+        return "Check which vendor release covers every advisory. A higher version alone is not proof"
+    if group["action"] == "PATCH":
+        return "Review the update to " + terminal(group["fixed_version"], limit=None)
+    if group["action"] == "MITIGATE":
+        return "Check whether temporary protection is available"
+    return "Verify whether a fixed version applies"
+
+
+def _print_action_ids(group, siblings, pooled, stream):
+    shown = brief_card_actions(group, siblings)
+    if pooled:
+        ids = ", ".join(item["id"] for item in shown)
+        more = len(siblings) - len(shown)
+        suffix = f" (+{more} more in private JSON)" if more > 0 else ""
+        print(f"  Action IDs: {ids}{suffix}", file=stream)
+        return
+    if len(siblings) > 1:
+        shown_scopes = action_scope_keys(group)
+        other_scopes = set().union(*(action_scope_keys(sibling) for sibling in siblings[1:]))
+        remaining = len(other_scopes - shown_scopes)
+        more = (f"{remaining} more scope{'s' if remaining != 1 else ''} in private JSON; "
+                if remaining else "Same scope; ")
+        print(f"  {more}{len(siblings)} separate action IDs. No shared change target was established.", file=stream)
+    print(f"  Action ID: {shown[0]['id']}", file=stream)
+
+
+def _print_card(card, siblings, change, shared, labels, stream):
+    group, scopes, rebuilds = card
+    package = terminal(group["package"], limit=None)
+    version = terminal(group["evidence"][0]["reported_version"], limit=None)
+    multiple_fixes = group.get("multiple_fixes")
+    bundled_tool = BUNDLED_TOOL in action_diagnostics(group)
+    action = _next_step(group, bundled_tool)
+    host = " [EC2 host]" if group["priority"] in {P0, P1} and ec2_card(group) else ""
+    print(f"\n{TIMING[group['priority']]} | {package} (reported {version}){host}", file=stream)
+    pooled = group["action"] == "PATCH" and len(siblings) > 1 and not multiple_fixes
+    if pooled:
+        print(f"  {coverage_label(group, 'image')}. Same candidate, separate changes. "
+              "No shared change target was established.", file=stream)
+        if any(row["arch"] is None for row in group["evidence"]):
+            print("  Architecture not reported. Check the build for each image.", file=stream)
+    else:
+        print(f"  {coverage_label(group)}", file=stream)
+    if change:
+        print("  Since prior capture: " + change["state"].replace("_", " ") + ".", file=stream)
+    print(f"  Next step: {action}.", file=stream)
+    # A sampled scope may omit version guidance, so the advisory always belongs on the card.
+    if multiple_fixes:
+        brief_fixes(brief_card_actions(group, siblings), len(siblings), stream)
+    elif group["action"] != "PATCH":
+        print(f"  Advisory: {terminal(group['advisories'][0], limit=None)}", file=stream)
+    if group.get("overdue_findings"):
+        unit = "card" if multiple_fixes or pooled else "change"
+        print(f"  Findings past your SLA in this {unit}: {group['overdue_findings']}", file=stream)
+    if unknown := group.get("sla_unknown_age_findings"):
+        noun = "finding" if unknown == 1 else "findings"
+        print(f"  Cannot check the SLA for {unknown} {noun} with unknown age. "
+              "Verify the scanner's first observation time.", file=stream)
+    if group["change_target"]:
+        print(f"  Change target: {terminal(group['change_target'], limit=None)}", file=stream)
+    brief_locations(group, scopes, shared, labels, stream, pooled_patch=pooled)
+    brief_rebuilds(rebuilds, labels, shared, stream)
+    if bundled_tool:
+        print("  Evidence: Likely bundled binary; the executable path is an unverified clue.", file=stream)
+    elif group["evidence_kind"] == "declared_manifest":
+        print("  Evidence: A manifest declares this version. The installed version is unconfirmed.", file=stream)
+    elif group["evidence_kind"] in {"installed", "os_database"}:
+        print("  Evidence: The scanner identified this version as installed.", file=stream)
+    for step in group["verification_steps"]:
+        if step not in shared and not (bundled_tool and step == GUIDANCE[BUNDLED_TOOL]):
+            print(f"  Verify: {step}", file=stream)
+    if not multiple_fixes:  # Each fixed version above already carries its own action ID.
+        _print_action_ids(group, siblings, pooled, stream)
+
+
 def brief(report, stream):
     print_impact(report, stream)
     actions = len(report["queue"])
@@ -290,75 +394,8 @@ def brief(report, stream):
         print("Shared checks for the cards below:", file=stream)
         for check, count in shared.items():
             print(f"  {BRIEF_SHARED_CHECKS[check]} ({count} cards): {check}", file=stream)
-    for index, ((group, scopes, rebuilds), siblings) in enumerate(zip(cards, selected, strict=True)):
+    for index, (card, siblings) in enumerate(zip(cards, selected, strict=True)):
         if heading := headings.get(index):
             print(f"\n{heading}:", file=stream, end="")
-        package = terminal(group["package"], limit=None)
-        version = terminal(group["evidence"][0]["reported_version"], limit=None)
-        multiple_fixes = group.get("multiple_fixes")
-        bundled_tool = BUNDLED_TOOL in action_diagnostics(group)
-        if bundled_tool:
-            action = BUNDLED_TOOL_NEXT
-        elif multiple_fixes:
-            action = "Check which vendor release covers every advisory. A higher version alone is not proof"
-        elif group["action"] == "PATCH":
-            action = "Review the update to " + terminal(group["fixed_version"], limit=None)
-        elif group["action"] == "MITIGATE":
-            action = "Check whether temporary protection is available"
-        else:
-            action = "Verify whether a fixed version applies"
-        host = " [EC2 host]" if group["priority"] in {P0, P1} and ec2_card(group) else ""
-        print(f"\n{TIMING[group['priority']]} | {package} (reported {version}){host}", file=stream)
-        pooled = group["action"] == "PATCH" and len(siblings) > 1 and not multiple_fixes
-        if pooled:
-            print(f"  {coverage_label(group, 'image')}. Same candidate, separate changes. "
-                  "No shared change target was established.", file=stream)
-            if any(row["arch"] is None for row in group["evidence"]):
-                print("  Architecture not reported. Check the build for each image.", file=stream)
-        else:
-            print(f"  {coverage_label(group)}", file=stream)
-        if change := activity.get(group["id"]):
-            print("  Since prior capture: " + change["state"].replace("_", " ") + ".", file=stream)
-        print(f"  Next step: {action}.", file=stream)
-        # A sampled scope may omit version guidance, so the advisory always belongs on the card.
-        if multiple_fixes:
-            brief_fixes(brief_card_actions(group, siblings), len(siblings), stream)
-        elif group["action"] != "PATCH":
-            print(f"  Advisory: {terminal(group['advisories'][0], limit=None)}", file=stream)
-        if group.get("overdue_findings"):
-            unit = "card" if multiple_fixes or pooled else "change"
-            print(f"  Findings past your SLA in this {unit}: {group['overdue_findings']}", file=stream)
-        if unknown := group.get("sla_unknown_age_findings"):
-            noun = "finding" if unknown == 1 else "findings"
-            print(f"  Cannot check the SLA for {unknown} {noun} with unknown age. "
-                  "Verify the scanner's first observation time.", file=stream)
-        if group["change_target"]:
-            print(f"  Change target: {terminal(group['change_target'], limit=None)}", file=stream)
-        brief_locations(group, scopes, shared, labels_by_asset, stream, pooled_patch=pooled)
-        brief_rebuilds(rebuilds, labels_by_asset, shared, stream)
-        if bundled_tool:
-            print("  Evidence: Likely bundled binary; the executable path is an unverified clue.", file=stream)
-        elif group["evidence_kind"] == "declared_manifest":
-            print("  Evidence: A manifest declares this version. The installed version is unconfirmed.", file=stream)
-        elif group["evidence_kind"] in {"installed", "os_database"}:
-            print("  Evidence: The scanner identified this version as installed.", file=stream)
-        for step in group["verification_steps"]:
-            if step not in shared and not (bundled_tool and step == GUIDANCE[BUNDLED_TOOL]):
-                print(f"  Verify: {step}", file=stream)
-        if multiple_fixes:
-            continue  # Each fixed version above carries its own action ID.
-        shown = brief_card_actions(group, siblings)
-        if pooled:
-            ids = ", ".join(item["id"] for item in shown)
-            more = len(siblings) - len(shown)
-            suffix = f" (+{more} more in private JSON)" if more > 0 else ""
-            print(f"  Action IDs: {ids}{suffix}", file=stream)
-            continue
-        if len(siblings) > 1:
-            shown_scopes = action_scope_keys(group)
-            other_scopes = set().union(*(action_scope_keys(sibling) for sibling in siblings[1:]))
-            remaining = len(other_scopes - shown_scopes)
-            more = (f"{remaining} more scope{'s' if remaining != 1 else ''} in private JSON; "
-                    if remaining else "Same scope; ")
-            print(f"  {more}{len(siblings)} separate action IDs. No shared change target was established.", file=stream)
-        print(f"  Action ID: {shown[0]['id']}", file=stream)
+        group, _, _ = card
+        _print_card(card, siblings, activity.get(group["id"]), shared, labels_by_asset, stream)
