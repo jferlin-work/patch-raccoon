@@ -61,6 +61,20 @@ class CaptureReceiptTests(unittest.TestCase):
             render(after, "markdown", scoped, route_filter=("owner", owner))
             self.assertNotIn("Inventory capture", scoped.getvalue())
 
+    def test_missing_scope_explains_how_to_supply_it(self):
+        findings_only = diagnose(Path("examples/portable.json"), policy=Policy(datetime.fromisoformat(AS_OF)))
+        for report in (findings_only, self.report({"workloads": []})):
+            for fmt in ("brief", "text", "markdown"):
+                with self.subTest(format=fmt, inventory=report["sources"]["inventory"]):
+                    output = rendered(report, fmt)
+                    self.assertIn("A missing match is not a confirmed absence.", output)
+                    self.assertIn("Pass ECS or Kubernetes converter output to --workloads", output)
+                    self.assertIn("docs/ecs.md or docs/kubernetes.md", output)
+            self.assertNotIn("--workloads", rendered(report, "metrics-jsonl"))
+            scoped = StringIO()
+            render(report, "markdown", scoped, route_filter=("owner", "no matching owner"))
+            self.assertNotIn("Inventory capture", scoped.getvalue())
+
     def test_missing_invalid_and_stale_metadata_never_rewrite_queue(self):
         raw = {"workloads": []}
         self.assertEqual(self.report(raw)["inventory_capture"], {"state": "not_reported"})

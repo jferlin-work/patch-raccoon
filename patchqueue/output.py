@@ -9,7 +9,7 @@ import unicodedata
 
 from .adapters import UNKNOWN_VALUE, file_locator_parts, inspector_language_label
 from .age import age_summary
-from .diagnostics import GUIDANCE, SURFACE_CHECKS, verification_steps
+from .diagnostics import BUNDLED_TOOL, BUNDLED_TOOL_NEXT, GUIDANCE, SURFACE_CHECKS, verification_steps
 from .ecr import registry_host
 from .impact import BOUND_BASES, IMAGE_KINDS, PATCH_LIMIT, SCOPE_LIMIT, impact, observed
 from .work_summary import WORK_CATEGORIES, asset_key as work_asset_key, work_summary
@@ -430,6 +430,8 @@ def print_capture_summary(capture, stream):
     if state != "reported":
         reason = "not supplied" if state == "not_reported" else "could not be verified against the supplied rows"
         print(f"Inventory capture scope: {reason}. A missing match is not a confirmed absence.", file=stream)
+        print("Pass ECS or Kubernetes converter output to --workloads; see docs/ecs.md or docs/kubernetes.md.",
+              file=stream)
         return
     scope = {
         "listed_tasks_reconciled": "supplied ECS task listing reconciled",
@@ -497,8 +499,8 @@ def print_work_summary(report, groups, has_inventory, patches, stream, *, markdo
         print(f"Separate retirement review: {count(reviewed, 'reviewed candidate')}.", file=stream)
     if potential:
         print("Exception reviews are not approvals.", file=stream)
-    if include_capture and "inventory_capture" in report:
-        print_capture_summary(report["inventory_capture"], stream)
+    if include_capture:
+        print_capture_summary(report.get("inventory_capture", {"state": "not_reported"}), stream)
     if markdown:
         print(file=stream)
 
@@ -506,8 +508,8 @@ def print_work_summary(report, groups, has_inventory, patches, stream, *, markdo
 def print_impact(report, stream, *, groups=None, markdown=False, filtered=False):
     selected = report["queue"] if groups is None else groups
     if not selected:
-        if not filtered and "inventory_capture" in report:
-            print_capture_summary(report["inventory_capture"], stream)
+        if not filtered:
+            print_capture_summary(report.get("inventory_capture", {"state": "not_reported"}), stream)
         return
     has_inventory = report["sources"]["inventory"] == "provided"
     scopes, patches = impact(selected, has_inventory)
@@ -687,7 +689,8 @@ def handoff(report, format_, stream, route_filter=None):
             print(f"## {group['priority']} {group['action']}\n", file=stream)
             print(f"    {coverage_label(group)}", file=stream)
             for label, value in (("Package", group["package"]), ("Reported version", reported),
-                                 ("Candidate fix", group["fixed_version"]), ("Owner", group["owner"]),
+                                 ("Scanner-reported component fix" if BUNDLED_TOOL in diagnostics else "Candidate fix",
+                                  group["fixed_version"]), ("Owner", group["owner"]),
                                  ("Change target", group["change_target"]), ("Evidence", group["evidence_kind"]),
                                  ("Remediation surface", surfaces), ("Surface evidence", surface_basis),
                                  ("Reasons", ", ".join(reasons)), ("Action ID", group["id"])):
@@ -846,6 +849,8 @@ def summary(report, out):
         codes = action_diagnostics(group)
         diagnostic_text = " | diagnostics=" + ", ".join(codes) if codes else ""
         fix = f" -> {terminal(group['fixed_version'])}" if group["fixed_version"] else ""
+        if fix and BUNDLED_TOOL in codes:
+            fix = f" | scanner-reported component fix={terminal(group['fixed_version'])}"
         surfaces, surface_basis = action_surfaces(group)
         owner = f" | owner={terminal(group['owner'])}" if group["owner"] else ""
         print(f"{group['priority']} {group['action']} {terminal(group['package'])}{fix}"
@@ -1489,7 +1494,10 @@ def brief(report, stream):
         package = terminal(group["package"], limit=None)
         version = terminal(group["evidence"][0]["reported_version"], limit=None)
         multiple_fixes = group.get("multiple_fixes")
-        if multiple_fixes:
+        bundled_tool = BUNDLED_TOOL in action_diagnostics(group)
+        if bundled_tool:
+            action = BUNDLED_TOOL_NEXT
+        elif multiple_fixes:
             action = "Check which vendor release covers every advisory. A higher version alone is not proof"
         elif group["action"] == "PATCH":
             action = "Review the update to " + terminal(group["fixed_version"], limit=None)
@@ -1526,12 +1534,14 @@ def brief(report, stream):
             print(f"  Change target: {terminal(group['change_target'], limit=None)}", file=stream)
         brief_locations(group, scopes, shared, labels_by_asset, stream, pooled_patch=pooled)
         brief_rebuilds(rebuilds, labels_by_asset, shared, stream)
-        if group["evidence_kind"] == "declared_manifest":
+        if bundled_tool:
+            print("  Evidence: Likely bundled binary; the executable path is an unverified clue.", file=stream)
+        elif group["evidence_kind"] == "declared_manifest":
             print("  Evidence: A manifest declares this version. The installed version is unconfirmed.", file=stream)
         elif group["evidence_kind"] in {"installed", "os_database"}:
             print("  Evidence: The scanner identified this version as installed.", file=stream)
         for step in group["verification_steps"]:
-            if step not in shared:
+            if step not in shared and not (bundled_tool and step == GUIDANCE[BUNDLED_TOOL]):
                 print(f"  Verify: {step}", file=stream)
         if multiple_fixes:
             continue  # Each fixed version above carries its own action ID.

@@ -8,6 +8,7 @@ import json
 import re
 
 from .adapters import INSPECTOR_LANGUAGE_MANAGERS, NODE_MANAGERS, PYTHON_MANAGERS, UNKNOWN_VALUE
+from .diagnostics import BUNDLED_TOOL, GUIDANCE
 from .ecr_evidence import ACCOUNT, REPOSITORY
 from .impact import BOUND_BASES
 from .inputs import AWS_ARN, AWS_REGION, DIGEST, EC2, ECR, InputError, fresh, obj, read_json, rows, time
@@ -259,6 +260,9 @@ def verified_asset(row):
 def classify_with_reason(row, verified_base=False):
     if not verified_asset(row):
         return "unclassified", "artifact_identity_unverified"
+    if BUNDLED_TOOL in row.get("diagnostic_codes", ()):
+        # This is a verification route, not a claim that a tool release exists.
+        return "bundled_binary", BUNDLED_TOOL
     if row["action"] in {"MITIGATE", "VERIFY_FIX"}:
         return "no_fix", None
     evidence = row["evidence_kind"]
@@ -510,6 +514,11 @@ def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None)
             if owner_conflicts:
                 extra["owner_conflicts"] = owner_conflicts
         status = "conflict" if conflict else "triage" if triage else "resolved"
+        if extra.get("binary_verified") is False:
+            reasons.append(BUNDLED_TOOL)
+            extra["review_next_step"] = GUIDANCE[BUNDLED_TOOL]
+            if status == "resolved":
+                status = "review_required"
         if kind == "likely_base_image":
             reasons.append("base_lineage_unverified")
             extra["lineage_verified"] = False
@@ -537,6 +546,8 @@ def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None)
                 unresolved.add("mixed_remediation_kinds")
                 extra["component_fix_kinds"] = sorted(kinds)
             extra["unclassified_reasons"] = sorted(unresolved or {"no_evidence"})
+        if kind == "bundled_binary" and ("bundled_binary", BUNDLED_TOOL) in classifications:
+            extra["binary_verified"] = False
         add(group["id"], kind, group["priority"], action_scopes(group), **extra)
     for build in builds:
         key = [build[field] for field in ("base_manifest_digest", "source_layer_hash", "base_target", "base_owner")]
