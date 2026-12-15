@@ -179,14 +179,14 @@ def targets(config):
 def validate(config):
     if (not isinstance(config, dict) or config.get("format") != FORMAT
             or set(config) - {"format", "source", "destination", "destinations", "workloads", "digest_map",
-                              "kev", "epss", "coverage", "base_lineage", "package_graph", "policy"}):
+                              "kev", "epss", "coverage", "base_lineage", "package_graph", "policy", "guided"}):
         raise SetupError("Unknown configuration version or fields.")
     endpoint(config.get("source"), SOURCES)
     targets(config)
     for name in ("workloads", "digest_map", "kev", "base_lineage", "package_graph"):
         if name in config:
             field("file", config[name])
-    if "digest_map" in config and "workloads" not in config:
+    if "digest_map" in config and not ({"workloads", "guided"} & config.keys()):
         raise SetupError("--digest-map requires --workloads.")
     if "epss" in config:
         field("epss_file", config["epss"])
@@ -463,6 +463,8 @@ def run_saved(argv):
     args = parser.parse_args(argv)
     try:
         config = load_config(args.name)
+        if "guided" in config:
+            raise SetupError("Use contrib.weekly run with --guided-inputs for this saved setup.")
         source = config["source"]
         configured = targets(config)
         from .tickets import choose_targets, make_plan, sync

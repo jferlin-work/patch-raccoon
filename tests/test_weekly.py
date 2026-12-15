@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import patch
 
 from make_demo import ACCOUNT, ECR, HOST_1, REGION, WEB, finding, target
-from contrib import weekly
+from contrib import collect_resource_tags, guided_inputs, weekly
 from contrib.connections import FORMAT as SETUP
 from patchqueue.pages import FORMAT
 
@@ -73,6 +73,134 @@ class WeeklyTests(unittest.TestCase):
 
     def first(self, *args, **kwargs):
         return self.cli("run", "--bootstrap", "--capture", self.capture(10), *args, **kwargs)
+
+    def guided_fixture(self, age):
+        stamp = self.clock - timedelta(hours=age)
+        directory = self.root / f"guided-{age}"
+        directory.mkdir()
+        tags = directory / "resource-tags"
+        tags.mkdir()
+        repo, digest = WEB.split("@")
+        task = f"arn:aws:ecs:{REGION}:{ACCOUNT}:task/sample"
+        scope = {"schema": collect_resource_tags.SCOPE_SCHEMA, "account": ACCOUNT, "region": REGION,
+                 "tag_keys": ["Owner"], "resources": [{"kind": collect_resource_tags.REPOSITORY, "id": repo}]}
+        data = {"schema": collect_resource_tags.RESOURCES_SCHEMA,
+                "resources": [{"kind": collect_resource_tags.REPOSITORY, "id": repo, "tags": {"Owner": "sample"}}]}
+        payload = json.dumps(data).encode()
+        (tags / "resources.json").write_bytes(payload)
+        docs = {
+            directory / "capture.json": {"observed_at": stamp.isoformat()},
+            directory / "listed.json": {"taskArns": [task]},
+            directory / "describe-1.json": {"failures": [], "tasks": [{"taskArn": task, "lastStatus": "RUNNING",
+                "containers": [{"name": "web", "lastStatus": "RUNNING",
+                                "image": f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/{repo}:test",
+                                "imageDigest": digest}]}]},
+            tags / "manifest.json": {"schema": collect_resource_tags.MANIFEST_SCHEMA, "account": ACCOUNT,
+                "region": REGION, "observed_at": stamp.isoformat(), "resource_count": 1, "complete": True,
+                "coverage": {ECR: "not_requested", "AWS_EC2_INSTANCE": "not_requested",
+                             collect_resource_tags.REPOSITORY: "complete"}, "tag_keys": ["Owner"],
+                "resources_sha256": sha256(payload).hexdigest(),
+                "scope_sha256": collect_resource_tags.reviewed_scope_sha256(scope)},
+            self.root / "tag-scope.json": scope,
+            self.root / "routes.json": {"schema": "patch-raccoon/routing-policy/v1",
+                "default_owner": "triage", "tags": {"default": {"owner": {"Owner": {"sample": "sample-team"}}}},
+                "rules": [{"id": "apps", "fix_kind": "app_dependency", "owner": "fallback",
+                           "issue_type": "Task", "destination": "github:fictional/private", "labels": []}]},
+            self.root / "workload-context.json": {"workloads": [
+                {"workload": f"{task}#web", "owner": "sample-team", "change_target": "sample/build",
+                 "environment": "prod"}]},
+        }
+        for path, document in docs.items():
+            path.write_text(json.dumps(document))
+        self.config["guided"] = {"provider": "ecs", "routing_policy": "private/routes.json",
+                                 "tag_scope": "private/tag-scope.json",
+                                 "workload_context": "private/workload-context.json"}
+        self.save()
+        return directory
+
+    def guided_findings(self, age):
+        capture = Path(self.capture(age, count=2, image=True))
+        manifest = json.loads((capture / "manifest.json").read_bytes())
+        stamp = manifest["startedAt"]
+        raw = json.dumps({"findings": [
+            finding(i, WEB, kind=ECR, manager="PYTHON", package="sample-lib", version="1.2.3",
+                    severity="CRITICAL", path="/usr/lib/site-packages/sample_lib-1.2.3.dist-info/METADATA",
+                    updated=stamp) for i in (1, 2)]}).encode()
+        (capture / "page-000001.json").write_bytes(raw)
+        manifest["pages"][0]["sha256"] = sha256(raw).hexdigest()
+        (capture / "manifest.json").write_text(json.dumps(manifest))
+        return capture
+
+    def test_guided_two_previews_pin_routes_and_measure_observed_findings(self):
+        for age, bootstrap in ((10, ("--bootstrap",)), (2, ())):
+            bundle = self.guided_fixture(age)
+            result = self.cli("run", *bootstrap, "--capture", str(self.guided_findings(age)),
+                              "--guided-inputs", str(bundle))
+            run = self.root / result["output"]
+            read = lambda name: json.loads((run / name).read_bytes())
+            queue, routing, review = map(read, ("queue.json", "routing.json", "pilot-review.json"))
+            self.assertEqual(queue["policy"]["as_of"], routing["as_of"])
+            self.assertEqual(routing["as_of"], review["as_of"])
+            self.assertEqual(review["findings_on_observed_running_images"], 2)
+            item, = review["candidates"]
+            self.assertEqual((item["route_status"], item["owner"]), ("resolved", "sample-team"))
+            self.assertEqual(item["reasons"], ["P1", "largest_observed_group"])
+            self.assertIsNone(review["tickets_closed"])
+            self.assertIsNone(review["triage_hours"])
+            self.assertFalse((run / "tickets.json").exists())
+            self.assertEqual(self.check(window="12")["check"], "ok")
+        self.assertEqual(result["comparison"], "compared")
+        (run / "routing.json").write_text("{}")
+        self.assertEqual(self.check(rc=3, window="12")["check"], "invalid")
+
+    def test_pilot_extra_does_not_expand_mixed_or_unrouted_scopes(self):
+        def action(id_, priority, *, observed=True):
+            return {"id": id_, "action": "PATCH", "priority": priority, "findings": 3, "assets": 1,
+                    "package": "test", "fixed_version": "2", "evidence": [
+                        {"asset": {"kind": ECR, "account": ACCOUNT, "region": REGION, "id": WEB},
+                         "finding_ref": str(i), "workload": "test", "workload_live_confirmed": True,
+                         "image_identity_basis": "exact" if observed or i != 2 else "platform_child"}
+                        for i in range(3)]}
+        queue = [action("mixed", "P2_VERIFY", observed=False), action("unresolved", "P2_VERIFY"),
+                 action("absent-destination", "P2_VERIFY"), action("urgent-review", "P1_NEXT", observed=False),
+                 action("urgent-no-destination", "P1_NEXT"), action("p0", "P0_NOW"), action("eligible", "P2_VERIFY")]
+        route = {"items": [{"id": a["id"], "status": "review_required" if a["id"] in
+                            {"unresolved", "urgent-review"} else "resolved",
+                            "owner": "owner", "route": None if a["id"] in {"absent-destination", "urgent-no-destination"}
+                            else {"destination": "fictional"}} for a in queue]}
+        report = {"queue": queue, "policy": {"as_of": self.clock.isoformat()}}
+        result = guided_inputs.pilot_review(report, route)
+        self.assertEqual([row["action_id"] for row in result["candidates"]],
+                         ["urgent-review", "urgent-no-destination", "eligible"])
+        self.assertEqual(result["candidates"][1]["route_status"], "destination_missing")
+        self.assertEqual(result["P0_separate_review"], ["p0"])
+
+    def test_guided_rejects_misbound_receipt_even_with_matching_manifest_pin(self):
+        bundle = self.guided_fixture(2)
+        resources = bundle / "resource-tags" / "resources.json"
+        manifest = bundle / "resource-tags" / "manifest.json"
+        payload = json.loads(resources.read_text())
+        payload["resources"][0]["id"] = "other-repository"
+        raw = json.dumps(payload).encode()
+        resources.write_bytes(raw)
+        receipt = json.loads(manifest.read_text())
+        receipt["resources_sha256"] = sha256(raw).hexdigest()
+        manifest.write_text(json.dumps(receipt))
+        result = self.cli("run", "--bootstrap", "--capture", str(self.guided_findings(2)),
+                          "--guided-inputs", str(bundle), rc=2)
+        self.assertEqual(result["failure"], "guided_tags")
+        self.assertEqual(list(self.root.glob("run-*")), [])
+
+    def test_guided_rejects_wrong_roster_and_does_not_publish(self):
+        bundle = self.guided_fixture(2)
+        manifest = bundle / "resource-tags" / "manifest.json"
+        data = json.loads(manifest.read_text())
+        data["scope_sha256"] = "0" * 64
+        manifest.write_text(json.dumps(data))
+        result = self.cli("run", "--bootstrap", "--capture", str(self.guided_findings(2)),
+                          "--guided-inputs", str(bundle), rc=2)
+        self.assertEqual(result["failure"], "guided_tags")
+        self.assertEqual(list(self.root.glob("run-*")), [])
 
     def test_weekly_delta_and_preview_without_delivery(self):
         before = self.first()

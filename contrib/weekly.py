@@ -16,6 +16,7 @@ from patchqueue.inputs import AWS_TYPES, MAX_JSON_BYTES, complete_rows, read_jso
 from patchqueue.output import render
 from .collect_inspector import CollectionError, collect_selected, single_account_filters
 from .connections import ScopeParser, field, load_config, make_policy, targets, ticket_draft
+from .guided_inputs import GUIDED_FILES, assemble, capture_tags, checked, render_review, settings
 from .issue_api import DeliveryError
 from .private_files import private_directory, staged_run
 from .tickets import make_plan, validate_plan
@@ -98,6 +99,8 @@ def verify_output(receipt):
     names = {"snapshot.json", "queue.json", "brief.txt"}
     if receipt["tickets"]["destinations"]:
         names.update(("draft.md", "tickets.json"))
+    if receipt["inputs"].get("guided"):
+        names.update(GUIDED_FILES)
     hashes = receipt["sha256"]
     if directory.is_symlink() or set(hashes) != names:
         raise ValueError
@@ -164,11 +167,12 @@ def validate_input(report, source, health, phase):
         raise ValueError
 
 
-def preview(run, report, destinations, health):
-    plan = make_plan(destinations, report)
-    validate_plan(plan)
-    health["tickets"].update(planned=len(plan["actions"]), held_back=len(plan["actions"]),
-                             destinations=len(destinations))
+def preview(run, report, destinations, health, *, guided=False):
+    plan = None if guided else make_plan(destinations, report)
+    if plan is not None:
+        validate_plan(plan)
+    pending = 0 if plan is None else len(plan["actions"])
+    health["tickets"].update(planned=pending, held_back=pending, destinations=len(destinations))
     for filename, kind in (("brief.txt", "brief"), ("queue.json", "json"), ("snapshot.json", "snapshot-json")):
         with (run / filename).open("w", encoding="utf-8") as out:
             render(report, kind, out)
@@ -198,6 +202,15 @@ def verify_auxiliary_scope(config, source, hashes):
                 raise ValueError
 
 
+def setup_fingerprint(config, guided):
+    if not guided:
+        return fingerprint(config)
+    data = settings(config)
+    pins = {key: checksum(checked(Path(data[key])))
+            for key in ("tag_scope", "routing_policy", "workload_context") if key in data}
+    return fingerprint([config, pins])
+
+
 def prepare(args, db, health):
     def phase(stage):
         if health["phases"]:
@@ -211,10 +224,16 @@ def prepare(args, db, health):
         raise ValueError
     config = load_config(args.name)
     source = config["source"]
-    if (source["type"] != "aws" or set(config) - {"format", "source", "destination", "destinations",
-                                                  "policy", "workloads", "digest_map"}):
+    guided = args.guided_inputs is not None
+    allowed = {"format", "source", "destination", "destinations", "policy", "digest_map"}
+    if guided:
+        allowed.update(("guided", "kev"))
+    else:
+        allowed.add("workloads")
+    if source["type"] != "aws" or set(config) - allowed or guided != ("guided" in config):
         raise ValueError  # Never silently drop an optional input.
-    health["setup_sha256"] = fingerprint(config)
+    data = settings(config) if guided else None
+    health["setup_sha256"] = setup_fingerprint(config, guided)
     health["inputs"]["digest_map"] = "supplied" if "digest_map" in config else "not_supplied"
     if (args.collect != (args.expect_total is not None) or (args.collect and args.expect_total < 0)
             or not 1 <= args.max_age_hours < 168):
@@ -235,20 +254,27 @@ def prepare(args, db, health):
             phase("collect")
             capture = run / "capture"
             collect_selected(capture, source["profile"], source["region"], source["account"], args.expect_total)
+        effective = dict(config)
+        if guided:
+            health["inputs"]["guided"] = True
+            phase("guided_inventory")
+            effective["workloads"] = assemble(args.guided_inputs, data, run, digest_map=config.get("digest_map"))
+            phase("guided_tags")
+            tag_dir, tag_pin = capture_tags(args.guided_inputs, data, source, run, live=args.collect)
         phase("inputs")
         if capture.is_symlink() or not capture.is_dir():
             raise ValueError
         files = {"manifest": capture / "manifest.json"}
-        files.update({key: Path(config[key]) for key in ("workloads", "digest_map") if key in config})
+        files.update({key: Path(effective[key]) for key in ("workloads", "digest_map", "kev") if key in effective})
         for path in files.values():
             regular_file(path, MAX_JSON_BYTES)
         hashes = {key: checksum(path) for key, path in files.items()}
         health["inputs"]["sha256"] = hashes
         phase("inventory_scope")
-        verify_auxiliary_scope(config, source, hashes)
+        verify_auxiliary_scope(effective, source, hashes)
         phase("rank_compare")
         report = diagnose(Capture(capture, args.expect_total), policy=make_policy(config),
-                          workloads=config.get("workloads"), digest_map=config.get("digest_map"),
+                          workloads=effective.get("workloads"), digest_map=config.get("digest_map"), kev=config.get("kev"),
                           previous=prior_path, max_finding_age_hours=args.max_age_hours)
         phase("scope")
         if any(checksum(path) != hashes[key] for key, path in files.items()):
@@ -258,7 +284,13 @@ def prepare(args, db, health):
         health["run_metrics"] = report["run_metrics"]
         health["trend"] = report["delta"]["run_metrics"] if previous else {"state": "baseline"}
         phase("preview")
-        hashes = preview(run, report, targets(config), health)
+        hashes = preview(run, report, [] if guided else targets(config), health, guided=guided)
+        if guided:
+            phase("guided_routing")
+            render_review(run, report, data, tag_dir, tag_pin)
+            if setup_fingerprint(config, True) != health["setup_sha256"]:
+                raise ValueError
+            hashes.update({name: checksum(run / name) for name in GUIDED_FILES})
         phase("publish")
     health.update(output=destination.name, sha256=hashes)
 
@@ -317,7 +349,7 @@ def verdict(args, receipt):
     end = time(receipt["finished_at"], "end")
     capture = time(receipt["inputs"]["started_at"], "capture")
     if (not 1 <= args.within_hours < 168 or not start <= end <= current or capture > end
-            or receipt["setup_sha256"] != fingerprint(load_config(args.name))):
+            or receipt["setup_sha256"] != setup_fingerprint(load_config(args.name), receipt["inputs"].get("guided", False))):
         return "invalid"
     if args.scheduled_at and receipt.get("slot_id") != fingerprint([args.name, args.scheduled_at]):
         return "missed"
@@ -358,6 +390,7 @@ def main(argv=None):
     mode.add_argument("--capture", type=Path, help="local count-verified capture directory")
     mode.add_argument("--collect", action="store_true", help="explicitly use the saved read-only SSO profile")
     run.add_argument("--expect-total", type=int, help="fresh independent count, required only with --collect")
+    run.add_argument("--guided-inputs", type=Path, help="prepare inventory, tags and routing from local exports")
     run.add_argument("--bootstrap", action="store_true", help="explicit first baseline only")
     run.add_argument("--max-age-hours", type=int, default=24)
     run.set_defaults(handler=execute)
