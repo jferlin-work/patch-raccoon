@@ -2,9 +2,9 @@
 
 Run from the unzipped source or the root of a checkout. Paths in a saved setup are relative to the directory where you run it, unless absolute. Use the same working directory for a scheduled job.
 
-1. Run `python3 start.py connect`. Choose a source, zero, one or multiple issue destinations and an optional SLA. Setup validates the shape of the scope. It calls no provider and writes nothing until you explicitly save.
-2. Save as a short name such as `team`. The wizard creates `private/team.json`. Reopen the plan with `python3 start.py connect --config team`. The file contains scope and policy. Credentials stay in the operator's existing CLI or browser session.
-3. Run `python3 start.py run team` for a file source. The output includes a brief and detailed queue. If you selected a tracker, the run also prepares a private Markdown ticket draft. A run publishes the files together after validation. A failed run preserves previous results. To generate only a named local draft, use `python3 start.py connect --config team --preview review`.
+See the [runnable file example](README.md#save-a-setup-and-inspect-the-evidence). To set up interactively run `python3 start.py connect`. It validates locally and writes nothing until you save. A name like `team` creates `private/team.json` with scope and policy, not credentials. Reopen with `python3 start.py connect --config team`.
+
+`python3 start.py run team` publishes the complete local run together after validation. Tracker selections add a private Markdown draft. Failures preserve prior runs. Use `python3 start.py connect --config team --preview review` for only a new local draft.
 
 Configurations and individually named previews use new filenames. To change settings, edit the private JSON locally or save another setup. Every use validates the configuration again. Use private, operator-owned storage. POSIX outputs are owner-only. On Windows use a private directory with suitable ACLs. Generated shell recipes use POSIX syntax.
 
@@ -19,11 +19,11 @@ There is no default SLA. To apply an existing policy, add `--policy path/to/poli
 }
 ```
 
-The equivalent SLA flag is `--sla high=10,medium=45`. Select any subset of CRITICAL, HIGH, MEDIUM, LOW, INFORMATIONAL and UNTRIAGED. Limits are whole elapsed days from the scanner's first observation. Exactly at the limit is within target. A missing or future first observation leaves the age unknown. Unspecified severities have no deadline. The brief counts overdue and unknown-age findings separately. The private queue retains per-finding and per-action details.
+Or use `--sla high=10,medium=45`. Choose any subset of CRITICAL, HIGH, MEDIUM, LOW, INFORMATIONAL and UNTRIAGED. [Exact deadlines and unknown ages](outputs.md#finding-age-and-sla)
 
-Policy JSON can also set the engine's existing `max_context_age_hours`, `max_runtime_age_hours`, `max_epss_age_days` and `high_epss` settings. Missing settings inherit the native defaults. Thresholds apply only where the input supplies relevant evidence. [Python policy and input contract](api.md)
+Policy JSON can also set the engine's existing `max_context_age_hours`, `max_runtime_age_hours`, `max_epss_age_days` and `high_epss` settings. Missing settings inherit the native defaults. Thresholds apply only where the input supplies relevant evidence. [Python policy and input contract](inputs.md#python-api)
 
-For ECR images, attach a private rebuild map with `--base-lineage FILE`, an installed dependency graph with `--package-graph FILE`, or an index/tag manifest map with `--digest-map FILE` (requires `--workloads FILE`). Attach local threat and scan evidence with `--kev FILE`, `--epss FILE` (`.csv` or `.csv.gz`), and repeatable `--coverage FILE`. [Generate the map from build evidence](build-provenance.md)
+For ECR images, attach a private rebuild map with `--base-lineage FILE`, an installed dependency graph with `--package-graph FILE`, or an index/tag manifest map with `--digest-map FILE` (requires `--workloads FILE`). Attach local threat and scan evidence with `--kev FILE`, `--epss FILE` (`.csv` or `.csv.gz`), and repeatable `--coverage FILE`. [Generate the map from build evidence](installed-dependencies.md#build-provenance)
 
 ## Choose the source
 
@@ -35,9 +35,7 @@ For ECR images, attach a private rebuild map with `--base-lineage FILE`, an inst
 
 [Create reader roles, see the exact APIs, and choose a file format](read-only-setup.md).
 
-GCP is export-only. Listing existing occurrences requires permission to read them in the selected project, such as the Occurrences Viewer role. Review the permissions of the existing identity with your administrator. The wizard never invokes gcloud, activates scanning or changes IAM. [Google CLI reference](https://docs.cloud.google.com/sdk/gcloud/reference/artifacts/vulnerabilities/list) · [Artifact Analysis investigation guide](https://cloud.google.com/artifact-analysis/docs/investigate-vulnerabilities)
-
-Raw v1 occurrences are not ranked directly. Use the [offline GCP converter](read-only-setup.md#gcp-project-scoped-artifact-analysis-export) to retain the source occurrence and exact asset digest, then use a file setup with the converted JSON. Conversion does not verify completeness.
+Convert [GCP occurrences](read-only-setup.md#gcp-project-scoped-artifact-analysis-export) offline, then use a file setup. The wizard never invokes gcloud, activates scanning or changes IAM. Conversion does not certify completeness.
 
 ## Choose where to track the work
 
