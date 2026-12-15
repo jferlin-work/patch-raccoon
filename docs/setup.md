@@ -16,9 +16,9 @@ Run from the checkout. For a native CLI report under `private/`, create the priv
 
 | Input | What to run |
 |---|---|
-| AWS Inspector `ListFindings` JSON containing a `findings` array, no pending page token | `python3 start.py local export.json` |
-| Verified Raccoon Inspector capture directory | `python3 -m patchqueue --findings-dir DIR --format brief --output private/capture-brief.txt` |
-| Trivy native SchemaVersion 2 JSON with vulnerability results, or `patch-raccoon/v1` JSON | `python3 start.py local export.json` |
+| AWS Inspector `ListFindings` JSON containing a `findings` array, no pending page token | `patch-raccoon local export.json` |
+| Verified Raccoon Inspector capture directory | `patch-raccoon rank --findings-dir DIR --format brief --output private/capture-brief.txt` |
+| Trivy native SchemaVersion 2 JSON with vulnerability results, or `patch-raccoon/v1` JSON | `patch-raccoon local export.json` |
 | GCP Artifact Analysis v1 raw occurrences | Convert using the [GCP instructions](#gcp-project-scoped-artifact-analysis-export); no credentials required for conversion. |
 | Inspector console CSV, other CSV/XLSX, SARIF, PDF/text, or another scanner's raw JSON | Not read directly. Prefer the producing system's supported raw JSON, or map with [the portable format](inputs.md). |
 
@@ -26,15 +26,15 @@ For a new adapter, use a fictional or approved redacted sample. Map finding ID, 
 
 ## Save and reuse a setup
 
-Run `python3 start.py connect` from the root of the source checkout for interactive setup, or follow the [runnable file example](README.md#save-a-setup-and-inspect-the-evidence). A saved name such as `team` creates `private/team.json` with scope and policy, not credentials. Relative paths resolve from the working directory. Use the same directory on later runs.
+Run `patch-raccoon connect` from your private working directory for interactive setup, or follow the [runnable file example](README.md#save-a-setup-and-inspect-the-evidence). A saved name such as `team` creates `private/team.json` with scope and policy, not credentials. Relative paths resolve from the working directory. Use the same directory on later runs.
 
 | Saved source | What to run |
 |---|---|
-| File | `python3 start.py run team` writes a new private brief and queue; `python3 start.py connect --config team --check source` validates the local evidence without running a provider check. |
-| Inspector | Save with `--source aws --profile NAME --region REGION --account ACCOUNT`. For a new capture, use `python3 start.py run team --collect --expect-total "$EXPECTED_TOTAL"`. For an existing verified capture, use `python3 start.py run team --capture "$CAPTURE"`. [Scope, count and retry guidance](collection.md) |
+| File | `patch-raccoon run team` writes a new private brief and queue; `patch-raccoon connect --config team --check source` validates the local evidence without running a provider check. |
+| Inspector | Save with `--source aws --profile NAME --region REGION --account ACCOUNT`. For a new capture, use `patch-raccoon run team --collect --expect-total "$EXPECTED_TOTAL"`. For an existing verified capture, use `patch-raccoon run team --capture "$CAPTURE"`. [Scope, count and retry guidance](collection.md) |
 | GCP | The wizard prints a scoped export command but never runs it. After [converting the export](#gcp-project-scoped-artifact-analysis-export), use a file setup. |
 
-A successful run writes local files together; failures preserve prior runs. With a tracker selected, a run also drafts a ticket. For just the draft, use `python3 start.py connect --config team --preview review`. Neither sends it. Use fresh names or edit the private setup locally. Each run revalidates it. POSIX outputs are owner-only; use private ACLs on Windows. Shell recipes use POSIX syntax.
+A successful run writes local files together; failures preserve prior runs. With a tracker selected, a run also drafts a ticket. For just the draft, use `patch-raccoon connect --config team --preview review`. Neither sends it. Use fresh names or edit the private setup locally. Each run revalidates it. POSIX outputs are owner-only; use private ACLs on Windows. Shell recipes use POSIX syntax.
 
 ## Set a policy once
 
@@ -70,14 +70,14 @@ Have an administrator create a short-lived [custom IAM Identity Center permissio
 
 Using [AWS CLI v2 SSO](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html), run `aws configure sso --profile raccoon-read` for the approved account and permission set, then `aws sso login --profile raccoon-read`. Check with `aws sts get-caller-identity --profile raccoon-read` before collection. Keep identity output private and shell tracing off. The SSO directory region need not be the Inspector region. Test only an approved read.
 
-Preview without contacting AWS: `python3 start.py aws`.
+Preview without contacting AWS: `patch-raccoon aws`.
 
 Before collecting, independently count distinct **active package vulnerability findings** across all severities and resources in the same account and region. Supply that fresh count as `EXPECTED_TOTAL`. Without it, stay in plan mode or use an unverified file. The collector reads every `ListFindings` page and verifies identities and count, then retains private page hashes and scope. The [advanced collector](collection.md#2-collect-and-rank) can use the normal AWS CLI credential chain. For a runner, use a short-lived identity trusted only by that runner and grant only reader permissions. The ranker needs no credentials.
 
 When authorized, set `REGION`, `ACCOUNT` and `EXPECTED_TOTAL` before running this read against AWS:
 
 ```sh
-python3 start.py aws --run --profile raccoon-read --region "$REGION" \
+patch-raccoon aws --run --profile raccoon-read --region "$REGION" \
   --account "$ACCOUNT" --expect-total "$EXPECTED_TOTAL"
 ```
 
@@ -95,7 +95,7 @@ Read the provider references before deploying role changes: [Inspector](https://
 Have the administrator of the source project grant the approved principal **Container Analysis Occurrences Viewer** (`roles/containeranalysis.occurrences.viewer`). The role sees project occurrences; the digest filters the export, not IAM. Use an existing short-lived federated or attached identity, not downloaded keys. Scanning and API enablement are separate. Set `IMAGE` to `LOCATION-docker.pkg.dev/PROJECT/REPOSITORY/IMAGE@sha256:DIGEST` with the full immutable digest.
 
 ```sh
-python3 start.py connect --source gcp --image "$IMAGE" --destination none
+patch-raccoon connect --source gcp --image "$IMAGE" --destination none
 ```
 
 Run the generated [`gcloud artifacts vulnerabilities list`](https://docs.cloud.google.com/sdk/gcloud/reference/artifacts/vulnerabilities/list) command in the approved session. It reads [Artifact Analysis v1 ListOccurrences](https://docs.cloud.google.com/artifact-analysis/docs/reference/rest/v1/projects.occurrences/list), globally `GET https://containeranalysis.googleapis.com/v1/projects/PROJECT/occurrences`, scoped to `kind="VULNERABILITY"` and the exact HTTPS image URI. For regional occurrences use the [regional endpoint](https://docs.cloud.google.com/artifact-analysis/docs/reference/rest/v1/projects.locations.occurrences/list) and add `--location="$OCCURRENCE_LOCATION"` before redirection. Confirm the occurrence location rather than guessing from the registry. [Provider permissions and filters](https://docs.cloud.google.com/artifact-analysis/docs/investigate-vulnerabilities).
@@ -105,8 +105,8 @@ Artifact Registry image access is not occurrence access. An empty result does no
 The wizard prints the export location; use its actual path in `EXPORT_JSON`. Convert and analyze without a network connection:
 
 ```sh
-python3 -m contrib.gcp_occurrences "$EXPORT_JSON" --image "$IMAGE"
-python3 start.py local private/gcp-portable.json
+patch-raccoon convert gcp "$EXPORT_JSON" --image "$IMAGE"
+patch-raccoon local private/gcp-portable.json
 ```
 
 Provide full package details for one digest as v1 REST occurrences, a combined array or the documented gcloud severity groups. Collect every REST page; a pending `nextPageToken` or nonempty `unreachable` means the export is incomplete. Missing package details, duplicate IDs, and mismatched projects or digests fail conversion. Publisher VEX states other than AFFECTED require manual review.
@@ -130,3 +130,10 @@ GitHub, GitLab and Jira are ticket destinations, not scanner sources. The setup 
 For mixed setups, check results are per scope; any failed read exits nonzero. Issue lists can be public; GET only confirms readability. Responses and errors stay out of wizard output.
 
 Use the [delivery guide](ticket-delivery.md) for separate opt-in writes, payload review and recovery.
+
+
+## Existing scripts
+
+The installed `patch-raccoon` command includes the operator tools. Start with `patch-raccoon --help`. Use `rank` for local reports, `route` for a private routing preview, `plan` to prepare grouped tickets, and `deliver` only for the separately approved grouped workflow. `route` selects the routing format for you. Keep evidence and working directories private.
+
+Existing checkout commands `python3 start.py`, `python3 -m patchqueue`, and `python3 -m contrib.TOOL` remain supported for this release. The wheel does not install a top-level `contrib` package; use `patch-raccoon` subcommands after installing. Older flag-only `patch-raccoon` rank invocations still work.

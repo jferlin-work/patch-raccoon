@@ -12,16 +12,20 @@ license = { file = "LICENSE" }
 dependencies = []
 
 [project.scripts]
-patch-raccoon = "patchqueue.__main__:main"
+patch-raccoon = "patchqueue.ops.cli:main"
 
 [project.urls]
 Repository = "https://github.com/jferlin-work/patch-raccoon"
 
 [tool.setuptools]
-packages = ["patchqueue", "patchqueue.examples", "patchqueue.output"]
+packages = [
+    "patchqueue", "patchqueue.examples", "patchqueue.output",
+    "patchqueue.ops", "patchqueue.ops.tickets", "patchqueue.ops.tickets.providers",
+]
 include-package-data = false
 
 [tool.setuptools.package-dir]
+"patchqueue.ops" = "contrib"
 "patchqueue.examples" = "examples"
 
 [tool.setuptools.package-data]

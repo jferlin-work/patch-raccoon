@@ -175,8 +175,8 @@ def convert(paths, observed_at, listed_tasks=None, digest_map=None):
     return {"workloads": [workloads[k] for k in sorted(workloads)], "ecs_capture": capture}, counts
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None, *, prog=None):
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     parser.add_argument("responses", nargs="*", type=Path, help="local DescribeTasks JSON response files")
     parser.add_argument("--observed-at", required=True, help="capture timestamp with UTC offset")
     parser.add_argument("--digest-map", type=Path, help="verify index/child membership against a local ECR map")

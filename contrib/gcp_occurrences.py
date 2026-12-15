@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import sys
 
-from contrib.private_files import save_new
+from .private_files import save_new
 from patchqueue.adapters import GCP_SOURCE, SEVERITIES, fix
 from patchqueue.inputs import MAX_JSON_BYTES, InputError, obj, optional_bool, optional_string, read_json_value, rows, string
 
@@ -171,8 +171,8 @@ def write_portable(stream, report):
         stream.write(chunk)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+def main(argv=None, *, prog=None):
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__, allow_abbrev=False)
     parser.add_argument("export", type=Path)
     parser.add_argument("--image", required=True)
     parser.add_argument("--output-name", default="gcp-portable", help="new local filename stem under private/")

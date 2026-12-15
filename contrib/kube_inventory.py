@@ -158,8 +158,8 @@ def convert(path, observed_at, cluster):
     return {"workloads": [workloads[key] for key in sorted(workloads)], "kubernetes_capture": capture}, summary
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None, *, prog=None):
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     parser.add_argument("pods", type=Path, help="local Pod list JSON")
     parser.add_argument("--observed-at", required=True, help="capture timestamp with UTC offset")
     parser.add_argument("--cluster", required=True, help="operator-supplied stable, unique cluster label")

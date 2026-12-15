@@ -10,9 +10,9 @@ Use the [collector](collection.md) to capture the same explicit account, region 
 
 ```sh
 umask 077
-python3 -m patchqueue --findings-dir private/run-1 \
+patch-raccoon rank --findings-dir private/run-1 \
   --format snapshot-json --output private/baseline.json
-python3 -m patchqueue --findings-dir private/run-2 \
+patch-raccoon rank --findings-dir private/run-2 \
   --previous private/baseline.json --output private/current-queue.json
 ```
 
@@ -42,7 +42,7 @@ For example, `--expected-finding-drop 4` with an observed net drop of 3 reports 
 To review reasons and review deadlines, provide a locally maintained sidecar and an Inspector input that actually includes `SUPPRESSED` findings:
 
 ```sh
-python3 -m patchqueue --findings private/findings.json \
+patch-raccoon rank --findings private/findings.json \
   --suppression-review private/review.json --format brief --output private/review-brief.txt
 ```
 
@@ -135,7 +135,7 @@ Run the normal report first when setting up the gate. Then use a separate
 command with private local inputs:
 
 ```sh
-python3 -m patchqueue --findings sensor.json --workloads workloads.json --kev kev.json \
+patch-raccoon rank --findings sensor.json --workloads workloads.json --kev kev.json \
   --gate kev-or-critical-live-fix
 ```
 

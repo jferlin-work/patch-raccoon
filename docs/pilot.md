@@ -14,10 +14,10 @@ Use the **same immutable inputs and clock** for any [aggregate metrics](outputs.
 umask 077
 mkdir -p private/out
 as_of=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-python3 -m patchqueue --findings private/findings.json --workloads private/workloads.json \
+patch-raccoon rank --findings private/findings.json --workloads private/workloads.json \
   --kev private/kev.json --epss private/epss.csv.gz --as-of "$as_of" \
   --output private/out/queue.json
-python3 -m patchqueue --findings private/findings.json --workloads private/workloads.json \
+patch-raccoon rank --findings private/findings.json --workloads private/workloads.json \
   --kev private/kev.json --epss private/epss.csv.gz --as-of "$as_of" \
   --format metrics-jsonl --output private/out/metrics.jsonl
 ```
@@ -57,7 +57,7 @@ For a reproducible bug, reconstruct the smallest synthetic example that triggers
 
 ## Offline verification
 
-To reproduce the [walkthrough](README.md) comparison, run `python3 -m patchqueue --demo --format json`. Inspect `baseline.urgent_findings_total` (5) and `queue[1].best_severity_baseline_rank` (24). In `--format metrics-jsonl`, `urgent_findings_outside_severity_top` is 4 with `comparison_size` 20. These are fictional outcomes, not a measured time saving.
+To reproduce the [walkthrough](README.md) comparison, run `patch-raccoon rank --demo --format json`. Inspect `baseline.urgent_findings_total` (5) and `queue[1].best_severity_baseline_rank` (24). In `--format metrics-jsonl`, `urgent_findings_outside_severity_top` is 4 with `comparison_size` 20. These are fictional outcomes, not a measured time saving.
 
 The public fixtures exercise parsing, ranking and grouping offline. Evaluate prioritization with an owner-reviewed pilot.
 
@@ -73,7 +73,7 @@ The public fixtures exercise parsing, ranking and grouping offline. Evaluate pri
 | Mixed-severity scale replay | A generated 110,000-finding capture with 1,100 verified pages and 987,521,627 input bytes produced 1,480 package actions. The generator deliberately repeats 40 image digests and 37 package names. This checks completeness at volume. It does not measure reduction on a production workload. [Generator](../tests/scale_replay.py) |
 | Metrics privacy | A test embeds private-looking identifiers in the input and verifies that the detailed queue retains relevant evidence while aggregate JSONL forwards none of those values. |
 
-Regenerate the bundled examples with `python3 -S tests/make_demo.py`. The generator writes the observations, dated feed and replay clock together. Reproduce the local checks with `python3 -S -m unittest discover -s tests -v` and `python3 -m patchqueue --demo --format metrics-jsonl`. For source-shape checks, download the two linked public inputs to a private directory, then run `python3 -m patchqueue --findings PATH --format metrics-jsonl` on each. Neither upstream fixture is bundled.
+Regenerate the bundled examples with `python3 -S tests/make_demo.py`. The generator writes the observations, dated feed and replay clock together. Reproduce the local checks with `python3 -S -m unittest discover -s tests -v` and `patch-raccoon rank --demo --format metrics-jsonl`. For source-shape checks, download the two linked public inputs to a private directory, then run `patch-raccoon rank --findings PATH --format metrics-jsonl` on each. Neither upstream fixture is bundled.
 
 For the first real pilot, sample the top 20 proposed fixes and a small sample from the verify queue. Have the service owner independently mark which changes they would ship, whether each owner's scope is right, and whether any high-impact issue was ranked too low. Compare to the severity baseline in the same snapshot. A smaller queue alone is not proof. Avoid automated actions until the team has reviewed enough cases to trust the working rules.
 

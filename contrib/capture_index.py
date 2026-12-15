@@ -25,8 +25,8 @@ def save_report(path, report):
             temporary.unlink(missing_ok=True)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+def main(argv=None, *, prog=None):
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__, allow_abbrev=False)
     parser.add_argument("--index", required=True, type=Path, help="private capture index JSON")
     parser.add_argument("--output", required=True, type=Path, help="new private report file")
     parser.add_argument("--as-of", help="evaluation time in ISO format with offset (default: current UTC)")

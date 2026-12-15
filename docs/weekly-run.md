@@ -1,8 +1,7 @@
 # Weekly Inspector preview and deadline check
 
-Use a private operator-controlled host and a pinned source checkout (not the
-installed wheel or public CI). Nothing here installs a job. The weekly command
-can collect read-only Inspector pages or replay a local capture. It ranks the
+Use a private operator-controlled host, a pinned `patch-raccoon` installation, and a dedicated working directory, not public CI. Nothing here installs a job.
+The weekly command can collect read-only Inspector pages or replay a local capture. It ranks the
 capture, compares it to the last successful preview and prepares private
 tickets. **It never contacts a tracker.** Delivery is a separate, gated stage.
 
@@ -20,7 +19,7 @@ Set the approved profile, region and account. Use the [same capture requirements
 
 ```sh
 umask 077
-python3 -S start.py connect --source aws --profile "$PROFILE" \
+patch-raccoon connect --source aws --profile "$PROFILE" \
   --region "$REGION" --account "$ACCOUNT" --destination none --save pilot-dev
 ```
 
@@ -72,9 +71,9 @@ For each scope, organize the fresh exports in a private per-run folder:
 For the first verified offline preview, use the new capture and inputs together:
 
 ```sh
-python3 -S -m contrib.weekly run pilot-dev --bootstrap \
+patch-raccoon weekly run pilot-dev --bootstrap \
   --capture private/dev-week1-inspector --guided-inputs private/dev-week1-inputs
-python3 -S -m contrib.weekly check pilot-dev --within-hours 1
+patch-raccoon weekly check pilot-dev --within-hours 1
 ```
 
 Next week replace **both** paths with the new captures, reuse the setup and omit `--bootstrap`.
@@ -113,15 +112,15 @@ verifies their hashes and the saved setup. No apply-ready ticket file is made.
 
 Use one setup per account, region and policy. This example is fictional.
 Replace the profile, region and account with an authorized scope. Keep the
-working directory fixed and the entire checkout and output on private storage.
+working directory fixed and the input and output on private storage.
 
 ```sh
 umask 077
 cd /srv/patch-raccoon
-python3 -S start.py connect --source aws --profile example-reader \
+patch-raccoon connect --source aws --profile example-reader \
   --region us-east-1 --account 111111111111 --destination none --save team
-python3 -S -m contrib.weekly run team --bootstrap --capture private/first-capture
-python3 -S -m contrib.weekly check team --within-hours 1
+patch-raccoon weekly run team --bootstrap --capture private/first-capture
+patch-raccoon weekly check team --within-hours 1
 ```
 
 For a delivery preview, replace `--destination none` at setup with a
@@ -162,7 +161,7 @@ Ad hoc previews may omit `--scheduled-at`; they cannot satisfy a slot check.
    set -eu
    umask 077
    cd /srv/patch-raccoon
-   python3 -S -m contrib.collect_inspector --filters private/filters.json \
+   patch-raccoon collect --filters private/filters.json \
      --region "$REGION" --destination "$CAPTURE" --expect-total "$EXPECTED_TOTAL"
    ```
 
@@ -173,12 +172,12 @@ Ad hoc previews may omit `--scheduled-at`; they cannot satisfy a slot check.
    set -eu
    umask 077
    cd /srv/patch-raccoon
-   python3 -S -m contrib.weekly run team --scheduled-at "$SLOT" --capture "$CAPTURE" --max-age-hours 24
+   patch-raccoon weekly run team --scheduled-at "$SLOT" --capture "$CAPTURE" --max-age-hours 24
    ```
 
    **Alternative, not a second job:** on a host with an approved, already
    active SSO role profile and the independent count, use
-   `python3 -S -m contrib.weekly run team --scheduled-at "$SLOT" --collect --expect-total "$EXPECTED_TOTAL"`
+   `patch-raccoon weekly run team --scheduled-at "$SLOT" --collect --expect-total "$EXPECTED_TOTAL"`
    instead of steps 1–2's collector and replay. This explicitly allows the
    existing read-only AWS CLI calls under the same writer lock. It cannot
    renew an expired SSO login. Either input mode accepts `--bootstrap` only
@@ -206,7 +205,7 @@ Ad hoc previews may omit `--scheduled-at`; they cannot satisfy a slot check.
 
    ```sh
    cd /srv/patch-raccoon || exit 3
-   python3 -S -m contrib.weekly check team --scheduled-at "$SLOT" --within-hours 4
+   patch-raccoon weekly check team --scheduled-at "$SLOT" --within-hours 4
    ```
 
    Alert privately on nonzero exit, missing/malformed output, timeout or
@@ -250,7 +249,7 @@ and a trusted private output directory. Set `RUN` to `private/` plus that
 receipt's `output`, never a glob for the newest directory. Review the plan:
 
 ```sh
-python3 -S start.py tickets team --run-dir "$RUN" --only "$TARGET"
+patch-raccoon tickets team --run-dir "$RUN" --only "$TARGET"
 ```
 
 Only for an approved, compatible, allowlisted plan and an explicitly selected
@@ -258,7 +257,7 @@ private destination, use the [existing writer](ticket-delivery.md) on the
 delivery host with its own identity and persistent state:
 
 ```sh
-python3 -S start.py tickets team --run-dir "$RUN" --only "$TARGET" --apply
+patch-raccoon tickets team --run-dir "$RUN" --only "$TARGET" --apply
 ```
 
 This is the existing per-action plan, **not** a grouped/capped sync.

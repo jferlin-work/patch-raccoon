@@ -94,11 +94,11 @@ python3 -S tests/make_reader_rollout.py "$trial_dir/input"
 for phase in before after; do
   capture="$trial_dir/input/$phase"
   stamp=$(cat "$capture/observed-at.txt")
-  python3 -S -m contrib.ecs_inventory "$capture"/tasks-*.json \
+  patch-raccoon convert ecs "$capture"/tasks-*.json \
     --listed-tasks "$capture/listed.json" --observed-at "$stamp" \
     --output "$trial_dir/$phase-inventory.json" > "$trial_dir/$phase-converter.json"
   rollout_view() {
-    python3 -S -m patchqueue --findings "$trial_dir/input/findings.json" \
+    patch-raccoon rank --findings "$trial_dir/input/findings.json" \
       --workloads "$trial_dir/$phase-inventory.json" --as-of "$stamp" "$@"
   }
   for format in brief text json; do

@@ -302,8 +302,8 @@ def destination_command(dest):
     return None
 
 
-def reuse_command(config, name, policy_path=None):
-    argv = ["python3", "start.py", "connect"]
+def reuse_command(config, name, policy_path, command):
+    argv = [*command, "connect"]
     if name:
         return shlex.join(argv + ["--config", name])
     for label in ("source", "destination"):
@@ -337,27 +337,27 @@ def reuse_command(config, name, policy_path=None):
     return shlex.join(argv)
 
 
-def plan(config, name, policy_path=None):
+def plan(config, name, policy_path, command):
     source = config["source"]
-    reuse = reuse_command(config, name, policy_path)
+    reuse = reuse_command(config, name, policy_path, command)
     workloads = ["--workloads", config["workloads"]] if "workloads" in config else []
     print(f"Source: Configured ({source['type']}).")
     capture = ""
     if source["type"] == "aws":
         print("Use a read-only AWS CLI v2 SSO profile with inspector2:ListFindings. Independently count all "
               "ACTIVE package findings in this account and region. Set EXPECTED_TOTAL to that count before running:")
-        cmd = ["python3", "start.py", "aws", "--profile", source["profile"], "--region", source["region"],
+        cmd = [*command, "aws", "--profile", source["profile"], "--region", source["region"],
                "--account", source["account"], *workloads, "--run"]
         extra_evidence = any(k in config for k in ("base_lineage", "package_graph", "digest_map", "kev", "epss", "coverage"))
         if name or extra_evidence:
             if not name:
                 print("Save this setup as pilot before collecting with the supplied build or threat evidence.")
-            cmd = ["python3", "start.py", "run", name or "pilot", "--collect"]
+            cmd = [*command, "run", name or "pilot", "--collect"]
         print(shlex.join(cmd) + ' --expect-total "${EXPECTED_TOTAL:?supply independent count}"')
         capture = ' --capture "${CAPTURE:?path to the verified capture directory}"'
     elif source["type"] == "file":
         if name:
-            print("Prepare local work: " + shlex.join(["python3", "start.py", "run", name]))
+            print("Prepare local work: " + shlex.join([*command, "run", name]))
         else:
             print("Save this setup to run it with your selected settings.")
     else:
@@ -370,7 +370,8 @@ def plan(config, name, policy_path=None):
              "--format=json"]) + ' </dev/null > "$d/occurrences.partial" && '
               'mv "$d/occurrences.partial" "$d/occurrences.json" && echo "$d/occurrences.json")')
         print("Set EXPORT_JSON to the path printed by the export command. Convert locally (no GCP calls):")
-        print('python3 -m contrib.gcp_occurrences "${EXPORT_JSON:?path to exported JSON}" --image '
+        converter = "patch-raccoon convert gcp" if command == ("patch-raccoon",) else "python3 -m contrib.gcp_occurrences"
+        print(converter + ' "${EXPORT_JSON:?path to exported JSON}" --image '
               + shlex.quote(image))
         print("The converter requires full v1 package details. See docs/setup.md for formats and IAM.")
         file_config = {**config, "source": {"type": "file", "file": "private/gcp-portable.json"}}
@@ -378,7 +379,7 @@ def plan(config, name, policy_path=None):
             print("For the converted input, copy your saved setup to a new name and replace only its source "
                   "with the file source. Keep your destination and policy.")
         else:
-            print("After conversion: " + reuse_command(file_config, None, policy_path))
+            print("After conversion: " + reuse_command(file_config, None, policy_path, command))
     if source["type"] != "gcp":
         print("Check local evidence: " + reuse + " --check source" + capture)
     if not targets(config):
@@ -449,9 +450,9 @@ def policy_summary(report, out):
               f"First-observed age unknown for {sla['unknown_age_findings']} applicable findings.\n", file=out)
 
 
-def run_saved(argv):
-    parser = ScopeParser(prog="python3 start.py run", description="Prepare work from a saved setup.",
-                                     allow_abbrev=False)
+def run_saved(argv, *, prog="python3 start.py run"):
+    parser = ScopeParser(prog=prog, description="Prepare work from a saved setup.",
+                         allow_abbrev=False)
     parser.add_argument("name", help="setup name under private/")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--collect", action="store_true", help="read the configured Inspector scope using its SSO profile")
@@ -464,7 +465,7 @@ def run_saved(argv):
     try:
         config = load_config(args.name)
         if "guided" in config:
-            raise SetupError("Use contrib.weekly run with --guided-inputs for this saved setup.")
+            raise SetupError("Use patch-raccoon weekly run with --guided-inputs for this saved setup.")
         source = config["source"]
         configured = targets(config)
         from .tickets.observations import choose_targets, make_plan, sync
@@ -533,8 +534,8 @@ def check_destination(dest):
     print(f"Verified: {dest['type']} issue-list GET succeeded for {dest['repo']} in this run. Read access only.")
 
 
-def main(argv):
-    parser = ScopeParser(prog="python3 start.py connect", description=__doc__, allow_abbrev=False)
+def main(argv, *, command=("python3", "start.py")):
+    parser = ScopeParser(prog=shlex.join([*command, "connect"]), description=__doc__, allow_abbrev=False)
     parser.add_argument("--source", help="file, aws or gcp")
     parser.add_argument("--destination", help="single destination: none, github, gitlab or jira")
     parser.add_argument("--target", action="append", help="repeat for github:OWNER/REPO, gitlab:GROUP/PROJECT, "
@@ -595,7 +596,7 @@ def main(argv):
             path = save_new(args.preview + ".md", lambda out: ticket_draft(report, configured, out))
             print(f"Private preview saved to {path}. No ticket was sent.")
         else:
-            plan(config, args.save or args.config, args.policy)
+            plan(config, args.save or args.config, args.policy, command)
     except SetupError as exc:
         print(exc, file=sys.stderr)
         return 2

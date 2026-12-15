@@ -60,8 +60,8 @@ def project(query):
     return {"ecosystem": "npm", "target": base + "/package.json", "packages": packages}
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+def main(argv=None, *, prog=None):
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__, allow_abbrev=False)
     parser.add_argument("--image", required=True, help="verified ECR platform image reference")
     parser.add_argument("--query", required=True, action="append", type=Path, help="installed npm query JSON, once per project")
     parser.add_argument("--output", required=True, type=Path)

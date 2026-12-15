@@ -14,7 +14,7 @@ A scanner can name a fixed library version without telling you which line to edi
 ## Trivy dependencies
 
 ```sh
-python3 start.py local examples/trivy-dependencies.json
+patch-raccoon local examples/trivy-dependencies.json
 ```
 
 Open the printed brief. Trivy reports a candidate update for `lantern-parser` from `1.2.3` to `1.2.4`. In `app/package-lock.json`, `lantern-codec@1.4.0` pulls it in, and `lantern-shell@2.1.0` is the project's direct dependency. The two parent versions describe the scan. The report supplies no compatible upgrade version for either parent.
@@ -40,7 +40,7 @@ From the checkout, generate the fictional two-copy example into a new directory.
 ```sh
 mkdir -p private
 python3 tests/make_package_graph.py private/lantern-example
-python3 start.py local private/lantern-example/findings.json \
+patch-raccoon local private/lantern-example/findings.json \
   --package-graph private/lantern-example/receipts.json
 ```
 
@@ -58,7 +58,7 @@ Open the printed brief. Both installations of `lantern-parser` have version `1.2
 3. In the protected workflow, convert the saved output. Repeat `--query` for independent projects in the same image. `PROMOTED_CHILD` is the full private ECR reference pinned to its platform digest. The converter reads the saved query. It cannot determine which image ran a command on your behalf.
 
    ```sh
-   python3 -m contrib.npm_package_graph --image "$PROMOTED_CHILD" \
+   patch-raccoon convert npm --image "$PROMOTED_CHILD" \
      --query private/npm-query.json --output private/graph.json
    ```
 
@@ -87,7 +87,7 @@ Open the printed brief. Both installations of `lantern-parser` have version `1.2
    PY
    ```
 
-5. Pass `--package-graph private/bundle/receipts.json` to `start.py local`, `start.py connect` or the native queue CLI. Python callers can set `diagnose(..., package_graph=...)`. A saved setup reuses that private path. A single graph can support all applicable observations, including paged Inspector captures. Its packages never enter the findings queue independently.
+5. Pass `--package-graph private/bundle/receipts.json` to `patch-raccoon local`, `patch-raccoon connect` or `patch-raccoon rank`. Python callers can set `diagnose(..., package_graph=...)`. A saved setup reuses that private path. A single graph can support all applicable observations, including paged Inspector captures. Its packages never enter the findings queue independently.
 
 Trust the producer through your existing approval or signing process. Permissions or a verified signature should protect the binding between image and graph. Local checks establish integrity and copy identity. They cannot detect a trusted producer that captured the wrong filesystem and then signed that assertion. [OCI image manifest](https://github.com/opencontainers/image-spec/blob/main/manifest.md) · [npm query](https://docs.npmjs.com/cli/v11/commands/npm-query/)
 
@@ -134,7 +134,7 @@ Preserve Inspector’s exact layer hash in a binding. OCI image configuration li
 
 ```sh
 umask 077
-python3 -m patchqueue --findings private/findings.json \
+patch-raccoon rank --findings private/findings.json \
   --base-lineage private/base-lineage.json --format json --output private/queue.json
 ```
 
@@ -205,13 +205,13 @@ The fictional templates use placeholders for immutable digests. Replace each wit
 ### Convert and use
 
 ```sh
-python3 -m contrib.build_lineage \
+patch-raccoon convert lineage \
   --receipts private/receipts.json --routes private/routes.json \
   --blobs private/blobs/sha256 --output private/base-lineage.json
 
-python3 start.py connect --source file --file private/findings.json \
+patch-raccoon connect --source file --file private/findings.json \
   --base-lineage private/base-lineage.json --destination none --save team
-python3 start.py run team
+patch-raccoon run team
 ```
 
 Open the printed private brief to see the base target beside each covered action. The source can also be a saved single-account Inspector setup. Keep your existing destination choices. For an existing configuration, set its optional `base_lineage` path to the generated JSON. The direct queue CLI accepts the same file with `--base-lineage`.

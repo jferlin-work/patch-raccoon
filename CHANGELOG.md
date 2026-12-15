@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.0
+
+- Install the offline analyzer and optional-use operator commands together. Use `patch-raccoon` for setup, ranking, collection, routing, ticket planning and weekly previews. Existing checkout commands remain compatible for this release.
+- Reuse the same reviewed account/region, tags and routing policy in weekly previews; the run picks one evaluation time for all stages. Collection and ticket writes remain separate explicit actions.
+
 - Add developer-only lint and scoped type checks to the existing Linux workflow.
 
 - Group report writers and ticket operations by responsibility. Keep existing imports, command aliases, evidence, approvals and private output behavior.

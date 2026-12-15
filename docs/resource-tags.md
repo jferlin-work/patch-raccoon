@@ -56,12 +56,12 @@ In a private directory, save a JSON file with this shape. Record the exact tag k
 }
 ```
 
-From a source checkout, only invoke collection against an authorized profile with those reviewed inputs:
+Only invoke collection against an authorized profile with those reviewed inputs:
 
 ```sh
 umask 077
 mkdir -p private
-python3 -m contrib.collect_resource_tags \
+patch-raccoon collect tags \
   --scope private/tag-scope.json --profile approved-reader \
   --destination private/resource-tags-current
 ```
@@ -108,7 +108,7 @@ Set `AS_OF` to the same ISO timestamp, including offset, used for the queue. Use
 
 ```sh
 umask 077
-python3 -m patchqueue --findings private/findings.json --workloads private/workloads.json \
+patch-raccoon rank --findings private/findings.json --workloads private/workloads.json \
   --as-of "$AS_OF" --routing-policy private/routes.json \
   --resource-tags-dir private/tag-receipt \
   --resource-tag-scope-sha256 REVIEWED_SCOPE_SHA256 \
