@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Lead closing reviews with the largest nonempty evidence bucket and show scoped workload-capture limits in private operator output. Keep ranking, routing and CSV compatibility unchanged.
+
 - Allow explicitly opted-in, urgently routed base-image verification tickets without asserting build lineage. Keep verification distinct from patch delivery and lifecycle closure.
 - Give unmatched image reviews an evidence-dependent next step; surface mapped tag disagreements and explain unclassified actions in the private routing preview.
 

@@ -425,7 +425,25 @@ def work_breakdown(work):
     return work["distinct_actions"] - hosts - potential - checks, checks, hosts
 
 
-def print_work_summary(report, groups, has_inventory, patches, stream, *, markdown=False):
+def print_capture_summary(capture, stream):
+    state = capture["state"]
+    if state != "reported":
+        reason = "not supplied" if state == "not_reported" else "could not be verified against the supplied rows"
+        print(f"Inventory capture scope: {reason}. A missing match is not a confirmed absence.", file=stream)
+        return
+    scope = {
+        "listed_tasks_reconciled": "supplied ECS task listing reconciled",
+        "described_tasks_only": "supplied ECS task descriptions only",
+        "supplied_pods_only": "supplied Kubernetes Pods only",
+    }[capture["scope"]]
+    print(f"Inventory capture reports: {scope} ({capture['freshness']}); "
+          f"{capture['objects_observed']} {'tasks' if capture['provider'] == 'ecs' else 'Pods'} recorded, "
+          f"{capture['workload_rows']} workload rows, "
+          f"{capture['unusable_digest_rows']} running container observations skipped for missing or unusable digests. "
+          "Coverage beyond the supplied scope was not assessed.", file=stream)
+
+
+def print_work_summary(report, groups, has_inventory, patches, stream, *, markdown=False, include_capture=True):
     work = work_summary(groups, has_inventory, report.get("inventory_matching"))
     if not work["categories"]:
         return
@@ -452,8 +470,8 @@ def print_work_summary(report, groups, has_inventory, patches, stream, *, markdo
                   file=stream)
     if categories.get("inferred_image_patch"):
         print("For inferred matches, verify the running image digest.", file=stream)
-    unmatched = categories.get("unmatched_image_review", 0)
-    if unmatched and unmatched >= max(categories.values()):
+    ordered = sorted(work["categories"], key=lambda row: -row["distinct_findings"])
+    if ordered[0]["category"] == "unmatched_image_review":
         print("Next for unmatched images: supply a reviewed retirement scope and fresh evidence for the same image digest. "
               "A missing workload match is not a reason to delete an image.", file=stream)
 
@@ -466,21 +484,21 @@ def print_work_summary(report, groups, has_inventory, patches, stream, *, markdo
     else:
         print("No grouped patch candidate has enough observed or platform-inferred workload evidence.", file=stream)
     reviewed, potential = work_closing(report, groups, work)
-    changes, checks, host = work_breakdown(work)
-
     def count(number, noun, plural=None):
         return f"{number} {noun if number == 1 else plural or noun + 's'}"
 
-    print(f"Closing review: {count(work['distinct_findings'], 'distinct scanner finding')} across "
-          f"{count(changes, 'other change')}, {count(checks, 'fix check')}, "
-          f"{count(potential, 'potential exception review')}, and {count(host, 'host patch', 'host patches')}.",
-          file=stream)
+    print(f"Closing review: {count(work['distinct_findings'], 'distinct scanner finding')} total.", file=stream)
+    for row in ordered:
+        print(f"  {WORK_CATEGORIES[row['category']]}: {count(row['actions'], 'change')}, "
+              f"{count(row['distinct_findings'], 'finding')}.", file=stream)
     if reviewed is None:
         print("Retirement is unknown: no reviewed retirement scope was supplied.", file=stream)
     else:
         print(f"Separate retirement review: {count(reviewed, 'reviewed candidate')}.", file=stream)
     if potential:
         print("Exception reviews are not approvals.", file=stream)
+    if include_capture and "inventory_capture" in report:
+        print_capture_summary(report["inventory_capture"], stream)
     if markdown:
         print(file=stream)
 
@@ -488,10 +506,13 @@ def print_work_summary(report, groups, has_inventory, patches, stream, *, markdo
 def print_impact(report, stream, *, groups=None, markdown=False, filtered=False):
     selected = report["queue"] if groups is None else groups
     if not selected:
+        if not filtered and "inventory_capture" in report:
+            print_capture_summary(report["inventory_capture"], stream)
         return
     has_inventory = report["sources"]["inventory"] == "provided"
     scopes, patches = impact(selected, has_inventory)
-    print_work_summary(report, selected, has_inventory, patches, stream, markdown=markdown)
+    print_work_summary(report, selected, has_inventory, patches, stream, markdown=markdown,
+                       include_capture=not filtered)
     shown = min(len(scopes), SCOPE_LIMIT)
     title = f"Impact in ranked inputs ({shown} of {len(scopes)} scopes; ? = unknown)"
     headers = ("Assets", "Observed / inferred-only workload matches", "Critical", "Known-exploited")

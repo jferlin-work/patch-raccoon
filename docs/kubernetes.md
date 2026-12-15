@@ -27,3 +27,5 @@ A deployment observation requires a non-terminating Running Pod with a namespace
 Workload labels use the cluster label, namespace, immediate controller reference, and container name. A ReplicaSet is not assumed to be a Deployment; there is no lookup of grandparents. Without a controlling owner reference, the label uses the Pod name and UID. An invalid controlling owner produces an explicit gap. The output uses the regular `workload_inventory` contract; source, scope and counts persist in the private `kubernetes_capture` summary. It does not infer the person who owns a service, a patch target, or exposure.
 
 See Kubernetes' [Pod API](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/) and [owners and dependents](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/).
+
+The private queue and unfiltered human views distinguish supplied Pods from cluster coverage. The capture summary retains counts, not the cluster label, and is omitted from owner-filtered handoffs and aggregate operational metrics.

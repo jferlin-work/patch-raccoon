@@ -311,7 +311,11 @@ def inventory_asset(row, label):
 def workload_entries(path, *, expected_sha256=None):
     if path is None:
         return
-    for row in complete_rows(read_json(path, expected_sha256=expected_sha256), "workloads", path):
+    yield from workload_rows(read_json(path, expected_sha256=expected_sha256), path)
+
+
+def workload_rows(payload, path):
+    for row in complete_rows(payload, "workloads", path):
         name = string(row.get("workload"), "workload.workload")
         source = enum(row.get("deployment_source", "workload_inventory"),
                       {"workload_inventory", "ecs_describe_tasks"}, "deployment_source")
