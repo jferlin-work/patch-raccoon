@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Route executable-looking Inspector GENERIC observations to unverified bundled-tool review and point to upstream tool releases. Explain how to supply inventory capture scope in readable reports.
+
 - Preserve converter-reported workload age, scope, and coverage gaps in weekly preview health receipts without adding a collector or credential requirement.
 
 - Lead closing reviews with the largest nonempty evidence bucket and show scoped workload-capture limits in private operator output. Keep ranking, routing and CSV compatibility unchanged.

@@ -183,6 +183,7 @@ Private `package_diagnostics` counts package observations before workload joins.
 | Code | Next check |
 |---|---|
 | `declared_installed_versions_differ` | The same scanner reported different declaration and installation versions for a package on the same scoped asset. Compare paths and environments. Several installations can be legitimate. |
+| `generic_executable_unverified` | An Inspector `GENERIC` executable path suggests a bundled tool. Verify which release ships that copy; the scanner's component fix version is not an upstream tool version. |
 | `dependency_bundled_in_npm` | The matching installed package metadata is nested inside npm's own dependencies. Check whether an npm or parent image update addresses that bundled copy. |
 | `image_kernel_package_scope` | An OS package in a scanned image has a recognized kernel or kernel-header package name. Inspect its contents and advisory, and verify any host-kernel impact independently. |
 

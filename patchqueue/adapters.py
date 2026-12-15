@@ -141,6 +141,19 @@ def file_locator_parts(path):
     return parts
 
 
+def inspector_generic_executable(path):
+    """A bin path suggests a bundled tool; it does not establish file type or provenance."""
+    parts = file_locator_parts(path) if path and "\\" not in path else ()
+    if len(parts) < 2 or "" in parts[1:] or parts[-2] not in {"bin", "sbin", "libexec"}:
+        return False
+    # Extensionless tool names only. Don't infer a binary from a manifest,
+    # package database, URI, or arbitrary application file.
+    return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_+-]*", parts[-1])
+                and parts[-1].lower() not in {"gemfile", "pipfile", "brewfile", "makefile", "dockerfile", "containerfile",
+                                      "metadata", "pkg-info", "packages", "manifest", "readme", "license",
+                                      "installed", "status"})
+
+
 def package_evidence(manager, path, package, version, *, os_packages=False):
     """Identify the scanner's evidence from its ecosystem and reported locator."""
     parts = file_locator_parts(path)

@@ -3,10 +3,14 @@
 from collections import Counter, defaultdict
 import re
 
-from .adapters import INSPECTOR_MANAGER_ALIASES, NODE_MANAGERS, PYTHON_MANAGERS
+from .adapters import INSPECTOR_MANAGER_ALIASES, NODE_MANAGERS, PYTHON_MANAGERS, inspector_generic_executable
 from .inputs import ECR
 
+BUNDLED_TOOL = "generic_executable_unverified"
+BUNDLED_TOOL_NEXT = "Verify which tool ships this copy, then update the upstream tool release (for example the Docker or Helm version) if a fix is available"
+
 GUIDANCE = {
+    BUNDLED_TOOL: BUNDLED_TOOL_NEXT + ".",
     "declared_installed_versions_differ": "Compare the declaration with the installed copies on this asset. Check their paths and environments before selecting a fix.",
     "dependency_bundled_in_npm": "Verify the copy shipped inside npm. Check whether an npm or base-image update addresses that bundled copy.",
     "image_kernel_package_scope": "Verify whether this finding concerns image headers or a shipped package, and check the host kernel separately.",
@@ -102,6 +106,9 @@ def package_diagnostics(records):
     for record in records:
         pkg = record.package
         codes = []
+        if (record.source == "inspector" and record.identity_exact and pkg.manager == "GENERIC"
+                and pkg.evidence_kind == "unknown" and inspector_generic_executable(pkg.path)):
+            codes.append(BUNDLED_TOOL)
         if record.identity_exact and pkg.evidence_kind in opposite:
             other = versions.get((comparison_key(record), opposite[pkg.evidence_kind]))
             if other and pkg.version not in other:

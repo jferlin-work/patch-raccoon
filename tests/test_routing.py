@@ -85,6 +85,37 @@ class RoutingTests(unittest.TestCase):
             return json.loads(self.output.read_bytes())
         return result
 
+    def test_generic_executable_is_review_only_and_does_not_recommend_a_component_patch(self):
+        generic = [app(i, manager="GENERIC", package="go/stdlib",
+                       path=path, fixed="1.99") for i, path in enumerate((
+            "/usr/local/bin/helm", "/demo/bin/moon-tool", "/app/bin/go.mod",
+            "/app/bin/Gemfile", "/app/bin/Brewfile", "/app/bin/PKG-INFO", "/app/bin/Packages",
+            "/var/lib/dpkg/status", "/app/component",
+            "/usr/bin/../bin/helm", "https://sample.invalid/usr/bin/helm",
+        ), 1)]
+        no_fix = app(13, manager="GENERIC", package="go/stdlib", path="/usr/bin/docker", fixed="NotAvailable")
+        result = self.preview([*generic, no_fix], tags=False)
+        bundled = [row for row in result["items"] if row["fix_kind"] == "bundled_binary"]
+        self.assertEqual(len(bundled), 3)
+        for row in bundled:
+            self.assertIs(row["binary_verified"], False)
+            self.assertEqual((row["status"], row["owner"]), ("review_required", "fallback"))
+            self.assertIn("generic_executable_unverified", row["review_reasons"])
+            self.assertIn("update the upstream tool release", row["review_next_step"])
+        raw = self.preview([*generic, no_fix], raw=True)
+        self.assertEqual({row["id"] for row in bundled},
+                         {row["id"] for row in raw["queue"] if row["evidence"][0]["path"]
+                          in {"/usr/local/bin/helm", "/demo/bin/moon-tool", "/usr/bin/docker"}})
+        self.assertTrue(all(row["evidence_kind"] == "unknown" for row in raw["queue"]))
+        self.write(self.scan, {"findings": [generic[0]]})
+        for fmt in ("brief", "text", "markdown"):
+            cli("--findings", self.scan, "--as-of", AS_OF.isoformat(), "--format", fmt, "--output", self.output)
+            rendered = self.output.read_text()
+            self.assertIn("update the upstream tool release", rendered)
+            self.assertNotIn("Review the update to 1.99", rendered)
+            if fmt == "brief":
+                self.assertIn("unverified clue", rendered)
+
     def test_tag_rule_default_provenance_and_inventory_overlay_do_not_change_queue(self):
         self.receipt(repos={"web": {"Owner": "owner_code", "Team": "team_code", "App": "app_code",
                                     "Environment": "prod_code", "Impact": "tier_code"},
