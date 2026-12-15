@@ -200,6 +200,6 @@ running workload and the actual observation time. Supply the scoped
 `repository@sha256:…` child as `resource_id`, or add `running_digest` to the
 existing index/tag inventory row and pass `--digest-map` to validate the join.
 See the [digest map guide](ecr-image-evidence.md#multi-platform-digest-map) for the two inventory shapes and
-the [ECS converter](ecs.md) for capturing running task digests. Rerun the gate
+the [ECS or Kubernetes capture guides](workload-inventory.md) for recording running digests. Rerun the gate
 with the observed evidence. An inferred match alone still cannot block or
 clear an otherwise unresolved finding.

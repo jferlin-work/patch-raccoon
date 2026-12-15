@@ -15,6 +15,13 @@
 
 See [repository guidance](AGENTS.md) for engineering and spending rules. Report vulnerabilities privately using the [security policy](SECURITY.md).
 
+## Where changes belong
+
+- `patchqueue/`: local ranking, evidence checks and output formats.
+- `start.py` and `contrib/`: checkout workflows, including optional collectors and ticket delivery. The wheel does not include them.
+- `tests/`: synthetic offline tests. `examples/`: fictional, runnable inputs.
+- `docs/`: one [walkthrough](docs/README.md) plus operator reference. Update an existing guide before adding a new one.
+
 ## Review an unpublished candidate offline
 
 Send a screened binary-capable Git patch (for example, `git diff --binary BASE TIP > candidate.patch`) with the exact base commit, candidate tree, changed paths, SHA-256 of the patch, and the bounded test command. Keep the patch outside the checkout and do not include private data. A cited author test is not an independent test.

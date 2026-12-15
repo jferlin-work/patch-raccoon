@@ -36,7 +36,7 @@ Open the **exact** `private/run-…/brief.txt` path printed. Look for:
 - **Review (P2):** `example-lib` 1.2.3 was found in the OS package database. Review 1.2.4. **Workload unconfirmed** means you don't yet know where that image runs.
 - **Urgent changes beyond the card limit**, when present: the first cards are a sample. Inspect the full queue before deciding what can wait.
 
-For your own run replace `examples/portable.json` with a complete local Inspector, Trivy v2 or portable export. Keep inputs, reports and errors private. [Other formats and GCP conversion](read-only-setup.md#use-a-file-instead) · [Paged Inspector captures](collection.md)
+For your own run replace `examples/portable.json` with a complete local Inspector, Trivy v2 or portable export. Keep inputs, reports and errors private. [Other formats and GCP conversion](setup.md#use-a-file-instead) · [Paged Inspector captures](collection.md)
 
 ## Add deployment evidence
 
@@ -56,7 +56,7 @@ grep -E 'image patches:|Where:|Change target:' "$trial"/before.txt "$trial"/afte
 
 **Before:** no deployment confirmed. **After:** one observed image patch on `example-checkout`, target `checkout/container`. The version and P2 priority stay the same. Now the owner can verify a concrete rollout. The inventory says the image is deployed, not that this library ran.
 
-For real inputs use **fresh observations**, never the example clock. Add `--workloads FILE` to `start.py local`. For ECR, use the [ECS](ecs.md) or [Kubernetes](kubernetes.md) converter output to include capture scope, timestamp and skipped digests. An inferred platform match still needs the observed running digest. No match? Check scope and age before considering [retirement review](ecr-image-evidence.md#retirement-review).
+For real inputs use **fresh observations**, never the example clock. Add `--workloads FILE` to `start.py local`. For ECR, use the [ECS or Kubernetes inventory](workload-inventory.md) to include capture scope, timestamp and skipped digests. An inferred platform match still needs the observed running digest. No match? Check scope and age before considering [retirement review](ecr-image-evidence.md#retirement-review).
 
 ## Save a setup and inspect the evidence
 
@@ -68,7 +68,7 @@ python3 start.py connect --source file --file examples/portable.json \
 python3 start.py run first-review
 ```
 
-Match the brief's action ID to `queue[].id` in the adjacent `queue.json`. Read `evidence[].advisory` and the reported path. Compare files **within this run**: a changed target can change the ID. [Setup options and read-only checks](connections.md)
+Match the brief's action ID to `queue[].id` in the adjacent `queue.json`. Read `evidence[].advisory` and the reported path. Compare files **within this run**: a changed target can change the ID. [Setup options and read-only checks](setup.md#save-and-reuse-a-setup)
 
 ## Optional weekly Inspector preview
 
@@ -97,7 +97,7 @@ Check for `Owner: shop`, the target and action ID from `after.txt`, and `CVE-209
 
 | Question | Reference |
 |---|---|
-| What can I supply programmatically? | [Inputs, limits and Python API](inputs.md) · [Reader roles and APIs](read-only-setup.md) |
+| What can I supply programmatically? | [Inputs, limits and Python API](inputs.md) · [Setup and reader access](setup.md) |
 | What did we miss or misclassify? | [Output fields and exports](outputs.md) · [Coverage, history and CI gates](history.md) |
 | Which package or build changes? | [Dependencies and base layers](installed-dependencies.md) · [Image identity and retention](ecr-image-evidence.md) |
 | Who should see this? | [Tags and routing](resource-tags.md) · [Plan privately](ticket-planning.md) · [Separate, approved delivery](ticket-delivery.md) |

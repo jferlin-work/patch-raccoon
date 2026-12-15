@@ -69,7 +69,7 @@ class CaptureReceiptTests(unittest.TestCase):
                     output = rendered(report, fmt)
                     self.assertIn("A missing match is not a confirmed absence.", output)
                     self.assertIn("Pass ECS or Kubernetes converter output to --workloads", output)
-                    self.assertIn("docs/ecs.md or docs/kubernetes.md", output)
+                    self.assertIn("docs/workload-inventory.md", output)
             self.assertNotIn("--workloads", rendered(report, "metrics-jsonl"))
             scoped = StringIO()
             render(report, "markdown", scoped, route_filter=("owner", "no matching owner"))

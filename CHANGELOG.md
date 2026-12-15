@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Combine saved configuration and least-privilege access in [Setup](docs/setup.md), and ECS and Kubernetes in [Workload inventory](docs/workload-inventory.md). Command behavior is unchanged. The [previous guides](https://github.com/jferlin-work/patch-raccoon/tree/f8ee37ae4fe13bc74dd1677879cf31060224f9a8/docs) remain available at their original names.
+
 - Replace duplicate entry points with [one offline walkthrough](docs/README.md) and consolidate the operator references. Separate individual ticket previews from live writes and default the Kubernetes example to one approved namespace. No CLI behavior changed.
 - Looking for an old link? The [pre-consolidation docs](https://github.com/jferlin-work/patch-raccoon/tree/ed1fb375291cddf72b9348193540af75f856d0d2/docs) preserve all original names, design proposals, prior art and examples. These are historical references, not current operator instructions.
 
