@@ -119,10 +119,34 @@ def inventory_health(report):
     return "fresh" if states == {"fresh"} else "stale_or_future"
 
 
+def evidence_gaps(inputs):
+    """Explain input limits without upgrading advisory receipt data to coverage proof."""
+    inventory = inputs["inventory"]
+    receipt = inputs.get("inventory_capture", {})
+    gaps = []
+    if inventory != "fresh":
+        gaps.append({"not_supplied": "inventory_not_supplied", "empty": "inventory_empty",
+                     "stale_or_future": "inventory_stale_or_future"}[inventory])
+    if receipt.get("state") in {"invalid", "not_reported"}:
+        gaps.append("inventory_capture_scope_unknown")
+    if receipt.get("state") == "reported":
+        # None of the supported receipts claims fleet-wide coverage.
+        gaps.append("inventory_coverage_limited_to_supplied_scope")
+        if receipt["freshness"] != "fresh":
+            gaps.append("inventory_receipt_" + receipt["freshness"])
+        if receipt["unusable_digest_rows"]:
+            gaps.append("inventory_missing_or_unusable_digests")
+    return gaps
+
+
 def validate_input(report, source, health, phase):
     snapshot = report["finding_snapshot"]
     info, = report["sources"]["finding_freshness"]["inputs"]
     health["inputs"].update(capture=info, inventory=inventory_health(report))
+    receipt = report.get("inventory_capture")
+    if receipt is not None:
+        health["inputs"]["inventory_capture"] = receipt
+    health["inputs"]["evidence_gaps"] = evidence_gaps(health["inputs"])
     started, _, ranked = validate_snapshot(snapshot)
     if (snapshot["region"] != source["region"]
             or snapshot["filter_criteria"] != single_account_filters(source["account"])

@@ -201,3 +201,7 @@ enable that delivery adapter.
 Completed run receipts include private aggregate `run_metrics` and `trend` values.
 See [history metrics](history.md#track-workload-coverage-and-how-much-grouping-helps)
 for denominators and why an unknown share is not zero.
+
+The input health receipt also explains workload evidence gaps and retains the
+sanitized, converter-reported scope, observation time and unusable digest count
+when present. See [enrichment freshness and credential boundaries](enrichment-freshness.md).

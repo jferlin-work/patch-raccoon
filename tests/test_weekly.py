@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from make_demo import ACCOUNT, HOST_1, REGION, finding, target
+from make_demo import ACCOUNT, ECR, HOST_1, REGION, WEB, finding, target
 from contrib import weekly
 from contrib.connections import FORMAT as SETUP
 from patchqueue.pages import FORMAT
@@ -39,12 +39,13 @@ class WeeklyTests(unittest.TestCase):
     def save(self):
         (self.root / "demo.json").write_text(json.dumps(self.config))
 
-    def capture(self, age=1, count=1, **overrides):
+    def capture(self, age=1, count=1, *, image=False, **overrides):
         stamp = self.clock - timedelta(hours=age)
         path = self.root / f"example-{age}"
         path.mkdir()
-        raw = json.dumps({"findings": [finding(i, HOST_1, package="private-data",
-                                                updated=stamp.isoformat()) for i in range(count)]}).encode()
+        rows = [finding(i, WEB, kind=ECR, package="private-data", updated=stamp.isoformat()) if image
+                else finding(i, HOST_1, package="private-data", updated=stamp.isoformat()) for i in range(count)]
+        raw = json.dumps({"findings": rows}).encode()
         page = path / "page-000001.json"
         page.write_bytes(raw)
         manifest = {
@@ -83,6 +84,7 @@ class WeeklyTests(unittest.TestCase):
         self.assertEqual(before["trend"], {"state": "baseline"})
         self.assertEqual(self.check()["latest"], before)
         self.assertEqual(before["accounts"], {"expected": 1, "verified": 1})
+        self.assertEqual(before["inputs"]["evidence_gaps"], ["inventory_not_supplied"])
         later = self.cli("run", "--capture", self.capture(count=0))
         self.assertNotEqual(later["run_id"], before["run_id"])
         self.assertEqual(later["previous_run_id"], before["run_id"])
@@ -135,6 +137,34 @@ class WeeklyTests(unittest.TestCase):
             result = self.cli("run", "--bootstrap", "--capture", valid, rc=2)
             self.assertEqual(result["failure"], "freshness")
             self.assertIn(result["inputs"]["inventory"], ("stale_or_future", "empty"))
+
+    def test_receipt_history_keeps_capture_age_scope_and_gaps(self):
+        inventory = self.root / "inventory.json"
+        self.config["workloads"] = str(inventory)
+        self.save()
+        stamp = (self.clock - timedelta(hours=1)).isoformat()
+        row = target(WEB, "example", kind=ECR, observed_at=stamp)
+        doc = {"workloads": [row], "kubernetes_capture": {
+            "scope": "supplied_pods_only", "observed_at": stamp,
+            "cluster": "private-data",
+            "counts": {"pods_observed": 2, "workload_rows": 1, "missing_or_unusable_image_digest": 1},
+        }}
+        inventory.write_text(json.dumps(doc))
+        before = self.cli("run", "--bootstrap", "--capture", self.capture(10, image=True))
+        inputs = before["inputs"]
+        self.assertEqual(inputs["inventory_capture"]["observed_at"], stamp)
+        self.assertEqual(inputs["inventory_capture"]["unusable_digest_rows"], 1)
+        self.assertEqual(inputs["evidence_gaps"], [
+            "inventory_coverage_limited_to_supplied_scope", "inventory_missing_or_unusable_digests",
+        ])
+        self.assertEqual(self.check()["latest"], before)
+        doc["workloads"][0]["observed_at"] = (self.clock - timedelta(days=4)).isoformat()
+        doc["kubernetes_capture"]["observed_at"] = doc["workloads"][0]["observed_at"]
+        inventory.write_text(json.dumps(doc))
+        failed = self.cli("run", "--capture", self.capture(2, image=True), rc=2)
+        self.assertEqual(failed["failure"], "freshness")
+        self.assertIn("inventory_receipt_stale", failed["inputs"]["evidence_gaps"])
+        self.assertEqual(self.check(3)["latest"], failed)
 
     def test_no_implicit_rebaseline_replay_or_tampered_baseline(self):
         capture = self.capture(9)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve converter-reported workload age, scope, and coverage gaps in weekly preview health receipts without adding a collector or credential requirement.
+
 - Lead closing reviews with the largest nonempty evidence bucket and show scoped workload-capture limits in private operator output. Keep ranking, routing and CSV compatibility unchanged.
 
 - Allow explicitly opted-in, urgently routed base-image verification tickets without asserting build lineage. Keep verification distinct from patch delivery and lifecycle closure.

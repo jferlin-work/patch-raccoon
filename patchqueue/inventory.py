@@ -168,7 +168,7 @@ CAPTURE_FIELDS = {
 }
 
 
-def capture_summary(payload, row_count, workload_times, deployment_sources, policy):
+def capture_summary(payload, row_count, workload_times, deployment_sources, asset_kinds, policy):
     fields = [key for key in CAPTURE_FIELDS if key in payload]
     if not fields:
         return {"state": "not_reported"}
@@ -177,7 +177,7 @@ def capture_summary(payload, row_count, workload_times, deployment_sources, poli
     key = fields[0]
     provider, scopes, observed_key, missing_key = CAPTURE_FIELDS[key]
     receipt = payload[key]
-    if (provider == "ecs" and deployment_sources - {"ecs_describe_tasks"}
+    if (asset_kinds - {ECR} or provider == "ecs" and deployment_sources - {"ecs_describe_tasks"}
             or provider == "kubernetes" and "ecs_describe_tasks" in deployment_sources):
         return {"state": "invalid"}
     scope = receipt.get("scope")
@@ -213,7 +213,8 @@ class Inventory:
     def capture(self, policy):
         return capture_summary(self.capture_metadata, len(self.bindings),
                                {workload.observed_at for _, workload, _, _, _ in self.bindings},
-                               {workload.deployment_source for _, workload, _, _, _ in self.bindings}, policy)
+                               {workload.deployment_source for _, workload, _, _, _ in self.bindings},
+                               {requested.kind for requested, _, _, _, _ in self.bindings}, policy)
 
     @classmethod
     def load(cls, path, digest_map, as_of, *, expected_sha256=None, expected_map_sha256=None):
