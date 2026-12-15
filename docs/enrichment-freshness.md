@@ -1,5 +1,7 @@
 # Keep enrichment fresh without giving the ranker credentials
 
+> Proposed feed acquisition and freshness checks. This is not a running updater. See [the collection guide](collection.md#3-supply-local-threat-intelligence) for supported local inputs.
+
 ## Where this belongs
 
 Reuse the existing [weekly preview and health receipt](weekly-run.md). The

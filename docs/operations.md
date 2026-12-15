@@ -1,6 +1,6 @@
 # Operator runbook
 
-For a count-verified Inspector workflow, use the [weekly preview and independent missed-run check](weekly-run.md). Ticket delivery stays separate.
+For Inspector, start with the [guided pilot](guided-pilot.md) for one preview from saved inputs, or the [weekly preview](weekly-run.md) for count verification, run history and missed-run checks. This page covers ranking existing local files. Ticket delivery stays separate.
 
 The ranking process is offline. Put optional credentials in the systems that collect inputs or deliver approved outputs, not in Patch Raccoon. The public repo, tests and examples need no secrets or accounts.
 

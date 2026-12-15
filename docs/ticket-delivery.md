@@ -2,6 +2,12 @@
 
 A setup pairs one findings source and an optional team policy with **zero or more destinations**. Use a different saved setup for another source or policy. A team can keep its detailed queue local, select a single issue tracker, send to several projects on one platform, or send to all three platforms. Destinations come exclusively from the team's setup.
 
+| If you need… | Use… |
+|---|---|
+| A weekly shortlist to review, with no tracker access | [Guided pilot](guided-pilot.md) |
+| One ticket for a group of related changes, with an explicit cap and review | [Grouped planner](ticket-planning.md) and [separate approved apply](group-ticket-apply.md) |
+| Individual action tickets from a saved setup | The preview and delivery commands below |
+
 ## Configure, preview, automate
 
 Use the wizard, copy the [fictional setup template](../examples/setups/team.json) to a new `private/NAME.json`, or generate the same structure with flags. Remove destinations you do not use. An empty `destinations` list runs locally. Existing single-`destination` setups continue to work.

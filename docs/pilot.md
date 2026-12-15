@@ -1,6 +1,6 @@
 # Private pilot and public feedback
 
-You can test this on real data without uploading any of it. Start with one service team and one rollout domain. Run from your own authorized workstation or an approved private runner, not a public CI job.
+You can test this on real data without uploading any of it. Start with one service team and one rollout domain. Run from your own authorized workstation or an approved private runner, not a public CI job. Use the [guided weekly pilot](guided-pilot.md) to prepare a repeatable Inspector preview. Use the protocol below to compare human decisions, not just output counts.
 
 ## 1. Prepare local input
 
