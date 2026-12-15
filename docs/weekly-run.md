@@ -6,6 +6,8 @@ can collect read-only Inspector pages or replay a local capture. It ranks the
 capture, compares it to the last successful preview and prepares private
 tickets. **It never contacts a tracker.** Delivery is a separate, gated stage.
 
+For a single command that prepares inventory, tags, and routing from a saved setup, use the [guided dev/prod pilot](guided-pilot.md).
+
 ## Establish a baseline once
 
 Use one setup per account, region and policy. This example is fictional.

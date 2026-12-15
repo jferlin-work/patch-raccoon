@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add the [guided weekly pilot](docs/guided-pilot.md): build scoped inventory, tags and routing in one private preview and shortlist P1 plus the largest observed grouped patch without sending tickets.
+
 - Route executable-looking Inspector GENERIC observations to unverified bundled-tool review and point to upstream tool releases. Explain how to supply inventory capture scope in readable reports.
 
 - Preserve converter-reported workload age, scope, and coverage gaps in weekly preview health receipts without adding a collector or credential requirement.
