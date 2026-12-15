@@ -381,8 +381,8 @@ def check(args):
         return {"check": "invalid", "exit_code": 3}
 
 
-def main(argv=None):
-    parser = ScopeParser(prog="python3 -m contrib.weekly", description=__doc__, allow_abbrev=False)
+def main(argv=None, *, prog="python3 -m contrib.weekly"):
+    parser = ScopeParser(prog=prog, description=__doc__, allow_abbrev=False)
     sub = parser.add_subparsers(required=True)
     run = sub.add_parser("run", allow_abbrev=False, help="prepare local evidence and a private preview")
     run.add_argument("name")

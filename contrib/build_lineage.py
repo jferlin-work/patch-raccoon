@@ -107,8 +107,8 @@ def build(receipts, route_file, directory):
     return {"format": "patch-raccoon/base-lineage/v1", "bindings": bindings}, len(seen), ambiguous
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+def main(argv=None, *, prog=None):
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__, allow_abbrev=False)
     parser.add_argument("--receipts", required=True, type=Path, help="trusted promotion and final-stage records")
     parser.add_argument("--routes", required=True, type=Path, help="reviewed builder, image and base target mappings")
     parser.add_argument("--blobs", required=True, type=Path, help="local sha256 directory of OCI metadata and statements")

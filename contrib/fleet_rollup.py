@@ -9,7 +9,7 @@ import re
 import sys
 from tempfile import TemporaryDirectory
 
-from contrib.capture_index import save_report
+from .capture_index import save_report
 from patchqueue import Policy, diagnose
 from patchqueue.capture_index import verify_index
 from patchqueue.fleet import GROUPS, MAX_PROJECTED_ROWS, ProjectionLimit, report_projection, summarize_verified_index
@@ -120,8 +120,8 @@ def capture_view(account, region, findings, ctx, as_of, kev=None, *, row_limit=M
         return report_projection(report, account, region, team_by_owner=teams, row_limit=row_limit)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+def main(argv=None, *, prog=None):
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__, allow_abbrev=False)
     parser.add_argument("--index", required=True, type=Path, help="private native capture index")
     parser.add_argument("--output", required=True, type=Path, help="new owner-only JSON report")
     parser.add_argument("--context", type=Path, help="optional pinned workload context and reviewed owner-team map")

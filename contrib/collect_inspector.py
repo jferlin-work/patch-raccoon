@@ -151,8 +151,8 @@ def collect_selected(destination, profile, region, account, expected):
                               "independent count before retrying. See docs/collection.md.") from None
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+def main(argv=None, *, prog=None):
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__, allow_abbrev=False)
     parser.add_argument("--destination", required=True, type=Path, help="a new local directory under an existing parent")
     parser.add_argument("--region", required=True, help="Inspector region to query")
     parser.add_argument("--filters", required=True, type=Path, help="private JSON object in ListFindings filterCriteria shape")

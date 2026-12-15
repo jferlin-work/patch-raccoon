@@ -283,8 +283,8 @@ def collect(destination, profile, scope, timeout=300, *, runner=subprocess.run):
         return complete
 
 
-def main(argv=None):
-    parser = SafeParser(description=__doc__, allow_abbrev=False)
+def main(argv=None, *, prog=None):
+    parser = SafeParser(prog=prog, description=__doc__, allow_abbrev=False)
     parser.add_argument("--scope", type=Path, required=True, help="private, reviewed JSON of exact resources and tag keys")
     parser.add_argument("--profile", required=True, help="named AWS CLI v2 profile for the reviewed account")
     parser.add_argument("--destination", type=Path, required=True, help="new directory under a private existing parent")

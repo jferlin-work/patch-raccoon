@@ -54,8 +54,10 @@ def atomic_output(path, report, format_, route_filter=None):
             temporary.unlink(missing_ok=True)
 
 
-def main(argv=None):
-    parser = QueueParser(description="Turn local vulnerability reports into a patch queue.")
+def rank_parser(prog, routing):
+    description = ("Write a private routing preview. Requires findings, --routing-policy and --output."
+                   if routing else "Turn local vulnerability reports into a patch queue.")
+    parser = QueueParser(prog=prog, description=description)
     parser.add_argument("--version", action="version", version=__version__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--findings", type=Path, action="append",
@@ -92,9 +94,12 @@ def main(argv=None):
     parser.add_argument("--high-epss", default="0.10", help="EPSS escalation threshold, 0–1")
     parser.add_argument("--top", type=positive_int, default=20,
                         help="limit brief cards, text action rows, and the severity-baseline comparison")
-    parser.add_argument("--format", choices=("json", "brief", "text", "metrics-jsonl", "markdown", "csv", "csv-detail",
-                                           "summary-csv", "snapshot-json", "routing-json"),
-                        help="private brief, JSON, text, Markdown, action CSV, summary-csv or routing-json preview")
+    if routing:
+        parser.set_defaults(format="routing-json")  # No --format override on the route command.
+    else:
+        parser.add_argument("--format", choices=("json", "brief", "text", "metrics-jsonl", "markdown", "csv",
+                                                "csv-detail", "summary-csv", "snapshot-json", "routing-json"),
+                            help="private brief, JSON, text, Markdown, action CSV, summary-csv or routing-json preview")
     route = parser.add_mutually_exclusive_group()
     route.add_argument("--handoff-owner", help="export only actions for this exact owner (Markdown or CSV)")
     route.add_argument("--handoff-target", help="export only actions for this exact change target (Markdown or CSV)")
@@ -102,103 +107,129 @@ def main(argv=None):
     parser.add_argument("--gate", choices=(PRESET,), help="opt-in offline CI decision; stdout is aggregate only")
     parser.add_argument("--gate-max-kev-age-hours", type=positive_int,
                         help="maximum KEV release age for gate decisions (default: 168)")
-    args = parser.parse_args(argv)
-    if args.gate and (args.format or args.output or args.handoff_owner is not None or args.handoff_target is not None):
-        parser.error("--gate emits its own aggregate result; run a separate command for a report")
-    if args.gate_max_kev_age_hours is not None and not args.gate:
-        parser.error("--gate-max-kev-age-hours requires --gate")
+    return parser
+
+
+def validate_options(parser, args):
+    """Evaluate the option contract in the original first-error order, before reading files."""
     routing = args.format == "routing-json"
-    if routing and (not args.routing_policy or not args.output or args.demo):
-        parser.error("routing-json requires explicit findings, --routing-policy and private --output PATH")
-    if not routing and (args.routing_policy or args.resource_tags_dir or args.resource_tag_scope_sha256 is not None):
-        parser.error("routing policy and tag receipt options require --format routing-json")
-    if args.resource_tag_scope_sha256 is not None and not args.resource_tags_dir:
-        parser.error("--resource-tag-scope-sha256 requires --resource-tags-dir")
-    if args.format == "snapshot-json" and (not args.findings_dir or not args.output):
-        parser.error(
-            "private snapshot-json requires --findings-dir CAPTURE and --output FILE; "
-            "a single export cannot establish capture scope or completeness. "
-            "For a verified capture, run python3 -m contrib.collect_inspector --help "
-            "from a checkout; see docs/collection.md and docs/history.md."
-        )
     route_filter = next(((field, value) for field, value in
                          (("owner", args.handoff_owner), ("change_target", args.handoff_target))
                          if value is not None), None)
-    if route_filter and (args.format not in {"markdown", "csv", "csv-detail", "summary-csv"} or not route_filter[1].strip()):
-        parser.error("handoff filters require a nonempty value and --format markdown, csv, summary-csv or csv-detail")
-    if args.format in {"brief", "markdown", "csv", "csv-detail", "summary-csv"} and not args.demo and not args.output:
-        parser.error(f"private {args.format} output requires --output PATH")
-    if args.digest_map and not args.workloads:
-        parser.error("--digest-map requires --workloads")
-    if args.suppression_review and (args.demo or not args.output
-                                    or args.format not in (None, "json", "brief", "text")):
-        parser.error("--suppression-review requires explicit findings and a private --output with json, brief or text")
-    if args.retirement_scope and (args.demo or not args.workloads):
-        parser.error("--retirement-scope requires explicit --workloads and finding inputs")
-    if args.expect_total is not None and (args.expect_total < 0 or args.demo):
-        parser.error("--expect-total requires Inspector input and a nonnegative count")
-    if args.ecr_image_evidence and (args.demo or args.format not in {None, "json", "brief", "text", "markdown", "csv", "routing-json"}
-                                    or not args.output):
-        parser.error("--ecr-image-evidence requires explicit findings and private --output PATH "
-                     "with json, brief, text, markdown, csv or routing-json")
-    if args.demo:
-        if args.workloads or args.kev or args.epss or args.coverage or args.as_of or args.base_lineage or args.package_graph:
-            parser.error("--demo uses fixed synthetic inputs; do not mix it with external files or --as-of")
-        package_dir = Path(__file__).resolve().parent
-        demo = package_dir / "examples"
-        if not demo.is_dir():
-            demo = package_dir.parent / "examples"  # Source checkout.
-        args.findings = [demo / "inspector.json", demo / "portable.json"]
-        args.workloads = demo / "workloads.json"
-        args.kev = demo / "kev.json"
-        args.epss = demo / "epss.csv"
-        args.coverage = [demo / "coverage.json"]
+    checks = (
+        (args.gate and (args.format or args.output or route_filter),
+         "--gate emits its own aggregate result; run a separate command for a report"),
+        (args.gate_max_kev_age_hours is not None and not args.gate,
+         "--gate-max-kev-age-hours requires --gate"),
+        (routing and (not args.routing_policy or not args.output or args.demo),
+         "routing-json requires explicit findings, --routing-policy and private --output PATH"),
+        (not routing and (args.routing_policy or args.resource_tags_dir or args.resource_tag_scope_sha256 is not None),
+         "routing policy and tag receipt options require --format routing-json"),
+        (args.resource_tag_scope_sha256 is not None and not args.resource_tags_dir,
+         "--resource-tag-scope-sha256 requires --resource-tags-dir"),
+        (args.format == "snapshot-json" and (not args.findings_dir or not args.output),
+         "private snapshot-json requires --findings-dir CAPTURE and --output FILE; "
+         "a single export cannot establish capture scope or completeness. "
+         "For a verified capture, run patch-raccoon collect --help or python3 -m contrib.collect_inspector --help "
+         "from a checkout; see docs/collection.md and docs/history.md."),
+        (route_filter and (args.format not in {"markdown", "csv", "csv-detail", "summary-csv"}
+                           or not route_filter[1].strip()),
+         "handoff filters require a nonempty value and --format markdown, csv, summary-csv or csv-detail"),
+        (args.format in {"brief", "markdown", "csv", "csv-detail", "summary-csv"} and not args.demo and not args.output,
+         f"private {args.format} output requires --output PATH"),
+        (args.digest_map and not args.workloads, "--digest-map requires --workloads"),
+        (args.suppression_review and (args.demo or not args.output or args.format not in (None, "json", "brief", "text")),
+         "--suppression-review requires explicit findings and a private --output with json, brief or text"),
+        (args.retirement_scope and (args.demo or not args.workloads),
+         "--retirement-scope requires explicit --workloads and finding inputs"),
+        (args.expect_total is not None and (args.expect_total < 0 or args.demo),
+         "--expect-total requires Inspector input and a nonnegative count"),
+        (args.ecr_image_evidence and (args.demo or not args.output or
+                                     args.format not in {None, "json", "brief", "text", "markdown", "csv", "routing-json"}),
+         "--ecr-image-evidence requires explicit findings and private --output PATH "
+         "with json, brief, text, markdown, csv or routing-json"),
+        (args.demo and any((args.workloads, args.kev, args.epss, args.coverage, args.as_of,
+                            args.base_lineage, args.package_graph)),
+         "--demo uses fixed synthetic inputs; do not mix it with external files or --as-of"),
+    )
+    for invalid, message in checks:
+        if invalid:
+            parser.error(message)
+    return route_filter
+
+
+def load_demo(args):
+    package_dir = Path(__file__).resolve().parent
+    demo = package_dir / "examples"
+    if not demo.is_dir():
+        demo = package_dir.parent / "examples"  # Source checkout.
+    args.findings = [demo / "inspector.json", demo / "portable.json"]
+    args.workloads = demo / "workloads.json"
+    args.kev = demo / "kev.json"
+    args.epss = demo / "epss.csv"
+    args.coverage = [demo / "coverage.json"]
+    args.as_of = (demo / "as-of.txt").read_text(encoding="ascii").strip()
+
+
+def check_output_path(args):
+    """Do not let an atomic replacement consume any of its own evidence."""
+    inputs = [*(args.findings or []), *args.coverage, args.workloads, args.kev, args.epss,
+              args.digest_map, args.base_lineage, args.package_graph, args.previous, args.retirement_scope,
+              args.ecr_image_evidence, args.suppression_review, args.routing_policy]
+    if args.resource_tags_dir:
+        inputs.extend(args.resource_tags_dir / name for name in ("manifest.json", "resources.json"))
+    if args.package_graph and args.output and args.output.resolve().is_relative_to(
+            (args.package_graph.parent / "sha256").resolve()):
+        raise InputError("output would overwrite the graph evidence directory")
+    if args.findings_dir and args.output:
+        output = args.output.resolve()
+        if output.parent == args.findings_dir.resolve() and (
+            output.name == "manifest.json" or output.match("page-*.json")
+        ):
+            raise InputError("output would overwrite a capture input")
+    if args.output and args.output.resolve() in {p.resolve() for p in inputs if p}:
+        raise InputError("output is also an input file")
+
+
+def build_report(args):
+    return diagnose(
+        findings=Capture(args.findings_dir) if args.findings_dir else args.findings,
+        workloads=args.workloads, kev=args.kev, epss=args.epss, expect_total=args.expect_total,
+        ecr_image_evidence=args.ecr_image_evidence,
+        retirement_scope=args.retirement_scope, package_graph=args.package_graph,
+        suppression_review=args.suppression_review,
+        previous=args.previous, expected_finding_drop=args.expected_finding_drop,
+        base_lineage=args.base_lineage, digest_map=args.digest_map,
+        coverage=args.coverage, max_finding_age_hours=args.max_finding_age_hours,
+        policy=Policy(
+            as_of=time(args.as_of, "--as-of") if args.as_of else datetime.now(UTC),
+            max_context_age_hours=args.max_context_age_hours,
+            max_runtime_age_hours=args.max_runtime_age_hours,
+            max_epss_age_days=args.max_epss_age_days,
+            high_epss=number(args.high_epss, 0, 1, "--high-epss"),
+            sla_days=parse_sla(args.sla),
+            top=args.top,
+        ),
+    )
+
+
+def main(argv=None, *, prog=None, routing=False):
+    parser = rank_parser(prog, routing)
+    args = parser.parse_args(argv)
+    route_filter = validate_options(parser, args)
     format_ = args.format or ("brief" if args.demo else "json")
     try:
         if args.demo:
-            args.as_of = (demo / "as-of.txt").read_text(encoding="ascii").strip()
-        inputs = [*(args.findings or []), *args.coverage, args.workloads, args.kev, args.epss,
-                  args.digest_map, args.base_lineage, args.package_graph, args.previous, args.retirement_scope,
-                  args.ecr_image_evidence, args.suppression_review, args.routing_policy]
-        if args.resource_tags_dir:
-            inputs.extend(args.resource_tags_dir / name for name in ("manifest.json", "resources.json"))
-        if args.package_graph and args.output and args.output.resolve().is_relative_to(
-                (args.package_graph.parent / "sha256").resolve()):
-            raise InputError("output would overwrite the graph evidence directory")
-        if args.findings_dir and args.output:
-            output = args.output.resolve()
-            if output.parent == args.findings_dir.resolve() and (
-                output.name == "manifest.json" or output.match("page-*.json")
-            ):
-                raise InputError("output would overwrite a capture input")
-        if args.output and args.output.resolve() in {p.resolve() for p in inputs if p}:
-            raise InputError("output is also an input file")
-        report = diagnose(
-            findings=Capture(args.findings_dir) if args.findings_dir else args.findings,
-            workloads=args.workloads, kev=args.kev, epss=args.epss, expect_total=args.expect_total,
-            ecr_image_evidence=args.ecr_image_evidence,
-            retirement_scope=args.retirement_scope, package_graph=args.package_graph,
-            suppression_review=args.suppression_review,
-            previous=args.previous, expected_finding_drop=args.expected_finding_drop,
-            base_lineage=args.base_lineage, digest_map=args.digest_map,
-            coverage=args.coverage, max_finding_age_hours=args.max_finding_age_hours,
-            policy=Policy(
-                as_of=time(args.as_of, "--as-of") if args.as_of else datetime.now(UTC),
-                max_context_age_hours=args.max_context_age_hours,
-                max_runtime_age_hours=args.max_runtime_age_hours,
-                max_epss_age_days=args.max_epss_age_days,
-                high_epss=number(args.high_epss, 0, 1, "--high-epss"),
-                sla_days=parse_sla(args.sla),
-                top=args.top,
-            ),
-        )
+            load_demo(args)
+        check_output_path(args)
+        report = build_report(args)
         if args.gate:
             return run_gate(report, args.gate_max_kev_age_hours or 168, sys.stdout)
         warnings = report["diagnostics"].get("finding_freshness_warnings", [])
         if warnings:
             print("patchqueue: finding freshness warning: " + ", ".join(warnings), file=sys.stderr)
         if args.output:
-            if routing:
+            if format_ == "routing-json":
                 patch_plan = routing_preview(report, args.routing_policy, args.resource_tags_dir,
                                              expected_scope_sha256=args.resource_tag_scope_sha256)
                 atomic_output(args.output, patch_plan, "json")
