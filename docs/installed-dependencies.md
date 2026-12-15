@@ -87,7 +87,7 @@ Open the printed brief. Both installations of `lantern-parser` have version `1.2
    PY
    ```
 
-5. Pass `--package-graph private/bundle/receipts.json` to `start.py local`, `start.py connect` or the native queue CLI. Python callers can set `diagnose(..., package_graph=...)`. A saved setup reuses that private path. A single graph can support all applicable observations, including paged Inspector captures. Its packages never enter the findings queue independently.
+5. Pass `--package-graph private/bundle/receipts.json` to `patch-raccoon local`, `patch-raccoon connect` or `patch-raccoon rank`. Python callers can set `diagnose(..., package_graph=...)`. A saved setup reuses that private path. A single graph can support all applicable observations, including paged Inspector captures. Its packages never enter the findings queue independently.
 
 Trust the producer through your existing approval or signing process. Permissions or a verified signature should protect the binding between image and graph. Local checks establish integrity and copy identity. They cannot detect a trusted producer that captured the wrong filesystem and then signed that assertion. [OCI image manifest](https://github.com/opencontainers/image-spec/blob/main/manifest.md) · [npm query](https://docs.npmjs.com/cli/v11/commands/npm-query/)
 

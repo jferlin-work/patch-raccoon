@@ -55,7 +55,7 @@ grep -E 'image patches:|Where:|Change target:' "$trial"/before.txt "$trial"/afte
 
 **Before:** no deployment confirmed. **After:** one observed image patch on `example-checkout`, target `checkout/container`. The version and P2 priority stay the same. Now the owner can verify a concrete rollout. The inventory says the image is deployed, not that this library ran.
 
-For real inputs use **fresh observations**, never the example clock. Add `--workloads FILE` to `start.py local`. For ECR, use the [ECS or Kubernetes inventory](workload-inventory.md) to include capture scope, timestamp and skipped digests. An inferred platform match still needs the observed running digest. No match? Check scope and age before considering [retirement review](ecr-image-evidence.md#retirement-review).
+For real inputs use **fresh observations**, never the example clock. Add `--workloads FILE` to `patch-raccoon local`. For ECR, use the [ECS or Kubernetes inventory](workload-inventory.md) to include capture scope, timestamp and skipped digests. An inferred platform match still needs the observed running digest. No match? Check scope and age before considering [retirement review](ecr-image-evidence.md#retirement-review).
 
 ## Save a setup and inspect the evidence
 

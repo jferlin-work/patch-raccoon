@@ -49,7 +49,7 @@ non-urgent actions can still be held and reported in `held_actions`.
 
 ### Reproduce an urgent hold and an unverified base-image suggestion
 
-Run this from the root of a source checkout. It works in a fresh temporary
+Install `patch-raccoon`, then run this from the root of the checkout for the fictional fixtures. It works in a fresh temporary
 directory using a fictional Trivy OS package on an exact image digest. No
 tracker or cloud connection is opened. The synthetic known-exploited catalog
 raises this fix to P1. The input has no shared layer hash or build-lineage file.
@@ -62,14 +62,13 @@ raises this fix to P1. The input has no shared layer hash or build-lineage file.
   REPO="$PWD"
   DEMO="$(mktemp -d)"
   trap 'rm -rf "$DEMO"' EXIT
-  export PYTHONPATH="$REPO"
   cd "$DEMO"
   mkdir -m 700 private
 
   SCAN="$REPO/examples/review-demos/urgent-trivy-os.json"
   KEV="$REPO/examples/kev.json"
   AS_OF="$(cat "$REPO/examples/as-of.txt")"
-  python3 "$REPO/start.py" connect --source file --file "$SCAN" \
+  patch-raccoon connect --source file --file "$SCAN" \
     --target github:example-org/fictional-review --save urgent-demo
   cat > private/demo-rules.json <<'JSON'
 {"schema":"patch-raccoon/routing-policy/v1","default_owner":"triage","rules":[
@@ -80,8 +79,8 @@ JSON
 
   patch-raccoon rank --findings "$SCAN" --kev "$KEV" --as-of "$AS_OF" \
     --format json --output private/queue.json
-  patch-raccoon rank --findings "$SCAN" --kev "$KEV" --as-of "$AS_OF" \
-    --routing-policy private/demo-rules.json --format routing-json --output private/routing.json
+  patch-raccoon route --findings "$SCAN" --kev "$KEV" --as-of "$AS_OF" \
+    --routing-policy private/demo-rules.json --output private/routing.json
 
   plan() {
     patch-raccoon plan urgent-demo --only github:example-org/fictional-review \

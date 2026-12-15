@@ -20,7 +20,7 @@ See [repository guidance](AGENTS.md) for engineering and spending rules. Report 
 ## Where changes belong
 
 - `patchqueue/`: local ranking, evidence checks and output formats.
-- `start.py` and `contrib/`: checkout workflows, including optional collectors and ticket delivery. The wheel does not include them.
+- `contrib/`: operator workflows shipped in the wheel as `patchqueue.ops`. `start.py` is a checkout compatibility launcher.
 - `tests/`: synthetic offline tests. `examples/`: fictional, runnable inputs.
 - `docs/`: one [walkthrough](docs/README.md) plus operator reference. Update an existing guide before adding a new one.
 

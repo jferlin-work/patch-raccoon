@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -19,9 +20,15 @@ class UrgentRoutingDemoTests(unittest.TestCase):
         match = re.search(r"<!-- urgent-routing-demo-start -->\n```sh\n(.*?)\n```\n"
                           r"<!-- urgent-routing-demo-end -->", doc, re.S)
         self.assertIsNotNone(match)
-        with TemporaryDirectory() as home:
-            env = {"HOME": home, "PATH": str(Path(sys.executable).parent) + os.pathsep + os.defpath,
-                   "TMPDIR": home}
+        with TemporaryDirectory() as home, TemporaryDirectory() as tools:
+            # Dispatch the documented command through the same entry point without a build dependency.
+            entrypoint = Path(tools, "patch-raccoon")
+            entrypoint.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -B -S -m contrib.cli \"$@\"\n")
+            entrypoint.chmod(0o700)
+            env = {
+                "HOME": home, "TMPDIR": home, "PYTHONPATH": str(ROOT),
+                "PATH": os.pathsep.join((tools, str(Path(sys.executable).parent), os.defpath)),
+            }
             run = subprocess.run([shutil.which("sh")], input=match[1], text=True, cwd=ROOT,
                                  env=env, capture_output=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
