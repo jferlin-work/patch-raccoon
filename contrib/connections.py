@@ -18,10 +18,10 @@ from patchqueue.inputs import AWS_REGION, read_json, regular_file
 from patchqueue.output import render
 from .collect_inspector import CollectionError, collect_selected, single_account_filters
 from .gcp_occurrences import IMAGE_PATTERN
-from .issue_api import IssueAPI
-from .issue_transport import DeliveryError, HOST
 from .private_files import private_directory, save_new, staged_run
-from .ticket_privacy import DETAILS, VISIBILITIES
+from .tickets.privacy import DETAILS, VISIBILITIES
+from .tickets.providers.api import IssueAPI
+from .tickets.providers.transport import DeliveryError, HOST
 
 FORMAT = "patch-raccoon/connections/v1"
 SOURCES = {"file": ("file",), "aws": ("profile", "region", "account"), "gcp": ("image",)}
@@ -467,7 +467,7 @@ def run_saved(argv):
             raise SetupError("Use contrib.weekly run with --guided-inputs for this saved setup.")
         source = config["source"]
         configured = targets(config)
-        from .tickets import choose_targets, make_plan, sync
+        from .tickets.observations import choose_targets, make_plan, sync
         deliver = choose_targets(configured, args.sync_to) if args.sync_tickets or args.sync_to else []
         if args.collect != (args.expect_total is not None) or (args.collect and args.expect_total < 0):
             raise SetupError("--collect requires an independent --expect-total of zero or more for this run.")

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add developer-only lint and scoped type checks to the existing Linux workflow.
+
+- Group report writers and ticket operations by responsibility. Keep existing imports, command aliases, evidence, approvals and private output behavior.
+
+- Make the evidence policy easier to review by separating threat, context, fix and grouping decisions without changing recommendations or reason order.
+
 - Combine saved configuration and least-privilege access in [Setup](docs/setup.md), and ECS and Kubernetes in [Workload inventory](docs/workload-inventory.md). Command behavior is unchanged. The [previous guides](https://github.com/jferlin-work/patch-raccoon/tree/f8ee37ae4fe13bc74dd1677879cf31060224f9a8/docs) remain available at their original names.
 
 - Replace duplicate entry points with [one offline walkthrough](docs/README.md) and consolidate the operator references. Separate individual ticket previews from live writes and default the Kubernetes example to one approved namespace. No CLI behavior changed.

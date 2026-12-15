@@ -13,7 +13,7 @@ from contrib.tickets import make_plan
 from patchqueue import InputError, Policy, diagnose
 from patchqueue.output import metrics
 from make_demo import AS_OF, EC2, HOST_1, finding
-from make_package_graph import LEAF, OCI, generate, store_blob
+from make_package_graph import LEAF, generate, store_blob
 
 ROOT = Path(__file__).resolve().parents[1]
 

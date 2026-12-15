@@ -102,16 +102,75 @@ def surface_evidence(record, context):
     return {"remediation_surface": surface, "remediation_evidence": evidence}
 
 
+def _threat_signals(record, kev, epss):
+    """Prefer a matching daily score; retain an Inspector score's age caveat."""
+    kev_cves = sorted(set(record.cves) & kev)
+    intel_scores = [epss[cve] for cve in record.cves if cve in epss]
+    if intel_scores:
+        return kev_cves, max(intel_scores), "first_daily"
+    score = record.inspector_epss
+    return kev_cves, score, "inspector_timestamp_unavailable" if score is not None else "unknown"
+
+
+def _workload_gaps(context_state, context, workload_live):
+    if context is None:
+        return [f"context_{context_state}"]
+    reasons = []
+    if not workload_live:
+        reasons.append("deployment_unconfirmed" if context.deployed is None else "deployment_reported_inactive")
+    if context.exposure == "unknown":
+        reasons.append("exposure_unknown")
+    if context.criticality == "unknown":
+        reasons.append("criticality_unknown")
+    if context.owner is None:
+        reasons.append("owner_unknown")
+    return reasons
+
+
+def _identity_gap(record):
+    if record.identity_exact:
+        return None
+    if record.source == "inspector":
+        return "image_digest_mapping_unavailable" if record.asset.kind == ECR else "resource_identity_unverified"
+    return "scanner_asset_not_bound_to_inventory"
+
+
+def _package_action(record, tier):
+    """A fix dispute changes the recommendation, not the already determined priority."""
+    package = record.package
+    reasons = ["package_fix_reported_unavailable"] if package.no_fix_hint else []
+    if package.fix_disputed:
+        reasons.append("conflicting_fix_reports")
+        if fix_scope(record) is None:
+            reasons.append("fix_scope_unverified")
+        return "VERIFY_FIX", reasons
+    if package.fixed:
+        return "PATCH", reasons
+    if package.no_fix_hint in UNAVAILABLE_FIX or tier in {P0, P1}:
+        return "MITIGATE", reasons
+    return "VERIFY_FIX", reasons
+
+
+def _change_target(record, context, action, *, conflict, workload_live):
+    """Only share a change when exact evidence supports the same remediation target."""
+    package = record.package
+    cohort = context.change_target if context and not conflict else None
+    share_no_fix = (action in {"MITIGATE", "VERIFY_FIX"} and workload_live and not package.fix_disputed
+                    and not record.manifest_provenance_unknown and all(
+                        value and value.strip() and value.strip().lower() not in UNKNOWN_VALUE
+                        for value in (cohort, context.owner, package.name, package.version, record.advisory)
+                    ))
+    if ((action == "PATCH" or share_no_fix) and cohort and context.owner
+            and record.has_groupable_package and record.identity_exact):
+        return cohort
+    return None
+
+
 def evidence(record, workload, kev, kev_loaded, epss, policy):
     asset = record.asset
     package = record.package
     severity = record.severity
-    kev_cves = sorted(set(record.cves) & kev)
-    intel_scores = [epss[cve] for cve in record.cves if cve in epss]
-    score = max(intel_scores) if intel_scores else record.inspector_epss
-    score_source = "first_daily" if intel_scores else (
-        "inspector_timestamp_unavailable" if score is not None else "unknown"
-    )
+    kev_cves, score, score_source = _threat_signals(record, kev, epss)
     context_state, context = context_evidence(workload, policy)
     runtime_live = record.asset_observed_live
     conflict = runtime_live and context is not None and context.deployed is False
@@ -124,18 +183,7 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
         or context.privileged is True
     )
     prod = context is not None and context.environment == "prod"
-    reasons = []
-    if context is None:
-        reasons.append(f"context_{context_state}")
-    else:
-        if not workload_live:
-            reasons.append("deployment_unconfirmed" if context.deployed is None else "deployment_reported_inactive")
-        if context.exposure == "unknown":
-            reasons.append("exposure_unknown")
-        if context.criticality == "unknown":
-            reasons.append("criticality_unknown")
-        if context.owner is None:
-            reasons.append("owner_unknown")
+    reasons = _workload_gaps(context_state, context, workload_live)
     declared = package.evidence_kind == "declared_manifest"
     if declared:
         reasons.append("declaration_needs_verification")
@@ -152,11 +200,8 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
             reasons.append("privilege_unknown")
     if conflict:
         reasons.append("asset_usage_seen_while_workload_reported_inactive")
-    if not record.identity_exact:
-        if record.source == "inspector":
-            reasons.append("image_digest_mapping_unavailable" if asset.kind == ECR else "resource_identity_unverified")
-        else:
-            reasons.append("scanner_asset_not_bound_to_inventory")
+    if gap := _identity_gap(record):
+        reasons.append(gap)
     if not kev_loaded:
         reasons.append("kev_catalog_missing")
     if not record.cves:
@@ -167,32 +212,8 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
         kev=bool(kev_cves), live=live_for_priority, high_impact=high_impact, prod=prod,
         epss_high=epss_high, severity=severity, gaps=bool(reasons),
     )
-    if package.no_fix_hint:
-        reasons.append("package_fix_reported_unavailable")
-    # Resolve a fix dispute at the existing priority, even when that priority is urgent.
-    if package.fix_disputed:
-        reasons.append("conflicting_fix_reports")
-        if fix_scope(record) is None:
-            reasons.append("fix_scope_unverified")
-        action = "VERIFY_FIX"
-    elif package.fixed:
-        action = "PATCH"
-    elif package.no_fix_hint in UNAVAILABLE_FIX or tier in {P0, P1}:
-        action = "MITIGATE"
-    else:
-        action = "VERIFY_FIX"
-    # No cross-asset merges based on package name or a guessed service owner.
-    cohort = context.change_target if context and not conflict else None
-    share_no_fix = (action in {"MITIGATE", "VERIFY_FIX"} and workload_live and not package.fix_disputed
-                    and not record.manifest_provenance_unknown and all(
-                        value and value.strip() and value.strip().lower() not in UNKNOWN_VALUE
-                        for value in (cohort, context.owner, package.name, package.version, record.advisory)
-                    ))
-    if not (
-        (action == "PATCH" or share_no_fix) and cohort and context.owner
-        and record.has_groupable_package and record.identity_exact
-    ):
-        cohort = None
+    action, fix_reasons = _package_action(record, tier)
+    cohort = _change_target(record, context, action, conflict=conflict, workload_live=workload_live)
     return {
         "finding_ref": record.ref, "scanner": record.source,
         **({"package_context": record.package_context} if record.package_context else {}),
@@ -215,7 +236,7 @@ def evidence(record, workload, kev, kev_loaded, epss, policy):
         "manager": package.manager, "arch": package.arch, "epoch": package.epoch,
         "release": package.release, "path": package.path,
         **({"source_layer_hash": package.source_layer_hash} if package.source_layer_hash else {}),
-        "priority": tier, "action": action, "reasons": [rule, *reasons],
+        "priority": tier, "action": action, "reasons": [rule, *reasons, *fix_reasons],
         "severity": severity,
         "inspector_score": record.inspector_score, "exploit_available_reported": record.exploit_available,
         "kev": bool(kev_cves) if kev_loaded and record.cves else None, "kev_cves": kev_cves,

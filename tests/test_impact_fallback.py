@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from make_demo import ACCOUNT, AS_OF, ECR, REGION, STALE, T, cve, finding, target
+from make_demo import ACCOUNT, AS_OF, ECR, REGION, STALE, T, finding, target
 from test_brief import cli
 from test_digest_map import AMD, AMD64, INDEX, OCI, REPO
 from test_gate import GATE

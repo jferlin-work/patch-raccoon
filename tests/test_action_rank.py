@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from patchqueue import Policy, diagnose
-from patchqueue.triage import P1, P2
+from patchqueue.triage import P0, P1, P2
 from make_demo import AS_OF, ECR, STALE, cve, finding, target
 
 
@@ -68,3 +68,35 @@ class ActionRankTests(unittest.TestCase):
                          [(P1, "known-exploited"), *((P2, name) for name, *_ in plans)])
         shuffled = self.diagnose(list(reversed(findings)), list(reversed(workloads)), kev=(99,))
         self.assertEqual([item["id"] for item in result], [item["id"] for item in shuffled])
+
+
+    def test_confirmed_patch_and_disputed_deployment_keep_distinct_evidence(self):
+        public, inactive = image(101), image(102)
+        findings = [
+            finding(101, public, kind=ECR, severity="HIGH", package="confirmed-patch"),
+            finding(102, inactive, kind=ECR, severity="CRITICAL", package="inactive-no-fix",
+                    fixed="NotAvailable", image_count=2),
+        ]
+        workloads = [
+            target(public, "live", kind=ECR, exposure="public", change_target="app/build"),
+            target(inactive, "inactive", kind=ECR, owner=None, exposure="unknown",
+                   criticality="unknown", deployed=False, change_target="other/build"),
+        ]
+
+        queue = self.diagnose(findings, workloads, kev=(101,))
+        self.assertEqual([(row["priority"], row["action"], row["change_target"]) for row in queue],
+                         [(P0, "PATCH", "app/build"), (P2, "MITIGATE", None)])
+        live, conflict = (row["evidence"][0] for row in queue)
+        self.assertEqual(live["reasons"], [
+            "known_exploitation_on_live_high_impact_workload", "epss_unknown",
+        ])
+        self.assertEqual(conflict["reasons"], [
+            "material_context_gap_or_severity_needs_review",
+            "deployment_reported_inactive", "exposure_unknown", "criticality_unknown", "owner_unknown",
+            "asset_usage_seen_while_workload_reported_inactive",
+            "epss_unknown", "package_fix_reported_unavailable",
+        ])
+        self.assertTrue(live["workload_live_confirmed"])
+        self.assertFalse(conflict["workload_live_confirmed"])
+        self.assertTrue(conflict["asset_live_positive"])
+        self.assertFalse(conflict["package_runtime_observed"])

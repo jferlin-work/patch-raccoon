@@ -12,10 +12,10 @@ from uuid import uuid4
 
 from patchqueue.inputs import read_json
 from patchqueue.triage import P0, P1, P2, P3
-from .connections import ScopeParser, SetupError, load_config, target_name, target_spec, targets
-from .issue_api import DeliveryError, IssueAPI
-from .private_files import private_directory
-from .ticket_privacy import opaque_delivery, opaque_title, ticket_detail_lines, ticket_evidence, validate_ticket_evidence
+from ..connections import ScopeParser, SetupError, load_config, target_name, target_spec, targets
+from ..private_files import private_directory
+from .privacy import opaque_delivery, opaque_title, ticket_detail_lines, ticket_evidence, validate_ticket_evidence
+from .providers.api import DeliveryError
 
 STEPS = {
     "PATCH": "Review the candidate update and verify the affected workload after rollout.",
@@ -267,6 +267,8 @@ def deliver_action(db, api, a, stamp):
 
 
 def sync(plan, destinations):
+    from . import IssueAPI
+
     stamp = validate_plan(plan)
     if not plan["actions"]:
         print("No actions to deliver.")
@@ -298,6 +300,8 @@ def sync(plan, destinations):
 
 
 def reconcile(dest, ref, issue, comment, absent):
+    from . import IssueAPI
+
     with ledger(dest) as db:
         api = IssueAPI(dest)
         bind_project(db, api)
@@ -329,8 +333,8 @@ def reconcile(dest, ref, issue, comment, absent):
             db.execute("UPDATE actions SET remote=?, sent=pending, pending=NULL WHERE action=?", (remote, row["action"]))
 
 
-def main(argv):
-    parser = ScopeParser(prog="python3 start.py tickets", allow_abbrev=False,
+def main(argv=None, *, prog="python3 start.py tickets"):
+    parser = ScopeParser(prog=prog, allow_abbrev=False,
                          description="Preview or explicitly deliver a completed run's ticket observations.")
     parser.add_argument("name", help="saved setup name")
     parser.add_argument("--run-dir", type=Path, required=True, help="the completed private/run-* directory")

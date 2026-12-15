@@ -107,7 +107,6 @@ class GroupEnterpriseTests(TestCase):
 
 
     def test_jira_cloud_redirect_body_is_not_an_issue_receipt(self):
-        from pathlib import Path
         from subprocess import CompletedProcess
 
         credential = self.root / "example.atlassian.net.netrc"

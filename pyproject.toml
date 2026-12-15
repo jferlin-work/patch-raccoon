@@ -18,7 +18,7 @@ patch-raccoon = "patchqueue.__main__:main"
 Repository = "https://github.com/jferlin-work/patch-raccoon"
 
 [tool.setuptools]
-packages = ["patchqueue", "patchqueue.examples"]
+packages = ["patchqueue", "patchqueue.examples", "patchqueue.output"]
 include-package-data = false
 
 [tool.setuptools.package-dir]

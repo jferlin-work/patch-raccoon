@@ -13,6 +13,8 @@
 
 4. Describe what changed, what you tested, and any limitations in the pull request. Keep user-facing behavior and docs in sync. Before merging, resolve review conversations and verify the required `offline-tests` check passed for the current change against `main`.
 
+CI also runs hash-pinned Ruff and ty in a temporary environment, not as runtime dependencies. To reproduce those checks, set `RUNNER_TEMP` to an empty temporary directory and use the lint step in [the test workflow](.github/workflows/test.yml).
+
 See [repository guidance](AGENTS.md) for engineering and spending rules. Report vulnerabilities privately using the [security policy](SECURITY.md).
 
 ## Where changes belong
