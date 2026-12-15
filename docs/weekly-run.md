@@ -62,8 +62,8 @@ For each scope, organize the fresh exports in a private per-run folder:
 
 - `capture.json` contains only `{"observed_at":"<real ISO timestamp with offset>"}`.
 - ECS: complete `describe-*.json` batches and optional `listed.json` from
-  [ListTasks/DescribeTasks](ecs.md). Include the list to reconcile scope.
-  Kubernetes: the complete `pods.json` from the [reviewed context and namespace scope](kubernetes.md).
+  [ListTasks/DescribeTasks](workload-inventory.md#capture-one-cluster-with-the-aws-cli). Include the list to reconcile scope.
+  Kubernetes: the complete `pods.json` from the [reviewed context and namespace scope](workload-inventory.md#capture-pods-in-one-approved-namespace).
 - Offline: `resource-tags/` contains the complete private collector receipt for
   the reviewed roster. `--collect` runs the existing read-only Inspector and tag
   collectors with the saved profile, but still consumes the supplied workload

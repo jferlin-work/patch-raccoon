@@ -205,7 +205,7 @@ def make_policy(config):
     if not isinstance(settings, dict) or set(settings) - {
         "sla_days", "top", "high_epss", "max_context_age_hours", "max_runtime_age_hours", "max_epss_age_days"
     }:
-        raise SetupError("Unrecognized policy settings. See docs/connections.md.")
+        raise SetupError("Unrecognized policy settings. See docs/setup.md.")
     try:
         return Policy(as_of=datetime.now(UTC), **settings)
     except ValueError:
@@ -372,7 +372,7 @@ def plan(config, name, policy_path=None):
         print("Set EXPORT_JSON to the path printed by the export command. Convert locally (no GCP calls):")
         print('python3 -m contrib.gcp_occurrences "${EXPORT_JSON:?path to exported JSON}" --image '
               + shlex.quote(image))
-        print("The converter requires full v1 package details. See docs/read-only-setup.md for formats and IAM.")
+        print("The converter requires full v1 package details. See docs/setup.md for formats and IAM.")
         file_config = {**config, "source": {"type": "file", "file": "private/gcp-portable.json"}}
         if name and config.get("policy"):
             print("For the converted input, copy your saved setup to a new name and replace only its source "
@@ -604,6 +604,6 @@ def main(argv):
         return 2
     except (OSError, ValueError, RecursionError):
         print("Could not read the selected inputs or create a new private file. Check paths, formats, permissions "
-              "and unused output names. See docs/connections.md.", file=sys.stderr)
+              "and unused output names. See docs/setup.md.", file=sys.stderr)
         return 2
     return 0
