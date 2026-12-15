@@ -228,3 +228,11 @@ The CLI emits one newline-terminated JSON object per run with `schema: "patch-ra
 The only dynamic values are timestamps and numeric counts under a fixed allowlist. The projection omits CVEs, resource IDs, accounts, repo names, file paths, package names, finding refs, and action IDs. The counts can still reveal operational posture. Review whether aggregate sharing is appropriate, especially for a very small team. The CLI does not automatically ship or append the record. A consumer with normal JSON parsing can read it independently of the scanner and ticketing system.
 
 For time-series ingestion, treat each record as a snapshot, not a delta. Dedupe retransmitted snapshots at the consumer. Alert on collection failure or stale observations separately. A failed metrics run produces no JSONL record and a generic error on stderr. Keep diagnostics separate from the metrics stream. A zero count is not evidence of zero risk.
+
+## Read the closing review and input scope
+
+The closing review gives one deduplicated finding total, then orders nonempty categories by their distinct finding count (ties follow the work table order). Changes and findings are separate counts; findings can overlap across categories. An unmatched image is not a deletion candidate. Unassessed retirement remains explicit. Existing summary CSV fields retain their original meanings.
+
+For ECS and Kubernetes converter files, unfiltered private brief, text, Markdown and queue JSON carry the declared capture scope, freshness, observed task or Pod count, usable workload-row count and missing/unusable digest skips. Other skip reasons stay in the original converter receipt. A missing or inconsistent receipt is not evidence of absence and does not alter the queue. The report does not include provider labels, duplicate raw metadata, or claim coverage outside the supplied listing. No new metrics or ticket fields.
+
+[Walkthrough and next enrichment gates](operator-evidence-roadmap.md).

@@ -470,6 +470,7 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
         report["diagnostics"]["finding_freshness_warnings"] = warnings
     if workloads is not None:
         report["inventory_matching"] = inventory.report(matched_assets, finding_assets, inexact, policy)
+        report["inventory_capture"] = inventory.capture(policy)
     if scope is not None:
         report["retirement_review"] = scope.report(inventory, records, policy)
     if ecr_image_evidence is not None:

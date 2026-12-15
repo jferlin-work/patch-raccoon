@@ -128,7 +128,10 @@ class PrivateImpactTests(unittest.TestCase):
             self.assertIn("distinct scanner findings", body.lower())
             self.assertIn("Largest grouped patch candidate:", body)
             self.assertIn("Closing review:", body)
-            self.assertIn("5 distinct scanner findings across 2 other changes, 0 fix checks, 0 potential exception reviews, and 2 host patches.", body)
+            self.assertIn("5 distinct scanner findings total.", body)
+            self.assertNotIn("0 fix checks", body)
+            self.assertNotIn("other changes", body)
+            self.assertIn("Host patches: 2 changes, 2 findings.", body)
             lead = body.removeprefix("# Patch queue\n\n") if fmt == "markdown" else body
             self.assertTrue(lead.startswith(("Work to review", "**Work to review**")))
             self.assertIn("Retirement is unknown: no reviewed retirement scope was supplied.", body)

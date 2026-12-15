@@ -90,5 +90,28 @@ class WorkSummaryTests(unittest.TestCase):
         self.assertEqual([closing[key] for key in ("actions", "fix_checks", "mitigations_for_exception_review",
                                                    "host_patches", "reviewed_retirement_candidates")],
                          ["1", "1", "1", "1", ""])
-        self.assertIn("1 other change, 1 fix check, 1 potential exception review, and 1 host patch.",
-                      readable.getvalue())
+        self.assertIn("Unknown-workload image patches: 1 change, 1 finding.", readable.getvalue())
+        self.assertIn("4 distinct scanner findings total.", readable.getvalue())
+
+    def test_closing_orders_by_distinct_findings_not_actions(self):
+        from io import StringIO
+        from patchqueue.output import print_work_summary
+
+        offsets = [evidence(ref) for ref in ("same", "two", "three")]
+        groups = [group("missing", *offsets)]
+        groups += [group(str(i), evidence("same", match="observed")) for i in range(3)]
+        groups.append(group("mixed", evidence("four", match="observed"), evidence("four")))
+        inventory = {"unmatched_finding_assets": [
+            {"asset": row["asset"], "reason": "no_workload_row"} for row in offsets]}
+        for markdown in (False, True):
+            stream = StringIO()
+            print_work_summary({"inventory_matching": inventory}, groups, True, [], stream, markdown=markdown)
+            closing = stream.getvalue().split("Closing review: ")[1].splitlines()
+            self.assertEqual(closing[:4], [
+                "4 distinct scanner findings total.",
+                "  Unmatched image patches: 1 change, 3 findings.",
+                "  Observed image patches: 3 changes, 1 finding.",
+                "  Mixed-evidence image patches: 1 change, 1 finding.",
+            ])
+            self.assertIn("Retirement is unknown", stream.getvalue())
+            self.assertIn("Next for unmatched images", stream.getvalue())

@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from .inputs import (
     ECR, Asset, InputError, complete_rows, digest_id, fresh, inventory_asset, obj,
-    optional_string, read_json, rows, string, time, workload_entries,
+    optional_string, read_json, rows, string, time, workload_rows,
 )
 
 
@@ -159,19 +159,69 @@ def context_evidence(workload, policy):
     return "fresh", workload
 
 
+# These optional converter receipts describe the supplied capture, not fleet coverage.
+CAPTURE_FIELDS = {
+    "ecs_capture": ("ecs", {"listed_tasks_reconciled", "described_tasks_only"},
+                    "tasks_observed", "missing_or_invalid_image_digest"),
+    "kubernetes_capture": ("kubernetes", {"supplied_pods_only"},
+                           "pods_observed", "missing_or_unusable_image_digest"),
+}
+
+
+def capture_summary(payload, row_count, workload_times, deployment_sources, policy):
+    fields = [key for key in CAPTURE_FIELDS if key in payload]
+    if not fields:
+        return {"state": "not_reported"}
+    if len(fields) != 1 or not isinstance(payload[fields[0]], dict):
+        return {"state": "invalid"}
+    key = fields[0]
+    provider, scopes, observed_key, missing_key = CAPTURE_FIELDS[key]
+    receipt = payload[key]
+    if (provider == "ecs" and deployment_sources - {"ecs_describe_tasks"}
+            or provider == "kubernetes" and "ecs_describe_tasks" in deployment_sources):
+        return {"state": "invalid"}
+    scope = receipt.get("scope")
+    counts = receipt.get("counts")
+    required = {"workload_rows", observed_key}
+    if (not isinstance(scope, str) or scope not in scopes or not isinstance(counts, dict)
+            or not required <= counts.keys() or counts["workload_rows"] != row_count):
+        return {"state": "invalid"}
+    selected = {k: counts[k] for k in (*sorted(required), missing_key) if k in counts}
+    if any(type(n) is not int or not 0 <= n <= 2**31 - 1 for n in selected.values()):
+        return {"state": "invalid"}
+    try:
+        observed_at = time(receipt.get("observed_at"), "inventory capture timestamp")
+    except InputError:
+        return {"state": "invalid"}
+    if workload_times and workload_times != {observed_at}:
+        return {"state": "invalid"}
+    freshness = ("future" if observed_at > policy.as_of else "fresh"
+                 if fresh(observed_at, policy.as_of, timedelta(hours=policy.max_context_age_hours)) else "stale")
+    return {"state": "reported", "provider": provider, "scope": scope, "freshness": freshness,
+            "observed_at": observed_at.isoformat(), "objects_observed": selected[observed_key],
+            "workload_rows": selected["workload_rows"], "unusable_digest_rows": selected.get(missing_key, 0)}
+
+
 @dataclass
 class Inventory:
     by_asset: dict
     # Rows retain requested identities even when more than one selector resolves to an asset.
     bindings: list
     non_platform_images: set = field(default_factory=set)
+    capture_metadata: dict = field(default_factory=dict)
+
+    def capture(self, policy):
+        return capture_summary(self.capture_metadata, len(self.bindings),
+                               {workload.observed_at for _, workload, _, _, _ in self.bindings},
+                               {workload.deployment_source for _, workload, _, _, _ in self.bindings}, policy)
 
     @classmethod
     def load(cls, path, digest_map, as_of, *, expected_sha256=None, expected_map_sha256=None):
         mapping = DigestMap.load(digest_map, as_of, expected_sha256=expected_map_sha256) if digest_map is not None else None
         by_asset = defaultdict(list)
         bindings, keys = [], set()
-        for row, workload in workload_entries(path, expected_sha256=expected_sha256):
+        payload = read_json(path, expected_sha256=expected_sha256) if path is not None else {"workloads": []}
+        for row, workload in workload_rows(payload, path):
             if mapping is not None and row.get("resource_type") == ECR:
                 requested, target, reason, candidates = mapping.resolve(row, workload)
             else:
@@ -188,7 +238,8 @@ class Inventory:
                     workload = replace(workload, identity_basis=reason, image_reference=requested.id)
                 by_asset[target].append(workload)
             bindings.append((requested, workload, target, reason, candidates))
-        return cls(by_asset, bindings, mapping.indexes.keys() | mapping.artifacts if mapping else set())
+        return cls(by_asset, bindings, mapping.indexes.keys() | mapping.artifacts if mapping else set(),
+                   {key: payload[key] for key in CAPTURE_FIELDS if key in payload})
 
     def requested_counts(self, matched):
         requested_assets = set()
