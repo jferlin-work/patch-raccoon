@@ -83,7 +83,7 @@ class WorkSummaryTests(unittest.TestCase):
                         action="MITIGATE")]
         readable, output = StringIO(), StringIO()
         print_work_summary({}, groups, False, [], readable)
-        with patch("patchqueue.output.impact", return_value=([], [])):
+        with patch("patchqueue.output.csv_export.impact", return_value=([], [])):
             summary_csv(groups, False, output)
         closing = next(row for row in csv.DictReader(StringIO(output.getvalue()))
                        if row["row_type"] == "work_closing")

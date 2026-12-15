@@ -13,6 +13,7 @@ from unittest.mock import patch
 from make_demo import ARCHIVE, AS_OF, ECR, WEB, cve, finding, target
 from patchqueue import Policy, diagnose
 from patchqueue import output
+from patchqueue.output import csv_export
 from test_ecr_evidence import CONFIG, IMAGE
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -55,7 +56,7 @@ class FlatCsvActionReasonTests(unittest.TestCase):
             for route in ROUTES:
                 with self.subTest(include_ecr=include_ecr, route=route):
                     stream = StringIO()
-                    with patch.object(output, "action_reasons", wraps=output.action_reasons) as reasons:
+                    with patch.object(csv_export, "action_reasons", wraps=output.action_reasons) as reasons:
                         output.render(report, "csv", stream, route_filter=route)
                     body = stream.getvalue()
                     rows = list(csv.DictReader(StringIO(body)))

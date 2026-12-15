@@ -9,10 +9,32 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from patchqueue import output
 from patchqueue.__main__ import main
 
 
 class HandoffTests(unittest.TestCase):
+    def test_format_dispatch_preserves_public_writers_and_report(self):
+        # One private report can be reused for every handoff, then for aggregate metrics.
+        with redirect_stdout(StringIO()) as stream:
+            self.assertEqual(main(["--demo", "--top", "1", "--format", "json"]), 0)
+        report = json.loads(stream.getvalue())
+        original = json.dumps(report)
+        for fmt in ("brief", "text", "markdown", "csv", "csv-detail", "summary-csv", "metrics-jsonl"):
+            with self.subTest(format=fmt):
+                direct, routed = StringIO(), StringIO()
+                if fmt == "brief":
+                    output.brief(report, direct)
+                elif fmt == "text":
+                    output.summary(report, direct)
+                elif fmt == "metrics-jsonl":
+                    direct.write(json.dumps(output.metrics(report)) + "\n")
+                else:
+                    output.handoff(report, fmt, direct)
+                output.render(report, fmt, routed)
+                self.assertEqual(routed.getvalue(), direct.getvalue())
+                self.assertEqual(json.dumps(report), original)
+
     def test_full_queue_matches_private_json_even_with_top_one(self):
         def demo(format_):
             with redirect_stdout(StringIO()) as stream:
