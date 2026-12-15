@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Simplify the README and group the documentation by task. Clarify supported destination setup and distinguish runbooks from design notes. No command behavior changed.
+
 - Add the [guided weekly pilot](docs/guided-pilot.md): build scoped inventory, tags and routing in one private preview and shortlist P1 plus the largest observed grouped patch without sending tickets.
 
 - Route executable-looking Inspector GENERIC observations to unverified bundled-tool review and point to upstream tool releases. Explain how to supply inventory capture scope in readable reports.

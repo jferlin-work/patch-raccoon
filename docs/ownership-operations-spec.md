@@ -1,5 +1,7 @@
 # Ownership, delivery, coverage and weekly operations
 
+> Historical design spec. It describes acceptance criteria, not current setup or a release checklist. For current commands and limitations, use [the guides](README.md#find-the-right-guide).
+
 Status: proposed contract, not a feature list. Keep implementation PRs and evidence receipts linked as they land. Baseline: Patch Raccoon #58. No live accounts, ticket destinations, or production jobs are enabled by this plan.
 
 Existing behavior: [collection](collection.md), [inputs](inputs.md), [ticket delivery](ticket-delivery.md), [history](history.md), and [operations](operations.md). Those guides remain authoritative for current commands; this spec describes proposed changes.

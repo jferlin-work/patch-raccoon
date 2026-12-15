@@ -1,5 +1,7 @@
 # Operator evidence: roadmap and acceptance
 
+> Design notes. Proposal sections are not operator instructions. Use [the guides](README.md#find-the-right-guide) for shipped behavior.
+
 ## Goal and scope
 
 An operator with a private export should be able to tell why a result is uncertain,
