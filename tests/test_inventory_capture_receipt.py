@@ -92,3 +92,12 @@ class CaptureReceiptTests(unittest.TestCase):
         self.assertEqual(self.report(raw)["inventory_capture"]["state"], "reported")
         row["observed_at"] = "2026-12-15T03:00:00+00:00"
         self.assertEqual(self.report(raw)["inventory_capture"], {"state": "invalid"})
+
+
+    def test_pod_receipt_cannot_describe_host_inventory(self):
+        row = {"resource_type": "HOST", "resource_id": "fictional-host", "workload": "fictional",
+               "observed_at": AS_OF, "deployed": True}
+        kube = {"scope": "supplied_pods_only", "observed_at": AS_OF,
+                "counts": {"pods_observed": 1, "workload_rows": 1}}
+        actual = self.report({"workloads": [row], "kubernetes_capture": kube})
+        self.assertEqual(actual["inventory_capture"], {"state": "invalid"})
