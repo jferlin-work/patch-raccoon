@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add developer-only lint and scoped type checks to the existing Linux workflow.
+
 - Group report writers and ticket operations by responsibility. Keep existing imports, command aliases, evidence, approvals and private output behavior.
 
 - Make the evidence policy easier to review by separating threat, context, fix and grouping decisions without changing recommendations or reason order.

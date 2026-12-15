@@ -50,6 +50,18 @@ jobs:
           python-version: '3.13'
       - run: python -S -m unittest discover -s tests -v
       - run: python -S -m patchqueue --demo --format metrics-jsonl
+      - name: Lint Python and check the typed API and input models
+        shell: bash
+        run: |
+          tools="$RUNNER_TEMP/quality"
+          python -I -m venv "$tools"
+          "$tools/bin/python" -I -m pip --isolated --disable-pip-version-check --no-cache-dir install \
+            --require-hashes --only-binary=:all: --no-deps -r .github/quality.txt
+          # Check imports, syntax and Pyflakes errors. Loop variables named "field"
+          # intentionally share a name with the dataclasses helper (F402).
+          "$tools/bin/ruff" check --isolated --no-cache --target-version py311 --select E4,E9,F --ignore F402 .
+          "$tools/bin/ty" check --python-version 3.11 --python-platform all --error-on-warning \
+            patchqueue/{api,inputs,adapters,pages,capture_index,inventory,oci,retirement,routing}.py
 
   compatibility:
     needs: offline
@@ -84,7 +96,10 @@ jobs:
           RUN_COMPATIBILITY: ${{ needs.offline.outputs.compatibility }}
           COMPATIBILITY_RESULT: ${{ needs.compatibility.result }}
         run: |
-          [[ "$CORE_RESULT" == success ]]
+          if [[ "$CORE_RESULT" != success ]]; then
+            echo "::error::The primary checks did not pass."
+            exit 1
+          fi
           case "$RUN_COMPATIBILITY:$COMPATIBILITY_RESULT" in
             true:success|false:skipped) exit 0 ;;
             *) echo "::error::Compatibility tests did not finish as expected."; exit 1 ;;
