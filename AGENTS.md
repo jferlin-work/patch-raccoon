@@ -1,6 +1,6 @@
 # Working on Patch Raccoon
 
-Patch Raccoon reads local vulnerability snapshots and emits a review queue. Keep this engine offline and dependency-free. Scanner-specific matching belongs in `adapters.py`. Ranking and grouping belong in `triage.py`. The detailed and aggregate output boundaries belong in `output.py`.
+Patch Raccoon reads local vulnerability snapshots and emits a review queue. Keep this engine offline and dependency-free. Scanner-specific matching belongs in `adapters.py`. Ranking and grouping belong in `triage.py`. The detailed and aggregate output boundaries belong in `patchqueue/output/`.
 
 ## Before changing code
 

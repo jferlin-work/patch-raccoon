@@ -189,7 +189,7 @@ def print_capture_summary(capture, stream):
     if state != "reported":
         reason = "not supplied" if state == "not_reported" else "could not be verified against the supplied rows"
         print(f"Inventory capture scope: {reason}. A missing match is not a confirmed absence.", file=stream)
-        print("Pass ECS or Kubernetes converter output to --workloads; see docs/ecs.md or docs/kubernetes.md.",
+        print("Pass ECS or Kubernetes converter output to --workloads; see docs/workload-inventory.md.",
               file=stream)
         return
     scope = {

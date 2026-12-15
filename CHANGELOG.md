@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Group report writers and ticket operations by responsibility. Keep existing imports, command aliases, evidence, approvals and private output behavior.
+
 - Make the evidence policy easier to review by separating threat, context, fix and grouping decisions without changing recommendations or reason order.
 
 - Combine saved configuration and least-privilege access in [Setup](docs/setup.md), and ECS and Kubernetes in [Workload inventory](docs/workload-inventory.md). Command behavior is unchanged. The [previous guides](https://github.com/jferlin-work/patch-raccoon/tree/f8ee37ae4fe13bc74dd1677879cf31060224f9a8/docs) remain available at their original names.
