@@ -13,8 +13,8 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from patchqueue.inputs import AWS_REGION, EC2, ECR, InputError, read_json, reject_nonfinite, unique_keys
-from .collect_inspector import PROFILE
+from patchqueue.inputs import ACCOUNT_ID, AWS_REGION, DIGEST, EC2, ECR, InputError, read_json, reject_nonfinite, unique_keys
+from .collect_inspector import PROFILE, aws_cli_env
 
 REPOSITORY = "AWS_ECR_REPOSITORY"
 KINDS = (REPOSITORY, ECR, EC2)
@@ -22,10 +22,9 @@ SOURCES = {REPOSITORY: "ecr:ListTagsForResource", EC2: "ec2:DescribeInstances"}
 SCOPE_SCHEMA = "patch-raccoon/aws-tag-scope/v1"
 MANIFEST_SCHEMA = "patch-raccoon/resource-tags-manifest/v1"
 RESOURCES_SCHEMA = "patch-raccoon/resource-tags/v1"
-ACCOUNT = re.compile(r"[0-9]{12}")
+ACCOUNT = ACCOUNT_ID
 REPO = re.compile(r"[a-z0-9]+(?:(?:\.|_|__|-+|/)[a-z0-9]+)*")
 INSTANCE = re.compile(r"i-(?:[0-9a-f]{8}|[0-9a-f]{17})")
-DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 PRINCIPAL = re.compile(r"arn:(aws(?:-[a-z0-9-]+)?):(?:sts|iam)::([0-9]{12}):[^\s]+")
 MAX_RESOURCES = 1_000
 MAX_KEYS = 50
@@ -110,7 +109,7 @@ def api_request(working, profile, region, service, operation, data, timeout, run
         "--cli-input-json", f"file://{request}", "--output", "json",
         "--no-paginate", "--no-cli-pager", "--no-cli-auto-prompt",
     ]
-    env = dict(os.environ, AWS_IGNORE_CONFIGURED_ENDPOINT_URLS="true")
+    env = aws_cli_env()
     try:
         with (working / "response.json").open("w+b") as response:
             runner(command, stdout=response, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,

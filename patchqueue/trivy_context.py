@@ -4,7 +4,8 @@ from collections import defaultdict
 
 
 def usable(value):
-    return isinstance(value, str) and 0 < len(value) <= 4096 and value == value.strip() and value.isprintable()
+    return (isinstance(value, str) and 0 < len(value) <= 4096
+            and not value[0].isspace() and not value[-1].isspace() and value.isprintable())
 
 
 def label(node):

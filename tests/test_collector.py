@@ -32,7 +32,7 @@ class CollectorTests(unittest.TestCase):
         self.stderr = io.StringIO()
         responses = iter(pages)
 
-        def fake_cli(command, *, stdout, stderr, stdin, check, timeout):
+        def fake_cli(command, *, stdout, stderr, stdin, check, timeout, env):
             self.assertGreater(timeout, 0)
             self.assertEqual(command[:3], ["aws", "inspector2", "list-findings"])
             self.assertIn("--no-paginate", command)
@@ -40,6 +40,7 @@ class CollectorTests(unittest.TestCase):
             self.assertIs(stderr, subprocess.DEVNULL)
             self.assertIs(stdin, subprocess.DEVNULL)
             self.assertTrue(check)
+            self.assertEqual(env.get("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"), "true")
             path = Path(command[command.index("--cli-input-json") + 1].removeprefix("file://"))
             self.assertNotIn("synthetic-token", " ".join(command))
             self.requests.append(json.loads(path.read_text()))

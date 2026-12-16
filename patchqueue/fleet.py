@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 
 from .impact import observed
-from .inputs import InputError
+from .inputs import InputError, scoped_asset_key
 
 MISSING = {"", "unknown", "unset", "none", "n/a", "null", "unassigned"}
 GROUPS = {"account", "team", "owner"}
@@ -18,13 +18,14 @@ class ProjectionLimit(InputError):
 
 
 def label(value):
-    if isinstance(value, str) and value.strip() and value.strip().lower() not in MISSING:
-        return value.strip()
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped and stripped.lower() not in MISSING:
+            return stripped
     return None
 
 
-def asset_key(asset):
-    return tuple(asset[field] for field in ("kind", "account", "region", "id"))
+asset_key = scoped_asset_key
 
 
 def change_key(row):

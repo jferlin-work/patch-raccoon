@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 
 from .impact import BOUND_BASES, IMAGE_KINDS, observed, platform_inferred
+from .inputs import scoped_asset_key
 
 WORK_CATEGORIES = {
     "observed_image_patch": "Observed image patches",
@@ -17,9 +18,7 @@ WORK_CATEGORIES = {
 }
 HOST_SURFACES = {"ec2_instance_package", "host_package"}
 
-
-def asset_key(asset):
-    return tuple(asset[key] for key in ("kind", "account", "region", "id"))
+asset_key = scoped_asset_key
 
 
 def category_for(group, has_inventory, unmatched=()):

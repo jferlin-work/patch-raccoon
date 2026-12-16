@@ -1,7 +1,6 @@
 """Relate ECR package observations to an independently verified base build."""
 
 from collections import defaultdict
-from dataclasses import asdict
 from typing import NamedTuple
 
 from .adapters import UNKNOWN_VALUE, file_locator_parts
@@ -57,7 +56,7 @@ def shared_unbound_layers(layers, bindings):
             "source_layer_hash": layer,
             "platform_images": len(by_image),
             "distinct_findings": len({row.ref for rows in by_image.values() for row in rows}),
-            "images": [{"asset": asdict(asset), "finding_refs": sorted({row.ref for row in rows})}
+            "images": [{"asset": asset.to_dict(), "finding_refs": sorted({row.ref for row in rows})}
                        for asset, rows in sorted(by_image.items())],
         })
     return advisories
@@ -94,7 +93,7 @@ def layer_report(records, path):
     for (base, layer), group in sorted(builds.items()):
         # Always retain the finding and image for each proposed component fix. A PARTIAL finding
         # may have another unfixable package in the same layer which remains in the main queue.
-        components = [{"asset": asdict(r.asset), "finding_ref": r.ref, "advisory": r.advisory,
+        components = [{"asset": r.asset.to_dict(), "finding_ref": r.ref, "advisory": r.advisory,
                        "package": r.package.name, "reported_version": r.package.version,
                        "arch": r.package.arch, "epoch": r.package.epoch, "release": r.package.release,
                        "path": r.package.path, "fixed_version": r.package.fixed}

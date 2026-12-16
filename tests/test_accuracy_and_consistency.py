@@ -466,9 +466,11 @@ class AccuracyAndConsistencyTests(unittest.TestCase):
 
     def test_pyproject_packages_all_top_level_bundled_examples(self):
         with (ROOT / "pyproject.toml").open("rb") as handle:
-            packaged = set(tomllib.load(handle)["tool"]["setuptools"]["package-data"]["patchqueue.examples"])
-        top_level_examples = {p.name for p in EXAMPLES.iterdir() if p.is_file()}
-        self.assertEqual(packaged, top_level_examples)
+            patterns = tomllib.load(handle)["tool"]["setuptools"]["package-data"]["patchqueue.examples"]
+        packaged = {p.relative_to(EXAMPLES).as_posix()
+                    for pattern in patterns for p in EXAMPLES.glob(pattern) if p.is_file()}
+        bundled_examples = {p.relative_to(EXAMPLES).as_posix() for p in EXAMPLES.rglob("*") if p.is_file()}
+        self.assertEqual(packaged, bundled_examples)
         with self.assertRaisesRegex(InputError, "^expect_total requires Inspector findings only$"):
             diagnose(EXAMPLES / "portable.json", expect_total=1)
 

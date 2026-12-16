@@ -327,6 +327,7 @@ def execute(args):
     }
     if args.scheduled_at:
         health.update(scheduled_at=args.scheduled_at, slot_id=fingerprint([args.name, args.scheduled_at]))
+    previous_mask = os.umask(0o077)
     try:
         state = state_directory(args.name, create=True)
         with closing(sqlite3.connect(state / "writer.lock", timeout=0)) as guard:
@@ -338,6 +339,8 @@ def execute(args):
     except ERRORS:
         reason = "lock" if health["stage"] == "lock" else "storage"
         health.update(status="failed", failure=reason, exit_code=2, finished_at=now().isoformat())
+    finally:
+        os.umask(previous_mask)
     return health
 
 

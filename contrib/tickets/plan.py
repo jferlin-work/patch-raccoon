@@ -9,7 +9,7 @@ import sys
 
 from patchqueue.adapters import UNKNOWN_VALUE
 from patchqueue.history import TIERS
-from patchqueue.inputs import ECR, InputError, read_json, rows, string, time
+from patchqueue.inputs import ECR, SCOPED_ASSET_FIELDS, InputError, read_json, rows, scoped_asset_key, string, time
 from patchqueue.routing import classify_group, verified_base_components
 from ..connections import ScopeParser, SetupError, field, load_config, target_name, target_spec, targets
 from ..private_files import save_new
@@ -21,7 +21,7 @@ from .remediation import read_remediation
 PRIORITIES = tuple(tier[:2] for tier in TIERS)
 URGENT_TIERS = {"P0", "P1"}
 DIAGNOSTIC_REVIEW = "patch-raccoon/non-deliverable-ticket-review/v1"
-ASSET = ("kind", "account", "region", "id")
+ASSET = SCOPED_ASSET_FIELDS
 EXCEPTIONS = "patch-raccoon/ticket-exceptions/v1"
 REVIEWED_OWNER_SOURCES = {"tag", "rule", "inventory", "base_lineage", "mixed"}
 
@@ -41,8 +41,7 @@ def route_identity(route, destination):
     return [destination_identity(destination), route["issue_type"], sorted(route["labels"])]
 
 
-def asset_key(asset):
-    return tuple(asset[k] for k in ASSET)
+asset_key = scoped_asset_key
 
 
 def known(value):

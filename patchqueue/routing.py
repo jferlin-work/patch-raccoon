@@ -3,15 +3,16 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import timedelta
-from hashlib import sha256
-import json
 import re
 
 from .adapters import INSPECTOR_LANGUAGE_MANAGERS, NODE_MANAGERS, PYTHON_MANAGERS, UNKNOWN_VALUE
 from .diagnostics import BUNDLED_TOOL, GUIDANCE
 from .ecr_evidence import ACCOUNT, REPOSITORY
 from .impact import BOUND_BASES
-from .inputs import AWS_ARN, AWS_REGION, DIGEST, EC2, ECR, InputError, fresh, obj, read_json, rows, time
+from .inputs import (
+    AWS_ARN, AWS_REGION, DIGEST, EC2, ECR, SCOPED_ASSET_FIELDS, InputError,
+    canonical_sha256, fresh, obj, read_json, rows, scoped_asset_key, time,
+)
 
 MANIFEST = "patch-raccoon/resource-tags-manifest/v1"
 RESOURCES = "patch-raccoon/resource-tags/v1"
@@ -21,7 +22,7 @@ ECR_REPOSITORY = "AWS_ECR_REPOSITORY"
 KINDS = {EC2, ECR_REPOSITORY, ECR}
 COVERAGE = {"complete", "partial", "unsupported", "not_requested"}
 FIX_KINDS = {"app_dependency", "base_rebuild", "likely_base_image", "host_patch", "bundled_binary", "retirement", "no_fix"}
-ASSET_FIELDS = ("kind", "account", "region", "id")
+ASSET_FIELDS = SCOPED_ASSET_FIELDS
 OWNER_ROLES = ("owner", "team", "app")
 SEMANTICS = {*OWNER_ROLES, "environment", "criticality"}
 ENVIRONMENTS = {"prod", "nonprod"}
@@ -59,16 +60,8 @@ def named(value, label):
     return value
 
 
-def canonical_hash(data):
-    digest = sha256()
-    encoder = json.JSONEncoder(sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-    for chunk in encoder.iterencode(data):
-        digest.update(chunk.encode("utf-8"))
-    return digest.hexdigest()
-
-
-def asset_key(asset):
-    return tuple(asset[k] for k in ASSET_FIELDS)
+canonical_hash = canonical_sha256
+asset_key = scoped_asset_key
 
 
 def asset_resource(asset):
@@ -89,7 +82,7 @@ def asset_resource(asset):
     return None
 
 
-@dataclass
+@dataclass(slots=True)
 class ResourceTags:
     info: dict
     by_resource: dict
@@ -328,7 +321,7 @@ def known_owner(value):
     return value if value and value.strip().casefold() not in UNKNOWN_VALUE | {"unassigned", ""} else None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Scope:
     asset: tuple
     verified: bool

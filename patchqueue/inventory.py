@@ -1,7 +1,7 @@
 """Bind local workload observations to immutable assets without guessing a platform."""
 
 from collections import defaultdict
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 
 from .inputs import (
@@ -34,7 +34,7 @@ def platform(value):
     return os_name, architecture, optional_string(data.get("variant"), "platform.variant")
 
 
-@dataclass
+@dataclass(slots=True)
 class DigestMap:
     indexes: dict
     tags: dict
@@ -202,7 +202,7 @@ def capture_summary(payload, row_count, workload_times, deployment_sources, asse
             "workload_rows": selected["workload_rows"], "unusable_digest_rows": selected.get(missing_key, 0)}
 
 
-@dataclass
+@dataclass(slots=True)
 class Inventory:
     by_asset: dict
     # Rows retain requested identities even when more than one selector resolves to an asset.
@@ -263,7 +263,7 @@ class Inventory:
                 reason = ("inventory_observed_after_evaluation_time" if state == "future"
                           else "no_ranked_finding_for_asset")
             pending.append({
-                "requested_asset": asdict(requested), "workload": workload.name,
+                "requested_asset": requested.to_dict(), "workload": workload.name,
                 "reason": reason, "context_state": state, "observed_at": workload.observed_at.isoformat(),
                 "possible_children": sorted(asset.id for asset in candidates),
             })
@@ -274,5 +274,5 @@ class Inventory:
                 reason = "possible_index_child"
             elif asset in inexact:
                 reason = "finding_identity_unverified"
-            without_match.append({"asset": asdict(asset), "reason": reason})
+            without_match.append({"asset": asset.to_dict(), "reason": reason})
         return {"unmatched_workloads": pending, "unmatched_finding_assets": without_match}

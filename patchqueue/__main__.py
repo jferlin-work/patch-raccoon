@@ -40,6 +40,8 @@ def positive_int(raw):
 
 
 def atomic_output(path, report, format_, route_filter=None):
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise InputError(f"output must be a regular file path: {path}")
     if not path.parent.is_dir():
         raise InputError(f"output directory does not exist: {path.parent}")
     temporary = None
@@ -48,6 +50,8 @@ def atomic_output(path, report, format_, route_filter=None):
                                 prefix=f".{path.name}.", delete=False) as stream:
             temporary = Path(stream.name)
             render(report, format_, stream, route_filter=route_filter)
+        if path.is_symlink():
+            raise InputError(f"output must be a regular file path: {path}")
         os.replace(temporary, path)
     finally:
         if temporary is not None:

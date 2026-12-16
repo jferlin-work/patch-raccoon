@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 
-from patchqueue.inputs import AWS_REGION, InputError, read_json
+from patchqueue.inputs import AWS_REGION, InputError, read_json, single_account_inspector_filters
 from patchqueue.pages import FORMAT, Capture
 
 
@@ -25,10 +25,14 @@ class CollectionError(Exception):
     """A safe message for the operator without service or finding data."""
 
 
-def single_account_filters(account):
-    return {key: [{"comparison": "EQUALS", "value": value}]
-            for key, value in (("awsAccountId", account), ("findingStatus", "ACTIVE"),
-                               ("findingType", "PACKAGE_VULNERABILITY"))}
+single_account_filters = single_account_inspector_filters
+
+
+def aws_cli_env():
+    env = {key: value for key, value in os.environ.items()
+           if key != "AWS_ENDPOINT_URL" and not key.startswith("AWS_ENDPOINT_URL_")}
+    env["AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"] = "true"
+    return env
 
 
 def fetch_page(region, request_path, page_path, timeout, profile=None):
@@ -43,7 +47,7 @@ def fetch_page(region, request_path, page_path, timeout, profile=None):
     with page_path.open("xb") as output:
         try:
             subprocess.run(command, stdout=output, stderr=subprocess.DEVNULL,
-                           stdin=subprocess.DEVNULL, check=True, timeout=timeout)
+                           stdin=subprocess.DEVNULL, check=True, timeout=timeout, env=aws_cli_env())
         except subprocess.TimeoutExpired:
             raise CollectionError("AWS request exceeded the collection time budget. Snapshot discarded.") from None
         except FileNotFoundError:
@@ -132,7 +136,7 @@ def require_sso_profile(profile):
         result = subprocess.run(
             ["aws", "configure", "get", "sso_role_name", "--profile", profile],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            timeout=10, check=False,
+            timeout=10, check=False, env=aws_cli_env(),
         )
     except OSError:
         raise CollectionError("Install AWS CLI v2 and make the aws executable available on PATH.") from None

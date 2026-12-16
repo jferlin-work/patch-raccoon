@@ -3,7 +3,7 @@
 from collections import defaultdict
 
 from .impact import BOUND_BASES, IMAGE_KINDS
-from .inputs import InputError
+from .inputs import InputError, scoped_asset_key
 
 BASIS = "distinct-bound-image-findings/v1"
 COUNTS = ("distinct_findings", "distinct_changes", "bound_image_findings",
@@ -14,8 +14,7 @@ def ratio(numerator, denominator):
     return numerator / denominator if denominator else None
 
 
-def asset_key(asset):
-    return tuple(asset[key] for key in ("kind", "account", "region", "id"))
+asset_key = scoped_asset_key
 
 
 def run_metrics(queue, inventory, *, digest_map=False):

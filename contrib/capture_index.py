@@ -13,6 +13,8 @@ from patchqueue.inputs import InputError, time
 
 
 def save_report(path, report):
+    if os.path.lexists(path) or not path.parent.is_dir():
+        raise InputError("output path already exists or its parent directory is missing")
     temporary = None
     try:
         with NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=path.parent, delete=False) as stream:
@@ -33,8 +35,8 @@ def main(argv=None, *, prog=None):
     parser.add_argument("--max-age-hours", type=int, default=48, help="capture/count freshness window (default: 48)")
     args = parser.parse_args(argv)
     try:
-        if os.path.lexists(args.output):
-            raise InputError("output already exists")
+        if os.path.lexists(args.output) or not args.output.parent.is_dir():
+            raise InputError("output already exists or parent directory is missing")
         report = verify_index(args.index, as_of=time(args.as_of, "--as-of") if args.as_of else datetime.now(UTC),
                               max_age_hours=args.max_age_hours)
         save_report(args.output, report)

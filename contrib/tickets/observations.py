@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import sys
 from uuid import uuid4
 
@@ -103,26 +104,49 @@ def receipt_lines(dest, marker, version, receipt):
     return required
 
 
+def _ensure_private_db(path):
+    if path.is_symlink():
+        raise DeliveryError("Ticket state requires owner-only local regular files.")
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError:
+        raise DeliveryError("Ticket state requires owner-only local regular files.") from None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or (os.name == "posix" and info.st_uid != os.geteuid()):
+            raise DeliveryError("Ticket state requires owner-only local regular files.")
+    finally:
+        os.close(fd)
+    return path
+
+
 @contextmanager
 def ledger(dest):
     # SQLite releases the separate writer lock on process death. Intent commits survive it.
-    root = private_directory(create=True) / "ticket-state"
-    root.mkdir(mode=0o700, exist_ok=True)
-    if root.is_symlink() or (os.name == "posix" and
-                             (root.stat().st_uid != os.geteuid() or root.stat().st_mode & 0o077)):
-        raise DeliveryError("Ticket state requires an owner-only local directory.")
-    stem = digest(target_name(dest).casefold())
-    with closing(sqlite3.connect(root / (stem + ".lock"), timeout=0)) as guard:
-        guard.execute("BEGIN IMMEDIATE")
-        with closing(sqlite3.connect(root / (stem + ".sqlite3"))) as db:
-            db.row_factory = sqlite3.Row
-            db.execute("CREATE TABLE IF NOT EXISTS project (id TEXT PRIMARY KEY)")
-            db.execute("CREATE TABLE IF NOT EXISTS provider_identity (kind TEXT PRIMARY KEY)")
-            db.execute("""CREATE TABLE IF NOT EXISTS actions (
-                action TEXT PRIMARY KEY, remote TEXT, sent TEXT, pending TEXT, receipt TEXT, observed TEXT NOT NULL)""")
-            db.execute("""CREATE TABLE IF NOT EXISTS grouped_members (
-                action TEXT PRIMARY KEY, group_id TEXT NOT NULL)""")
-            yield db
+    previous_mask = os.umask(0o077)
+    try:
+        root = private_directory(create=True) / "ticket-state"
+        root.mkdir(mode=0o700, exist_ok=True)
+        if root.is_symlink() or (os.name == "posix" and
+                                 (root.stat().st_uid != os.geteuid() or root.stat().st_mode & 0o077)):
+            raise DeliveryError("Ticket state requires an owner-only local directory.")
+        stem = digest(target_name(dest).casefold())
+        lock_path = _ensure_private_db(root / (stem + ".lock"))
+        db_path = _ensure_private_db(root / (stem + ".sqlite3"))
+        with closing(sqlite3.connect(lock_path, timeout=0)) as guard:
+            guard.execute("BEGIN IMMEDIATE")
+            with closing(sqlite3.connect(db_path)) as db:
+                db.row_factory = sqlite3.Row
+                db.execute("CREATE TABLE IF NOT EXISTS project (id TEXT PRIMARY KEY)")
+                db.execute("CREATE TABLE IF NOT EXISTS provider_identity (kind TEXT PRIMARY KEY)")
+                db.execute("""CREATE TABLE IF NOT EXISTS actions (
+                    action TEXT PRIMARY KEY, remote TEXT, sent TEXT, pending TEXT, receipt TEXT, observed TEXT NOT NULL)""")
+                db.execute("""CREATE TABLE IF NOT EXISTS grouped_members (
+                    action TEXT PRIMARY KEY, group_id TEXT NOT NULL)""")
+                yield db
+    finally:
+        os.umask(previous_mask)
 
 
 def check_prior_github_ledger(root, locator, project_id, kind="github", origin=None):
@@ -154,21 +178,23 @@ def check_prior_github_ledger(root, locator, project_id, kind="github", origin=N
 def pin_github_locator(api):
     # The locator-specific lock alone cannot serialize a repository rename. This
     # registry serializes by immutable host/project ID before either writer can send.
-    index = private_directory(create=False) / "ticket-state" / "github-locators.sqlite3"
-    if index.is_symlink():
-        raise DeliveryError("GitHub repository identity state must be a local regular file.")
-    with closing(sqlite3.connect(index, timeout=0)) as guard:
-        guard.execute("BEGIN IMMEDIATE")
-        guard.execute("""CREATE TABLE IF NOT EXISTS github_locator (
-            project_id TEXT PRIMARY KEY, locator TEXT NOT NULL)""")
-        locator = target_name(api.dest).casefold()
-        current = guard.execute("SELECT locator FROM github_locator WHERE project_id=?", (api.project_id,)).fetchone()
-        if current and current[0] != locator:
-            raise DeliveryError("Immutable GitHub repository is bound to another locator. Review its private state first.")
-        if not current:
-            check_prior_github_ledger(index.parent, locator, api.project_id)
-        guard.execute("INSERT OR IGNORE INTO github_locator VALUES (?,?)", (api.project_id, locator))
-        guard.commit()
+    previous_mask = os.umask(0o077)
+    try:
+        index = _ensure_private_db(private_directory(create=False) / "ticket-state" / "github-locators.sqlite3")
+        with closing(sqlite3.connect(index, timeout=0)) as guard:
+            guard.execute("BEGIN IMMEDIATE")
+            guard.execute("""CREATE TABLE IF NOT EXISTS github_locator (
+                project_id TEXT PRIMARY KEY, locator TEXT NOT NULL)""")
+            locator = target_name(api.dest).casefold()
+            current = guard.execute("SELECT locator FROM github_locator WHERE project_id=?", (api.project_id,)).fetchone()
+            if current and current[0] != locator:
+                raise DeliveryError("Immutable GitHub repository is bound to another locator. Review its private state first.")
+            if not current:
+                check_prior_github_ledger(index.parent, locator, api.project_id)
+            guard.execute("INSERT OR IGNORE INTO github_locator VALUES (?,?)", (api.project_id, locator))
+            guard.commit()
+    finally:
+        os.umask(previous_mask)
 
 
 def enterprise_origin(api):
@@ -178,24 +204,26 @@ def enterprise_origin(api):
 def pin_enterprise_locator(api):
     # IDs belong to a specific origin; older receipts without origin proof may
     # instead be a renamed project and require manual reconciliation.
-    root = private_directory(create=False) / "ticket-state"
-    index = root / "enterprise-locators.sqlite3"
-    if index.is_symlink() or (index.exists() and not index.is_file()):
-        raise DeliveryError("Enterprise project identity state must be a local regular file.")
-    locator = target_name(api.dest).casefold()
-    kind, origin = api.dest["type"], enterprise_origin(api)
-    with closing(sqlite3.connect(index, timeout=0)) as guard:
-        guard.execute("BEGIN IMMEDIATE")
-        guard.execute("""CREATE TABLE IF NOT EXISTS enterprise_locator (
-            provider TEXT, host TEXT, project_id TEXT, locator TEXT NOT NULL, PRIMARY KEY (provider, host, project_id))""")
-        row = guard.execute("SELECT locator FROM enterprise_locator WHERE provider=? AND host=? AND project_id=?",
-                            (kind, origin, api.project_id)).fetchone()
-        if row and row[0] != locator:
-            raise DeliveryError("The immutable project ID is bound to another locator. Review its private state first.")
-        if not row:
-            check_prior_github_ledger(root, locator, api.project_id, kind, origin)
-            guard.execute("INSERT INTO enterprise_locator VALUES (?, ?, ?, ?)", (kind, origin, api.project_id, locator))
-        guard.commit()
+    previous_mask = os.umask(0o077)
+    try:
+        root = private_directory(create=False) / "ticket-state"
+        index = _ensure_private_db(root / "enterprise-locators.sqlite3")
+        locator = target_name(api.dest).casefold()
+        kind, origin = api.dest["type"], enterprise_origin(api)
+        with closing(sqlite3.connect(index, timeout=0)) as guard:
+            guard.execute("BEGIN IMMEDIATE")
+            guard.execute("""CREATE TABLE IF NOT EXISTS enterprise_locator (
+                provider TEXT, host TEXT, project_id TEXT, locator TEXT NOT NULL, PRIMARY KEY (provider, host, project_id))""")
+            row = guard.execute("SELECT locator FROM enterprise_locator WHERE provider=? AND host=? AND project_id=?",
+                                (kind, origin, api.project_id)).fetchone()
+            if row and row[0] != locator:
+                raise DeliveryError("The immutable project ID is bound to another locator. Review its private state first.")
+            if not row:
+                check_prior_github_ledger(root, locator, api.project_id, kind, origin)
+                guard.execute("INSERT INTO enterprise_locator VALUES (?, ?, ?, ?)", (kind, origin, api.project_id, locator))
+            guard.commit()
+    finally:
+        os.umask(previous_mask)
 
 
 def bind_project(db, api, *, expected=None):
