@@ -191,7 +191,7 @@ not assumed remediated. The planner does not grant exceptions or suppress findin
 
 `--retirement` requires an exact reviewed retirement candidate, resolved destination, workload
 inventory, and fresh same-image ECR evidence without a protection-tag match. Give
-**both** `patchqueue` commands the same `--workloads`, `--retirement-scope`, and
+**both** `patch-raccoon rank` and `patch-raccoon route` the same `--workloads`, `--retirement-scope`, and
 `--ecr-image-evidence` inputs; add `--retirement` to the planner invocation. The
 routing policy must resolve the `retirement` kind at the selected destination. A missing
 workload alone is insufficient. The draft supplies push and recorded pull ages, lifecycle
@@ -249,7 +249,7 @@ Its `package` is `{name, prior_version, fixed_version}`. Its `approval` binds th
 `issue_id`, `project_id`, `remote`, `delivery`, normalized UTC `accepted_at`,
 `prior_plan_sha256`, `previous_queue_sha256`, `current_queue_sha256`,
 `previous_manifest_sha256` and `current_manifest_sha256`. Hash JSON plans and queues with
-`contrib.ticket_lifecycle.fingerprint` on the parsed value; hash raw native manifests and source files
+`patchqueue.inputs.canonical_sha256` (aliased as `patchqueue.ops.tickets.lifecycle.fingerprint`) on the parsed value; hash raw native manifests and source files
 over their exact bytes. The `artifacts` object contains `service`, `list_tasks`, `coverage`,
 `installed` and `describe_tasks`. Each source is `{filename, sha256}`, except `describe_tasks`
 is an array of such objects. Source paths are adjacent private basenames. An AWS response that

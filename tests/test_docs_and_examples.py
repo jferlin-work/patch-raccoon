@@ -1,0 +1,175 @@
+"""Verify Markdown link/anchor integrity, offline visual walkthrough assets, and bundled example sidecars."""
+
+from contextlib import redirect_stdout
+from datetime import datetime
+import io
+import json
+import os
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+import unittest
+
+from contrib.cli import main as cli_main
+from patchqueue import Policy, diagnose
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLES = ROOT / "examples"
+LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
+HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.M)
+ANCHOR_TAG_RE = re.compile(r'<a\s+id="([^"]+)"\s*>', re.I)
+
+
+def github_slug(heading):
+    text = re.sub(r"`([^`]*)`", r"\1", heading)
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = text.strip().lower()
+    text = re.sub(r"[^\w\s-]", "", text)
+    return re.sub(r"\s+", "-", text)
+
+
+def strip_fenced_code(markdown):
+    return re.sub(r"^```.*?^```", "", markdown, flags=re.M | re.S)
+
+
+def anchors_for(path):
+    raw = path.read_text(encoding="utf-8")
+    prose = strip_fenced_code(raw)
+    slugs = set(ANCHOR_TAG_RE.findall(prose))
+    seen = {}
+    for match in HEADING_RE.finditer(prose):
+        base = github_slug(match.group(1))
+        count = seen.get(base, 0)
+        slugs.add(base if count == 0 else f"{base}-{count}")
+        seen[base] = count + 1
+    return slugs
+
+
+class DocsAndExamplesTests(unittest.TestCase):
+    def test_all_markdown_links_anchors_and_assets_resolve(self):
+        md_files = [
+            ROOT / "README.md",
+            ROOT / "CONTRIBUTING.md",
+            ROOT / "SECURITY.md",
+            ROOT / "CHANGELOG.md",
+            ROOT / "AGENTS.md",
+            *sorted((ROOT / "docs").glob("*.md")),
+        ]
+        anchor_cache = {}
+        for md_file in md_files:
+            prose = strip_fenced_code(md_file.read_text(encoding="utf-8"))
+            for raw_target in LINK_RE.findall(prose):
+                target = raw_target.strip().split()[0]
+                if target.startswith(("http://", "https://", "mailto:")):
+                    continue
+                rel_part, _, fragment = target.partition("#")
+                resolved = (md_file.parent / rel_part).resolve() if rel_part else md_file.resolve()
+                self.assertTrue(
+                    resolved.exists(),
+                    f"{md_file.relative_to(ROOT)} references missing path {target!r}",
+                )
+                if resolved.suffix in {".webp", ".png", ".svg"}:
+                    self.assertGreater(resolved.stat().st_size, 1024)
+                if fragment and resolved.suffix == ".md":
+                    if resolved not in anchor_cache:
+                        anchor_cache[resolved] = anchors_for(resolved)
+                    self.assertIn(
+                        fragment,
+                        anchor_cache[resolved],
+                        f"{md_file.relative_to(ROOT)} references missing anchor #{fragment} in {resolved.relative_to(ROOT)}",
+                    )
+
+    def test_offline_parallax_walkthrough_has_no_external_cdns_and_all_local_assets_exist(self):
+        walkthrough = ROOT / "docs" / "walkthrough.html"
+        self.assertTrue(walkthrough.is_file(), "docs/walkthrough.html must exist")
+        html = walkthrough.read_text(encoding="utf-8")
+        # Ensure zero external script, stylesheet, image, or font requests for offline air-gapped viewing.
+        external_assets = re.findall(r'(?:src|href)\s*=\s*["\'](https?://[^"\']+)["\']', html, flags=re.I)
+        self.assertEqual(external_assets, [], f"walkthrough.html must remain 100% offline, found: {external_assets}")
+        local_imgs = re.findall(r'<img[^>]+src=["\']([^"\']+)["\']', html, flags=re.I)
+        self.assertGreaterEqual(len(local_imgs), 4)
+        for img_rel in local_imgs:
+            img_path = (walkthrough.parent / img_rel).resolve()
+            self.assertTrue(img_path.is_file(), f"Missing walkthrough image {img_rel}")
+            self.assertGreater(img_path.stat().st_size, 1024)
+
+    def test_bundled_policy_routing_ecr_and_digest_map_examples_run_end_to_end(self):
+        as_of_str = (EXAMPLES / "as-of.txt").read_text(encoding="utf-8").strip()
+        as_of = datetime.fromisoformat(as_of_str)
+
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            previous_cwd = Path.cwd()
+            os.chdir(work)
+            try:
+                with redirect_stdout(io.StringIO()):
+                    rc = cli_main([
+                        "connect", "--source", "file", "--file", str(EXAMPLES / "inspector.json"),
+                        "--workloads", str(EXAMPLES / "workloads.json"),
+                        "--kev", str(EXAMPLES / "kev.json"),
+                        "--epss", str(EXAMPLES / "epss.csv"),
+                        "--policy", str(EXAMPLES / "setups" / "policy.json"),
+                        "--destination", "none", "--save", "policy-example",
+                    ])
+                self.assertEqual(rc, 0)
+                saved = json.loads((work / "private" / "policy-example.json").read_text(encoding="utf-8"))
+                self.assertEqual(saved["policy"]["sla_days"], {"CRITICAL": 15, "HIGH": 30})
+                self.assertEqual(saved["policy"]["top"], 5)
+            finally:
+                os.chdir(previous_cwd)
+
+            routing_out = work / "routing.json"
+            self.assertEqual(
+                cli_main([
+                    "route", "--findings", str(EXAMPLES / "inspector.json"),
+                    "--workloads", str(EXAMPLES / "workloads.json"),
+                    "--kev", str(EXAMPLES / "kev.json"),
+                    "--as-of", as_of_str,
+                    "--routing-policy", str(EXAMPLES / "setups" / "routing-policy.json"),
+                    "--output", str(routing_out),
+                ]),
+                0,
+            )
+            routing_doc = json.loads(routing_out.read_text(encoding="utf-8"))
+            self.assertEqual(routing_doc["schema"], "patch-raccoon/routing-preview/v1")
+            statuses = {item["status"] for item in routing_doc["items"]}
+            self.assertIn("resolved", statuses)
+            self.assertIn("review_required", statuses)
+
+            ecr_brief = work / "ecr-brief.txt"
+            self.assertEqual(
+                cli_main([
+                    "rank", "--findings", str(EXAMPLES / "inspector.json"),
+                    "--kev", str(EXAMPLES / "kev.json"),
+                    "--as-of", as_of_str,
+                    "--ecr-image-evidence", str(EXAMPLES / "review-demos" / "ecr-image-evidence.json"),
+                    "--format", "brief", "--output", str(ecr_brief),
+                ]),
+                0,
+            )
+            self.assertIn("protected", ecr_brief.read_text(encoding="utf-8").lower())
+            ecr_report = diagnose(
+                EXAMPLES / "inspector.json",
+                kev=EXAMPLES / "kev.json",
+                ecr_image_evidence=EXAMPLES / "review-demos" / "ecr-image-evidence.json",
+                policy=Policy(as_of),
+            )
+            diag, = ecr_report["ecr_image_evidence"]["diagnostics"]
+            self.assertEqual(diag["code"], "known_exploited_on_protected_ecr_image")
+            self.assertEqual(len(diag["findings"]), 2)
+
+            dm_report = diagnose(
+                EXAMPLES / "inspector.json",
+                workloads=EXAMPLES / "review-demos" / "workloads-index.json",
+                digest_map=EXAMPLES / "review-demos" / "digest-map.json",
+                kev=EXAMPLES / "kev.json",
+                policy=Policy(as_of),
+            )
+            top_action = dm_report["queue"][0]
+            self.assertEqual(top_action["priority"], "P0_NOW")
+            self.assertEqual(top_action["evidence"][0]["workload"], "web-prod-index")
+            self.assertEqual(top_action["evidence"][0]["image_identity_basis"], "platform_child")
+
+
+if __name__ == "__main__":
+    unittest.main()

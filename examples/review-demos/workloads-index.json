@@ -1,0 +1,20 @@
+{
+  "workloads": [
+    {
+      "account": "111111111111",
+      "region": "us-east-1",
+      "resource_type": "AWS_ECR_CONTAINER_IMAGE",
+      "resource_id": "web@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "platform": {"os": "linux", "architecture": "amd64"},
+      "workload": "web-prod-index",
+      "owner": "web",
+      "change_target": "web/prod",
+      "observed_at": "2026-12-09T19:00:00Z",
+      "deployed": true,
+      "exposure": "public",
+      "environment": "prod",
+      "criticality": "standard",
+      "privileged": false
+    }
+  ]
+}

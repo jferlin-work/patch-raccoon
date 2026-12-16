@@ -11,6 +11,8 @@ A scanner can name a fixed library version without telling you which line to edi
 | An OS package | Check the installed release, support channel and any extended support. An end-of-support flag does not identify a destination release. For an inherited copy [trace the layer](#base-layers) or [convert trusted build records](#build-provenance). |
 | Multiple fixed versions, or no fix | Check the vendor advisory for this release. Different maintained branches are not interchangeable. [Conflicting reports](outputs.md#conflicting-fix-reports) |
 
+![Container cross-section separating lower inherited OS base strata from upper application dependency introducers](assets/lineage-dependency-strata.webp)
+
 ## Trivy dependencies
 
 ```sh

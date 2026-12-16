@@ -1,0 +1,25 @@
+{
+  "schema": "patch-raccoon/ecr-image-evidence/v1",
+  "observed_at": "2026-12-09T19:00:00Z",
+  "reviewed_protected_tag_patterns": ["keep*"],
+  "images": [
+    {
+      "account": "111111111111",
+      "region": "us-east-1",
+      "repository": "web",
+      "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "pushed_at": "2026-12-05T20:00:00Z",
+      "last_recorded_pull_at": "2026-12-07T19:59:00Z",
+      "tags": ["keep-prod", "ordinary"]
+    }
+  ],
+  "lifecycle_receipts": [
+    {
+      "account": "111111111111",
+      "region": "us-east-1",
+      "repository": "web",
+      "operation": "GetLifecyclePolicy",
+      "result": "LifecyclePolicyNotFoundException"
+    }
+  ]
+}

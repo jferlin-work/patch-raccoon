@@ -1,0 +1,25 @@
+{
+  "format": "patch-raccoon/digest-map/v1",
+  "images": [
+    {
+      "account": "111111111111",
+      "region": "us-east-1",
+      "repository": "web",
+      "tag": "release-demo",
+      "observed_at": "2026-12-09T19:00:00Z",
+      "index_digest": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "manifests": [
+        {
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "mediaType": "application/vnd.oci.image.manifest.v1+json",
+          "platform": {"os": "linux", "architecture": "amd64"}
+        },
+        {
+          "digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+          "mediaType": "application/vnd.oci.image.manifest.v1+json",
+          "platform": {"os": "linux", "architecture": "arm64", "variant": "v8"}
+        }
+      ]
+    }
+  ]
+}

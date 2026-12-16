@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add an offline, zero-CDN interactive visual walkthrough ([`docs/walkthrough.html`](docs/walkthrough.html)) with multi-plane depth illustrations and an interactive evidence-layer triage simulator, add architecture and workflow diagrams across `README.md` and `docs/`, bundle runnable synthetic policy, routing, ECR protection, and OCI digest-map examples under `examples/`, and update operator recipes for installed-wheel CLI/API compatibility.
 - Harden input, output, collector, and ticket-state boundaries (nonblocking FD-bound regular-file checks, symlink rejection on atomic outputs and SQLite ledgers, owner-only `0600` ledger creation, AWS CLI endpoint-override scrubbing, and unified Jira Cloud redirect/proxy protection), cut 20k-finding `diagnose()` + multi-format `render()` CPU time by ~39% and 25k-finding replay peak RSS by 11.7 MiB, unify sovereign AWS region validation in fleet rollups, and package subdirectory synthetic examples in wheels.
 
 ## 0.6.0
