@@ -38,11 +38,11 @@ A successful run writes local files together; failures preserve prior runs. With
 
 ## Set a policy once
 
-There is no default SLA. Add `--policy path/to/policy.json` when saving to copy settings like these into the setup:
+There is no default SLA. Add `--policy path/to/policy.json` (for practice, try the bundled [fictional policy](../examples/setups/policy.json) with `--policy examples/setups/policy.json`) when saving to copy settings like these into the setup:
 
 ```json
 {
-  "sla_days": {"HIGH": 10, "MEDIUM": 45},
+  "sla_days": {"CRITICAL": 15, "HIGH": 30},
   "top": 5
 }
 ```

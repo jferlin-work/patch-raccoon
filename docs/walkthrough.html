@@ -1,0 +1,1626 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Patch Raccoon — Interactive Evidence &amp; Parallax Triage Walkthrough</title>
+  <meta name="description" content="An offline, zero-dependency visual walkthrough showing how Patch Raccoon layers runtime digest proof, threat feeds, and build lineage to turn noisy scanner exports into verified owner handoffs.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none' stroke='%23efe8da' stroke-width='1.8'%3E%3Crect width='28' height='28' rx='6' fill='%2313171c' stroke='none'/%3E%3Cpolygon points='5,6 10,11 18,11 23,6 24,14 14,23 4,14'/%3E%3Ccircle cx='10.5' cy='15' r='1.3' fill='%23efe8da' stroke='none'/%3E%3Ccircle cx='17.5' cy='15' r='1.3' fill='%23efe8da' stroke='none'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      --bg-deep: hsl(212, 19%, 9%);
+      --bg-surface: hsl(212, 16%, 13%);
+      --bg-elevated: hsl(212, 15%, 17%);
+      --bg-code: hsl(214, 22%, 7%);
+      --ink-primary: hsl(38, 28%, 93%);
+      --ink-secondary: hsl(36, 12%, 71%);
+      --ink-muted: hsl(210, 10%, 54%);
+      --line-subtle: hsla(38, 22%, 86%, 0.12);
+      --line-strong: hsla(38, 24%, 86%, 0.24);
+      --teal: hsl(168, 39%, 41%);
+      --teal-soft: hsla(168, 39%, 41%, 0.16);
+      --amber: hsl(35, 82%, 56%);
+      --amber-soft: hsla(35, 82%, 56%, 0.15);
+      --vermilion: hsl(13, 73%, 55%);
+      --vermilion-soft: hsla(13, 73%, 55%, 0.16);
+      --parchment: hsl(39, 34%, 91%);
+      --parchment-ink: hsl(212, 24%, 12%);
+      --shadow-plate: 0 28px 64px -18px rgba(0, 0, 0, 0.72), 0 2px 8px rgba(0, 0, 0, 0.45);
+      --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+      --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      scroll-padding-top: 4.5rem;
+      background-color: var(--bg-deep);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    [id] {
+      scroll-margin-top: 4.75rem;
+    }
+
+    body {
+      margin: 0;
+      background-color: var(--bg-deep);
+      overflow-x: hidden;
+      position: relative;
+    }
+
+    /* Subtle tactile paper-grain overlay across surfaces (no grid mesh) */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 60;
+      opacity: 0.032;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+
+    /* Top sticky dossier navigation & scroll progress */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: hsla(212, 19%, 9%, 0.88);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--line-subtle);
+    }
+
+    .progress-track {
+      height: 2px;
+      width: 100%;
+      background: transparent;
+    }
+
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--teal), var(--amber), var(--vermilion));
+      transition: width 80ms linear;
+    }
+
+    .topbar-inner {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 0.62rem 1.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: nowrap;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.55rem;
+      color: var(--ink-primary);
+      text-decoration: none;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      font-size: 0.92rem;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .brand-mark {
+      width: 22px;
+      height: 22px;
+      flex-shrink: 0;
+      color: var(--parchment);
+    }
+
+    .brand-tag {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--ink-secondary);
+      padding: 0.1rem 0.42rem;
+      border: 1px solid var(--line-subtle);
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+    }
+
+    .chapter-nav {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+      overflow-x: auto;
+      min-width: 0;
+      scrollbar-width: none;
+    }
+
+    .chapter-nav::-webkit-scrollbar {
+      display: none;
+    }
+
+    .chapter-link {
+      color: var(--ink-secondary);
+      text-decoration: none;
+      font-size: 0.8rem;
+      padding: 0.32rem 0.65rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      white-space: nowrap;
+      transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease;
+    }
+
+    .chapter-link:hover,
+    .chapter-link:focus-visible {
+      color: var(--ink-primary);
+      background: var(--bg-surface);
+    }
+
+    .chapter-link.is-active {
+      color: var(--ink-primary);
+      background: var(--bg-elevated);
+      border-color: var(--line-strong);
+    }
+
+    .motion-btn {
+      appearance: none;
+      background: var(--bg-surface);
+      color: var(--ink-secondary);
+      border: 1px solid var(--line-subtle);
+      border-radius: var(--radius-sm);
+      padding: 0.3rem 0.62rem;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: pointer;
+      transition: color 160ms ease, border-color 160ms ease, background-color 160ms ease;
+    }
+
+    .motion-btn:hover,
+    .motion-btn:focus-visible {
+      color: var(--ink-primary);
+      border-color: var(--line-strong);
+      background: var(--bg-elevated);
+    }
+
+    /* Layout containers */
+    .shell {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 0 1.5rem;
+    }
+
+    /* Hero parallax header */
+    .hero {
+      padding: 3.75rem 0 4.5rem;
+      border-bottom: 1px solid var(--line-subtle);
+      position: relative;
+    }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.18fr);
+      gap: 2.75rem;
+      align-items: center;
+    }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.11em;
+      color: var(--teal);
+      margin: 0 0 0.85rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-weight: 600;
+      font-size: clamp(2rem, 3.6vw, 3.05rem);
+      line-height: 1.14;
+      letter-spacing: -0.022em;
+      margin: 0 0 1.15rem;
+      color: var(--ink-primary);
+    }
+
+    .lead {
+      font-size: 1.06rem;
+      color: var(--ink-secondary);
+      margin: 0 0 1.65rem;
+      max-width: 56ch;
+    }
+
+    .axiom-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.75rem;
+      margin: 1.75rem 0;
+    }
+
+    .axiom {
+      padding: 0.8rem 0.9rem;
+      background: var(--bg-surface);
+      border: 1px solid var(--line-subtle);
+      border-radius: var(--radius-md);
+    }
+
+    .axiom-num {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--amber);
+      display: block;
+      margin-bottom: 0.25rem;
+    }
+
+    .axiom-text {
+      font-size: 0.83rem;
+      line-height: 1.42;
+      color: var(--ink-primary);
+      margin: 0;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      align-items: center;
+      margin-top: 1.5rem;
+    }
+
+    .btn-primary,
+    .btn-ghost {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.62rem 1.05rem;
+      border-radius: var(--radius-sm);
+      font-size: 0.88rem;
+      font-weight: 500;
+      text-decoration: none;
+      transition: transform 150ms ease, background-color 150ms ease, border-color 150ms ease;
+    }
+
+    .btn-primary {
+      background: var(--parchment);
+      color: var(--parchment-ink);
+      border: 1px solid var(--parchment);
+    }
+
+    .btn-primary:hover {
+      transform: translateY(-1px);
+      background: hsl(39, 42%, 95%);
+    }
+
+    .btn-ghost {
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      border: 1px solid var(--line-strong);
+    }
+
+    .btn-ghost:hover {
+      transform: translateY(-1px);
+      background: var(--bg-elevated);
+    }
+
+    /* Multi-plane Parallax Viewport Stage */
+    .parallax-stage {
+      position: relative;
+      border-radius: var(--radius-lg);
+      background: radial-gradient(120% 100% at 50% 15%, hsl(212, 18%, 16%), hsl(212, 22%, 8%));
+      border: 1px solid var(--line-strong);
+      box-shadow: var(--shadow-plate);
+      overflow: hidden;
+      isolation: isolate;
+    }
+
+    .stage-backplate {
+      position: absolute;
+      inset: -12%;
+      pointer-events: none;
+      z-index: 1;
+      background:
+        radial-gradient(circle at 22% 28%, hsla(168, 39%, 41%, 0.14), transparent 46%),
+        radial-gradient(circle at 80% 72%, hsla(35, 82%, 56%, 0.11), transparent 48%);
+      will-change: transform;
+    }
+
+    .stage-registration {
+      position: absolute;
+      inset: 12px;
+      border: 1px solid hsla(38, 24%, 86%, 0.09);
+      border-radius: calc(var(--radius-lg) - 6px);
+      pointer-events: none;
+      z-index: 3;
+    }
+
+    .stage-figure {
+      margin: 0;
+      position: relative;
+      z-index: 2;
+      aspect-ratio: 16 / 9;
+      overflow: hidden;
+    }
+
+    .stage-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transform: scale(1.07);
+      will-change: transform;
+      transition: transform 120ms ease-out;
+    }
+
+    .stage-caption-bar {
+      position: relative;
+      z-index: 4;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
+      padding: 0.68rem 1rem;
+      background: hsla(212, 20%, 8%, 0.9);
+      border-top: 1px solid var(--line-subtle);
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: var(--ink-secondary);
+    }
+
+    .stage-badge {
+      color: var(--parchment);
+      letter-spacing: 0.04em;
+    }
+
+    /* Floating Parallax Callout Badges on Stages */
+    .callout-chip {
+      position: absolute;
+      z-index: 5;
+      background: hsla(212, 22%, 9%, 0.88);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius-sm);
+      padding: 0.42rem 0.68rem;
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+      line-height: 1.35;
+      color: var(--ink-primary);
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
+      will-change: transform;
+      max-width: 230px;
+    }
+
+    .callout-chip strong {
+      display: block;
+      font-weight: 600;
+      margin-bottom: 0.1rem;
+    }
+
+    .callout-chip.tone-vermilion strong { color: var(--vermilion); }
+    .callout-chip.tone-teal strong { color: var(--teal); }
+    .callout-chip.tone-amber strong { color: var(--amber); }
+
+    .chip-top-left { top: 1.1rem; left: 1.1rem; }
+    .chip-bottom-right { bottom: 3.1rem; right: 1.1rem; }
+    .chip-top-right { top: 1.1rem; right: 1.1rem; }
+    .chip-bottom-left { bottom: 3.1rem; left: 1.1rem; }
+
+    /* Parallax Story Chapters */
+    .chapter {
+      padding: 5rem 0;
+      border-bottom: 1px solid var(--line-subtle);
+      position: relative;
+    }
+
+    .chapter-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+      gap: 3rem;
+      align-items: start;
+    }
+
+    .chapter-layout.reverse {
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    }
+
+    .chapter-layout.reverse .chapter-visual {
+      order: -1;
+    }
+
+    .chapter-visual {
+      position: sticky;
+      top: 5.25rem;
+    }
+
+    .chapter-index {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--amber);
+      margin: 0 0 0.6rem;
+    }
+
+    h2 {
+      font-family: var(--font-serif);
+      font-weight: 600;
+      font-size: clamp(1.55rem, 2.5vw, 2.15rem);
+      line-height: 1.2;
+      letter-spacing: -0.018em;
+      margin: 0 0 1rem;
+    }
+
+    .chapter-prose p {
+      color: var(--ink-secondary);
+      margin: 0 0 1.1rem;
+      font-size: 0.98rem;
+    }
+
+    /* Evidence Comparison Ledger Table */
+    .dossier-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--line-subtle);
+      border-radius: var(--radius-md);
+      padding: 1.1rem 1.2rem;
+      margin: 1.35rem 0;
+    }
+
+    .dossier-title {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--ink-secondary);
+      margin: 0 0 0.75rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .signal-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: grid;
+      gap: 0.65rem;
+    }
+
+    .signal-item {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 0.75rem;
+      align-items: baseline;
+      font-size: 0.88rem;
+      padding-bottom: 0.65rem;
+      border-bottom: 1px solid var(--line-subtle);
+    }
+
+    .signal-item:last-child {
+      padding-bottom: 0;
+      border-bottom: 0;
+    }
+
+    .pill {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 0.14rem 0.48rem;
+      border-radius: 4px;
+      white-space: nowrap;
+    }
+
+    .pill-p0 {
+      background: var(--vermilion-soft);
+      color: hsl(13, 88%, 72%);
+      border: 1px solid hsla(13, 73%, 55%, 0.4);
+    }
+
+    .pill-p1 {
+      background: var(--amber-soft);
+      color: hsl(35, 92%, 72%);
+      border: 1px solid hsla(35, 82%, 56%, 0.4);
+    }
+
+    .pill-p2 {
+      background: var(--teal-soft);
+      color: hsl(168, 52%, 68%);
+      border: 1px solid hsla(168, 39%, 41%, 0.4);
+    }
+
+    .pill-muted {
+      background: hsla(210, 12%, 40%, 0.2);
+      color: var(--ink-secondary);
+      border: 1px solid var(--line-subtle);
+    }
+
+    /* Copyable CLI Command Blocks */
+    .cmd-box {
+      background: var(--bg-code);
+      border: 1px solid var(--line-subtle);
+      border-radius: var(--radius-md);
+      margin: 1.25rem 0;
+      overflow: hidden;
+    }
+
+    .cmd-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.45rem 0.85rem;
+      background: hsla(212, 16%, 15%, 0.7);
+      border-bottom: 1px solid var(--line-subtle);
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+      color: var(--ink-muted);
+    }
+
+    .copy-btn {
+      appearance: none;
+      background: transparent;
+      color: var(--ink-secondary);
+      border: 1px solid var(--line-subtle);
+      border-radius: 4px;
+      padding: 0.16rem 0.52rem;
+      font-family: var(--font-mono);
+      font-size: 0.71rem;
+      cursor: pointer;
+      transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+    }
+
+    .copy-btn:hover,
+    .copy-btn:focus-visible {
+      color: var(--ink-primary);
+      border-color: var(--line-strong);
+      background: var(--bg-elevated);
+    }
+
+    .cmd-pre {
+      margin: 0;
+      padding: 0.85rem 1rem;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      line-height: 1.55;
+      color: hsl(38, 26%, 90%);
+    }
+
+    /* Interactive Evidence Layer Simulator */
+    .simulator-section {
+      padding: 5rem 0;
+      border-bottom: 1px solid var(--line-subtle);
+      background: linear-gradient(180deg, hsla(212, 16%, 12%, 0.5), transparent);
+    }
+
+    .sim-header {
+      max-width: 68ch;
+      margin-bottom: 2rem;
+    }
+
+    .sim-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 340px) minmax(0, 1fr);
+      gap: 2rem;
+      align-items: start;
+    }
+
+    .sim-controls {
+      background: var(--bg-surface);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius-md);
+      padding: 1.25rem;
+    }
+
+    .sim-toggle {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.75rem;
+      padding: 0.8rem 0;
+      border-bottom: 1px solid var(--line-subtle);
+      cursor: pointer;
+    }
+
+    .sim-toggle:last-of-type {
+      border-bottom: 0;
+      padding-bottom: 0.25rem;
+    }
+
+    .sim-toggle input[type="checkbox"] {
+      margin-top: 0.22rem;
+      width: 16px;
+      height: 16px;
+      accent-color: var(--teal);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .sim-toggle-label {
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: var(--ink-primary);
+      display: block;
+    }
+
+    .sim-toggle-flag {
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+      color: var(--teal);
+      display: block;
+      margin: 0.1rem 0 0.2rem;
+    }
+
+    .sim-toggle-desc {
+      font-size: 0.79rem;
+      color: var(--ink-secondary);
+      line-height: 1.4;
+      display: block;
+    }
+
+    .sim-output {
+      background: var(--bg-surface);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+
+    .sim-metrics {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-bottom: 1px solid var(--line-subtle);
+      background: var(--bg-elevated);
+    }
+
+    .sim-metric {
+      padding: 0.85rem 1rem;
+      border-right: 1px solid var(--line-subtle);
+    }
+
+    .sim-metric:last-child {
+      border-right: 0;
+    }
+
+    .sim-metric-val {
+      font-family: var(--font-mono);
+      font-size: 1.25rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink-primary);
+      display: block;
+    }
+
+    .sim-metric-lbl {
+      font-size: 0.74rem;
+      color: var(--ink-secondary);
+    }
+
+    .sim-queue-list {
+      padding: 1.15rem 1.25rem;
+      display: grid;
+      gap: 0.8rem;
+    }
+
+    .queue-card {
+      background: var(--bg-deep);
+      border: 1px solid var(--line-subtle);
+      border-radius: var(--radius-sm);
+      padding: 0.9rem 1rem;
+      transition: border-color 180ms ease, transform 180ms ease;
+    }
+
+    .queue-card.is-urgent {
+      border-color: hsla(13, 73%, 55%, 0.45);
+    }
+
+    .queue-card.is-next {
+      border-color: hsla(35, 82%, 56%, 0.42);
+    }
+
+    .queue-card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.45rem;
+    }
+
+    .queue-pkg {
+      font-family: var(--font-mono);
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .queue-meta {
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+      color: var(--ink-muted);
+    }
+
+    .queue-why {
+      font-size: 0.84rem;
+      color: var(--ink-secondary);
+      margin: 0 0 0.45rem;
+    }
+
+    .queue-verify {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--parchment);
+      margin: 0;
+      padding-top: 0.4rem;
+      border-top: 1px dashed var(--line-subtle);
+    }
+
+    /* Footer */
+    .footer {
+      padding: 3rem 0 4rem;
+      color: var(--ink-muted);
+      font-size: 0.84rem;
+    }
+
+    .footer-grid {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1.5rem;
+      flex-wrap: wrap;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1.1rem;
+    }
+
+    .footer-links a {
+      color: var(--ink-secondary);
+      text-decoration: none;
+    }
+
+    .footer-links a:hover {
+      color: var(--ink-primary);
+      text-decoration: underline;
+    }
+
+    /* Responsive adjustments */
+    @media (max-width: 960px) {
+      .topbar-inner {
+        flex-wrap: wrap;
+      }
+
+      .hero-grid,
+      .chapter-layout,
+      .chapter-layout.reverse,
+      .sim-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .chapter-layout.reverse .chapter-visual {
+        order: 0;
+      }
+
+      .chapter-visual {
+        position: relative;
+        top: 0;
+      }
+
+      .axiom-strip {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .sim-metrics {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .sim-metric:nth-child(2) {
+        border-right: 0;
+      }
+
+      .sim-metric:nth-child(1),
+      .sim-metric:nth-child(2) {
+        border-bottom: 1px solid var(--line-subtle);
+      }
+    }
+
+    @media (max-width: 560px) {
+      .callout-chip {
+        position: static;
+        max-width: none;
+        margin: 0.5rem 0.75rem 0;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+      .stage-img {
+        transform: none !important;
+        transition: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="progress-track" aria-hidden="true">
+      <div id="scroll-progress-bar" class="progress-bar"></div>
+    </div>
+    <div class="topbar-inner">
+      <a id="brand-home-link" class="brand" href="#top">
+        <svg class="brand-mark" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+          <polygon points="5,5 10,11 18,11 23,5 24,14 14,24 4,14" />
+          <line x1="14" y1="11" x2="14" y2="24" />
+          <circle cx="10.5" cy="15" r="1.2" fill="currentColor" />
+          <circle cx="17.5" cy="15" r="1.2" fill="currentColor" />
+        </svg>
+        <span>Patch Raccoon</span>
+        <span class="brand-tag">offline engine · 0 deps</span>
+      </a>
+      <nav class="chapter-nav" aria-label="Walkthrough chapters">
+        <a id="nav-stage-1" class="chapter-link" href="#stage-noise">01 · Signal vs. Noise</a>
+        <a id="nav-stage-2" class="chapter-link" href="#stage-runtime">02 · Runtime Digest</a>
+        <a id="nav-stage-3" class="chapter-link" href="#stage-lineage">03 · Lineage &amp; Graph</a>
+        <a id="nav-stage-4" class="chapter-link" href="#stage-simulator">04 · Live Simulator</a>
+        <a id="nav-stage-5" class="chapter-link" href="#stage-handoff">05 · Gated Handoff</a>
+      </nav>
+      <button id="toggle-parallax-motion" class="motion-btn" type="button" aria-pressed="false">
+        Parallax: Active
+      </button>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- HERO -->
+    <section class="hero">
+      <div class="shell hero-grid">
+        <div>
+          <p class="eyebrow">Offline Field Walkthrough · Synthetic Fixture Replay</p>
+          <h1>From twenty-seven raw scanner findings to two verified decisions.</h1>
+          <p class="lead">
+            Raw severity sorting buries exploited production exposure beneath dormant archive images.
+            Scroll through the four offline evidence planes—or toggle them interactively—to see how
+            Patch Raccoon turns Inspector, Trivy, and portable exports into an owner-verifiable review queue.
+          </p>
+
+          <div class="axiom-strip" role="list" aria-label="Evidence boundaries">
+            <div class="axiom" role="listitem">
+              <span class="axiom-num">Boundary I</span>
+              <p class="axiom-text">A scanner finding is not a live deployment.</p>
+            </div>
+            <div class="axiom" role="listitem">
+              <span class="axiom-num">Boundary II</span>
+              <p class="axiom-text">A deployed image is not proof a package executed.</p>
+            </div>
+            <div class="axiom" role="listitem">
+              <span class="axiom-num">Boundary III</span>
+              <p class="axiom-text">A missing match is not permission to delete an image.</p>
+            </div>
+          </div>
+
+          <div class="hero-actions">
+            <a id="cta-jump-simulator" class="btn-primary" href="#stage-simulator">Try the Evidence Layer Simulator</a>
+            <a id="cta-markdown-guide" class="btn-ghost" href="README.md">Read CLI Walkthrough (docs/README.md)</a>
+          </div>
+        </div>
+
+        <div class="parallax-stage" data-stage>
+          <div class="stage-backplate" data-depth="-0.14"></div>
+          <div class="stage-registration" aria-hidden="true"></div>
+          <div class="callout-chip tone-amber chip-top-left" data-depth="0.18">
+            <strong>27 Ranked Findings</strong>
+            19 CRITICAL archive alerts enter alongside 2 public-facing KEV exposures.
+          </div>
+          <figure class="stage-figure">
+            <img
+              class="stage-img"
+              data-depth="0.09"
+              src="assets/triage-hero-layers.webp"
+              width="1280"
+              height="720"
+              alt="Isometric architectural cutaway showing scattered scanner tiles passing through three translucent evidence filter planes inside an air-gapped vault and emerging as two sealed action cards."
+            >
+          </figure>
+          <div class="callout-chip tone-vermilion chip-bottom-right" data-depth="0.24">
+            <strong>2 Act Now (P0) Cards</strong>
+            Rank #24 in raw severity rises to P0 once runtime &amp; KEV evidence join.
+          </div>
+          <div class="stage-caption-bar">
+            <span class="stage-badge">PLATE I · AIR-GAPPED TRIAGE ENGINE</span>
+            <span>Python 3.11+ stdlib · 0 network calls</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHAPTER 01 & 02: SIGNAL VS NOISE + RUNTIME DIGEST -->
+    <section id="stage-noise" class="chapter">
+      <div class="shell chapter-layout">
+        <div class="chapter-prose">
+          <p class="chapter-index">Chapter 01 · Severity Baseline vs. Consequence</p>
+          <h2>Why severity-first queues miss urgent no-fix exposures</h2>
+          <p>
+            In the bundled synthetic demo, nineteen <code>CRITICAL</code> findings with score <code>9.9</code>
+            sit on <code>archive@sha256:bbbb…</code>. Meanwhile, <code>no-patch-lib</code> <code>1.2.3</code>
+            carries a <code>MEDIUM</code> scanner rating (<code>5.1</code>) with <code>fixAvailable=NO</code>—placing
+            it <strong>24th</strong> in a traditional severity-first review budget of 20 items.
+          </p>
+          <p>
+            Yet <code>no-patch-lib</code> sits on <code>web-prod</code>, an internet-facing production workload,
+            and its advisory (<code>CVE-2099-9000023</code>) is listed in the supplied CISA Known Exploited
+            Vulnerabilities catalog. A patch queue that hides findings without a fixed version—or sorts strictly
+            by CVSS—leaves the highest-consequence investigation unseen.
+          </p>
+
+          <div class="dossier-card">
+            <div class="dossier-title">
+              <span>Bundled Demo Contrast (patch-raccoon demo)</span>
+              <span>27 findings → 28 actions</span>
+            </div>
+            <ul class="signal-list">
+              <li class="signal-item">
+                <span class="pill pill-p0">Act now · P0</span>
+                <span><strong>demo-lib 1.2.3 → 1.2.4</strong> on <code>web-prod</code> (KEV + public prod deployment). Action <code>d4e0c171dc05e71acf09</code>.</span>
+              </li>
+              <li class="signal-item">
+                <span class="pill pill-p0">Act now · P0</span>
+                <span><strong>no-patch-lib 1.2.3 (MITIGATE)</strong> on <code>web-prod</code> (ranked <strong>#24</strong> by raw severity; KEV + no reported fix). Action <code>a9f7a75d6a7f73ef1836</code>.</span>
+              </li>
+              <li class="signal-item">
+                <span class="pill pill-p2">Review · P2</span>
+                <span><strong>old-lib-1..19 (CRITICAL 9.9)</strong> on <code>archive@sha256:bbbb…</code> (<code>deployed=false</code>, nonprod archive). Retained, never auto-suppressed.</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="cmd-box">
+            <div class="cmd-head">
+              <span>POSIX shell · zero credentials required</span>
+              <button id="copy-cmd-demo" class="copy-btn" type="button" data-copy="patch-raccoon demo">Copy</button>
+            </div>
+            <pre class="cmd-pre"><code>patch-raccoon demo</code></pre>
+          </div>
+        </div>
+
+        <div id="stage-runtime" class="chapter-visual">
+          <div class="parallax-stage" data-stage>
+            <div class="stage-backplate" data-depth="-0.15"></div>
+            <div class="stage-registration" aria-hidden="true"></div>
+            <div class="callout-chip tone-teal chip-top-right" data-depth="0.16">
+              <strong>Platform Digest Join</strong>
+              web@sha256:aaaa… resolves to running ECS/K8s tasks; mutable tags never guess identity.
+            </div>
+            <figure class="stage-figure">
+              <img
+                class="stage-img"
+                data-depth="0.1"
+                src="assets/runtime-digest-plane.webp"
+                width="1280"
+                height="720"
+                alt="Cutaway illustration of an OCI manifest conduit illuminating one active hexagonal container module in oxidized teal while nineteen dormant archive modules sit recessed in dark storage."
+              >
+            </figure>
+            <div class="callout-chip tone-amber chip-bottom-left" data-depth="0.22">
+              <strong>Index vs. Running Child</strong>
+              Platform-inferred matches stay distinct from observed container digests.
+            </div>
+            <div class="stage-caption-bar">
+              <span class="stage-badge">PLATE II · RUNTIME &amp; OCI DIGEST PROOF</span>
+              <span>examples/review-demos/digest-map.json</span>
+            </div>
+          </div>
+
+          <div class="cmd-box">
+            <div class="cmd-head">
+              <span>Replay multi-platform OCI index resolution offline</span>
+              <button id="copy-cmd-digest" class="copy-btn" type="button" data-copy="umask 077 && mkdir -p private && patch-raccoon rank --findings examples/inspector.json --workloads examples/review-demos/workloads-index.json --digest-map examples/review-demos/digest-map.json --kev examples/kev.json --as-of &quot;$(cat examples/as-of.txt)&quot; --format brief --output private/index-brief.txt">Copy</button>
+            </div>
+            <pre class="cmd-pre"><code>umask 077 &amp;&amp; mkdir -p private
+patch-raccoon rank --findings examples/inspector.json \
+  --workloads examples/review-demos/workloads-index.json \
+  --digest-map examples/review-demos/digest-map.json \
+  --kev examples/kev.json --as-of "$(cat examples/as-of.txt)" \
+  --format brief --output private/index-brief.txt</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHAPTER 03: LINEAGE & DEPENDENCY STRATA -->
+    <section id="stage-lineage" class="chapter">
+      <div class="shell chapter-layout reverse">
+        <div class="chapter-prose">
+          <p class="chapter-index">Chapter 03 · Build Provenance &amp; Dependency Strata</p>
+          <h2>Trace the exact package copy to the build or manifest you control</h2>
+          <p>
+            Knowing a container contains <code>lantern-parser@1.2.3</code> does not tell an engineer which file
+            to edit. An image can hold two copies of the same library—one inside <code>/app</code> controlled by
+            your lockfile, and a second bundled inside <code>/other</code> or inherited from a shared OS base layer.
+          </p>
+          <p>
+            Patch Raccoon separates <strong>five package evidence kinds</strong> (<code>os_database</code>,
+            <code>installed</code>, <code>declared_manifest</code>, <code>binary</code>, and <code>unknown</code>):
+          </p>
+
+          <div class="dossier-card">
+            <div class="dossier-title">
+              <span>Provenance Attribution Rules</span>
+              <span>No guessed upgrades</span>
+            </div>
+            <ul class="signal-list">
+              <li class="signal-item">
+                <span class="pill pill-p2">Direct Parent</span>
+                <span>In <code>examples/trivy-dependencies.json</code>, <code>lantern-parser@1.2.3</code> traces through <code>lantern-codec@1.4.0</code> to direct introducer <strong><code>lantern-shell@2.1.0</code></strong>.</span>
+              </li>
+              <li class="signal-item">
+                <span class="pill pill-p2">Base Rebuild</span>
+                <span>Verified SLSA v1 build receipts + OCI layer DiffIDs emit <code>REBUILD_BASE</code> only when the vulnerable layer belongs strictly to the inherited base prefix.</span>
+              </li>
+              <li class="signal-item">
+                <span class="pill pill-p1">Conflict Hold</span>
+                <span>Opposing fix claims on the same copy yield <code>VERIFY_FIX</code> with <code>fixed_version: null</code> instead of picking an unverified version.</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="cmd-box">
+            <div class="cmd-head">
+              <span>Trace transitive npm introducers offline</span>
+              <button id="copy-cmd-deps" class="copy-btn" type="button" data-copy="patch-raccoon local examples/trivy-dependencies.json">Copy</button>
+            </div>
+            <pre class="cmd-pre"><code>patch-raccoon local examples/trivy-dependencies.json</code></pre>
+          </div>
+        </div>
+
+        <div class="chapter-visual">
+          <div class="parallax-stage" data-stage>
+            <div class="stage-backplate" data-depth="-0.14"></div>
+            <div class="stage-registration" aria-hidden="true"></div>
+            <div class="callout-chip tone-teal chip-top-left" data-depth="0.17">
+              <strong>Application Graph</strong>
+              lantern-shell@2.1.0 → lantern-codec@1.4.0 → lantern-parser@1.2.3
+            </div>
+            <figure class="stage-figure">
+              <img
+                class="stage-img"
+                data-depth="0.09"
+                src="assets/lineage-dependency-strata.webp"
+                width="1280"
+                height="720"
+                alt="Cross-section of a container artifact showing lower oxidized-teal OS base strata linked by an amber conduit to an upstream base blueprint and an upper chamber with a three-node directed dependency tree."
+              >
+            </figure>
+            <div class="callout-chip tone-amber chip-bottom-right" data-depth="0.23">
+              <strong>SLSA Layer Prefix</strong>
+              Inherited OS DiffIDs map to REBUILD_BASE; ambiguous layers stay per-image.
+            </div>
+            <div class="stage-caption-bar">
+              <span class="stage-badge">PLATE III · LAYER LINEAGE &amp; PACKAGE GRAPH</span>
+              <span>docs/installed-dependencies.md</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHAPTER 04: INTERACTIVE EVIDENCE LAYER SIMULATOR -->
+    <section id="stage-simulator" class="simulator-section">
+      <div class="shell">
+        <div class="sim-header">
+          <p class="chapter-index">Chapter 04 · Interactive Evidence Layer Simulator</p>
+          <h2>Toggle each offline input to watch the review queue re-rank</h2>
+          <p class="lead">
+            Every state below reflects the deterministic behavior of Patch Raccoon on the bundled synthetic
+            dataset (<code>examples/inspector.json</code> + <code>examples/portable.json</code> at
+            <code>2026-12-09T20:00:00Z</code>). Notice what changes—and what deliberately stays unassumed.
+          </p>
+        </div>
+
+        <div class="sim-grid">
+          <aside class="sim-controls" aria-label="Offline evidence layer toggles">
+            <div class="dossier-title">
+              <span>Evidence Planes</span>
+              <span id="sim-active-count">4 / 4 active</span>
+            </div>
+
+            <label class="sim-toggle" for="toggle-scans">
+              <input id="toggle-scans" type="checkbox" checked disabled>
+              <span>
+                <span class="sim-toggle-label">1. Raw Scanner Snapshots</span>
+                <span class="sim-toggle-flag">--findings inspector.json portable.json</span>
+                <span class="sim-toggle-desc">27 active package findings (19 CRITICAL on archive, HIGH/MEDIUM on web, hosts, and workers).</span>
+              </span>
+            </label>
+
+            <label class="sim-toggle" for="toggle-workloads">
+              <input id="toggle-workloads" type="checkbox" checked>
+              <span>
+                <span class="sim-toggle-label">2. Runtime Workload Inventory</span>
+                <span class="sim-toggle-flag">--workloads examples/workloads.json</span>
+                <span class="sim-toggle-desc">Joins digest-bound running services (web-prod, checkout, shared workers, Linux hosts) and flags stale 8d observations.</span>
+              </span>
+            </label>
+
+            <label class="sim-toggle" for="toggle-threats">
+              <input id="toggle-threats" type="checkbox" checked>
+              <span>
+                <span class="sim-toggle-label">3. Local KEV &amp; Daily EPSS</span>
+                <span class="sim-toggle-flag">--kev kev.json --epss epss.csv</span>
+                <span class="sim-toggle-desc">Joins CISA known-exploited catalog matches (CVE-2099-9000020, CVE-2099-9000023) and fresh 0.20 EPSS scores.</span>
+              </span>
+            </label>
+
+            <label class="sim-toggle" for="toggle-routing">
+              <input id="toggle-routing" type="checkbox" checked>
+              <span>
+                <span class="sim-toggle-label">4. ECR Protection &amp; Routing Rules</span>
+                <span class="sim-toggle-flag">--ecr-image-evidence · --routing-policy</span>
+                <span class="sim-toggle-desc">Surfaces protected-tag KEV warnings (keep-prod) and classifies owner routes while holding unverified base lineage.</span>
+              </span>
+            </label>
+          </aside>
+
+          <div class="sim-output" aria-live="polite">
+            <div class="sim-metrics">
+              <div class="sim-metric">
+                <span id="metric-p0" class="sim-metric-val">3</span>
+                <span class="sim-metric-lbl">Act Now (P0) Actions</span>
+              </div>
+              <div class="sim-metric">
+                <span id="metric-p1" class="sim-metric-val">3</span>
+                <span class="sim-metric-lbl">Next (P1) Actions</span>
+              </div>
+              <div class="sim-metric">
+                <span id="metric-outside" class="sim-metric-val">4</span>
+                <span class="sim-metric-lbl">Urgent Outside Raw Top-20</span>
+              </div>
+              <div class="sim-metric">
+                <span id="metric-grouped" class="sim-metric-val">28</span>
+                <span class="sim-metric-lbl">Proposed Changes</span>
+              </div>
+            </div>
+
+            <div id="sim-queue-cards" class="sim-queue-list"></div>
+
+            <div class="cmd-box" style="margin: 0 1.25rem 1.25rem;">
+              <div class="cmd-head">
+                <span>Equivalent local command</span>
+                <button id="copy-sim-cmd" class="copy-btn" type="button" data-copy="">Copy</button>
+              </div>
+              <pre class="cmd-pre"><code id="sim-cmd-code"></code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHAPTER 05: GATED OWNER HANDOFF -->
+    <section id="stage-handoff" class="chapter">
+      <div class="shell chapter-layout">
+        <div class="chapter-prose">
+          <p class="chapter-index">Chapter 05 · Fail-Closed Routing &amp; Owner Handoffs</p>
+          <h2>Private by default; external writes require exact cryptographic approval</h2>
+          <p>
+            The ranking engine writes owner-only (<code>0600</code>) local files, refuses symlink and FIFO
+            traps via non-blocking file-descriptor checks, and never contacts cloud APIs or issue trackers.
+            When preparing grouped reviews, <strong>any held P0 or P1 action aborts delivery planning</strong>
+            (<code>exit 2</code>) rather than silently dropping urgent work.
+          </p>
+          <p>
+            For unverified OS image patches on urgent findings, operators can explicitly opt into
+            <code>--verify-base-image</code> to draft a review-only <code>VERIFY_BASE_IMAGE</code> ticket
+            without asserting build lineage—or export a scoped private Markdown/CSV handoff directly for one team.
+          </p>
+
+          <div class="cmd-box">
+            <div class="cmd-head">
+              <span>Preview owner routing + scoped Markdown handoff</span>
+              <button id="copy-cmd-route" class="copy-btn" type="button" data-copy="umask 077 && mkdir -p private && patch-raccoon route --findings examples/inspector.json --workloads examples/workloads.json --kev examples/kev.json --as-of &quot;$(cat examples/as-of.txt)&quot; --routing-policy examples/setups/routing-policy.json --output private/routing.json && patch-raccoon rank --findings examples/portable.json --workloads examples/workloads.json --as-of &quot;$(cat examples/as-of.txt)&quot; --format markdown --handoff-owner shop --output private/shop.md">Copy</button>
+            </div>
+            <pre class="cmd-pre"><code>umask 077 &amp;&amp; mkdir -p private
+patch-raccoon route --findings examples/inspector.json \
+  --workloads examples/workloads.json --kev examples/kev.json \
+  --as-of "$(cat examples/as-of.txt)" \
+  --routing-policy examples/setups/routing-policy.json \
+  --output private/routing.json
+
+patch-raccoon rank --findings examples/portable.json \
+  --workloads examples/workloads.json \
+  --as-of "$(cat examples/as-of.txt)" \
+  --format markdown --handoff-owner shop \
+  --output private/shop.md</code></pre>
+          </div>
+        </div>
+
+        <div class="chapter-visual">
+          <div class="parallax-stage" data-stage>
+            <div class="stage-backplate" data-depth="-0.14"></div>
+            <div class="stage-registration" aria-hidden="true"></div>
+            <div class="callout-chip tone-teal chip-top-left" data-depth="0.16">
+              <strong>0600 Local Vault</strong>
+              Owner-only SQLite ledgers, non-blocking FD verification, symlink refusal.
+            </div>
+            <figure class="stage-figure">
+              <img
+                class="stage-img"
+                data-depth="0.09"
+                src="assets/gated-owner-handoff.webp"
+                width="1280"
+                height="720"
+                alt="Architectural illustration of a local brass-and-slate ledger vault dispatching ivory dossier cards along oxidized-teal tracks while an amber mechanical check gate holds an unverified card before a raised air-gapped drawbridge."
+              >
+            </figure>
+            <div class="callout-chip tone-amber chip-bottom-right" data-depth="0.22">
+              <strong>Fail-Closed Urgent Gate</strong>
+              Held P0/P1 routes block delivery plans; --verify-base-image drafts review-only work.
+            </div>
+            <div class="stage-caption-bar">
+              <span class="stage-badge">PLATE IV · GATED HANDOFF &amp; LEDGER BOUNDARY</span>
+              <span>docs/ticket-planning.md · docs/ticket-delivery.md</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="shell footer-grid">
+      <div>
+        <strong>Patch Raccoon</strong> · Offline diagnostics and remediation queues for package vulnerability reports.
+        All examples on this page use fictional identifiers and run locally without credentials.
+      </div>
+      <nav class="footer-links" aria-label="Documentation references">
+        <a id="footer-link-readme" href="../README.md">Repository README</a>
+        <a id="footer-link-walkthrough" href="README.md">CLI Walkthrough</a>
+        <a id="footer-link-inputs" href="inputs.md">Input Contract</a>
+        <a id="footer-link-outputs" href="outputs.md">Output Contract</a>
+        <a id="footer-link-weekly" href="weekly-run.md">Weekly Pilot</a>
+        <a id="footer-link-security" href="../SECURITY.md">Security Boundary</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+      let parallaxEnabled = !prefersReduced.matches;
+      const motionBtn = document.getElementById("toggle-parallax-motion");
+      const progressBar = document.getElementById("scroll-progress-bar");
+      const stages = Array.from(document.querySelectorAll("[data-stage]"));
+      const chapterLinks = Array.from(document.querySelectorAll(".chapter-link"));
+
+      function syncMotionButton() {
+        motionBtn.textContent = parallaxEnabled ? "Parallax: Active" : "Parallax: Reduced";
+        motionBtn.setAttribute("aria-pressed", String(!parallaxEnabled));
+      }
+      syncMotionButton();
+
+      motionBtn.addEventListener("click", function () {
+        parallaxEnabled = !parallaxEnabled;
+        syncMotionButton();
+        updateScrollEffects();
+      });
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function updateScrollEffects() {
+        const docEl = document.documentElement;
+        const maxScroll = Math.max(1, docEl.scrollHeight - window.innerHeight);
+        const pct = clamp((window.scrollY / maxScroll) * 100, 0, 100);
+        progressBar.style.width = pct.toFixed(1) + "%";
+
+        const viewportCenter = window.innerHeight * 0.5;
+        stages.forEach(function (stage) {
+          const layers = stage.querySelectorAll("[data-depth]");
+          if (!parallaxEnabled) {
+            layers.forEach(function (el) {
+              el.style.transform = el.classList.contains("stage-img") ? "scale(1.02)" : "none";
+            });
+            return;
+          }
+          const rect = stage.getBoundingClientRect();
+          const stageCenter = rect.top + rect.height * 0.5;
+          const delta = clamp((viewportCenter - stageCenter) / window.innerHeight, -1.2, 1.2);
+
+          layers.forEach(function (el) {
+            const depth = parseFloat(el.getAttribute("data-depth") || "0");
+            const offsetY = delta * depth * 115;
+            if (el.classList.contains("stage-img")) {
+              el.style.transform = "scale(1.08) translate3d(0, " + offsetY.toFixed(1) + "px, 0)";
+            } else {
+              el.style.transform = "translate3d(0, " + offsetY.toFixed(1) + "px, 0)";
+            }
+          });
+        });
+      }
+
+      let ticking = false;
+      window.addEventListener("scroll", function () {
+        if (!ticking) {
+          window.requestAnimationFrame(function () {
+            updateScrollEffects();
+            ticking = false;
+          });
+          ticking = true;
+        }
+      }, { passive: true });
+      window.addEventListener("resize", updateScrollEffects);
+      updateScrollEffects();
+
+      /* Subtle pointer parallax on stages when motion is enabled */
+      stages.forEach(function (stage) {
+        const img = stage.querySelector(".stage-img");
+        if (!img) return;
+        stage.addEventListener("pointermove", function (ev) {
+          if (!parallaxEnabled || window.innerWidth < 768) return;
+          const rect = stage.getBoundingClientRect();
+          const relX = ((ev.clientX - rect.left) / rect.width - 0.5) * -10;
+          const relY = ((ev.clientY - rect.top) / rect.height - 0.5) * -8;
+          img.style.transform = "scale(1.08) translate3d(" + relX.toFixed(1) + "px, " + relY.toFixed(1) + "px, 0)";
+        });
+        stage.addEventListener("pointerleave", function () {
+          updateScrollEffects();
+        });
+      });
+
+      /* Highlight active chapter link */
+      const sectionIds = ["stage-noise", "stage-runtime", "stage-lineage", "stage-simulator", "stage-handoff"];
+      if ("IntersectionObserver" in window) {
+        const observer = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              chapterLinks.forEach(function (link) {
+                link.classList.toggle("is-active", link.getAttribute("href") === "#" + entry.target.id);
+              });
+            }
+          });
+        }, { rootMargin: "-28% 0px -55% 0px" });
+
+        sectionIds.forEach(function (id) {
+          const el = document.getElementById(id);
+          if (el) observer.observe(el);
+        });
+      }
+
+      /* Clipboard copy buttons */
+      document.querySelectorAll(".copy-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const text = btn.getAttribute("data-copy") || "";
+          if (!text) return;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () {
+              const prev = btn.textContent;
+              btn.textContent = "Copied";
+              setTimeout(function () { btn.textContent = prev; }, 1400);
+            });
+          }
+        });
+      });
+
+      /* Interactive Evidence Layer Simulator */
+      const elWorkloads = document.getElementById("toggle-workloads");
+      const elThreats = document.getElementById("toggle-threats");
+      const elRouting = document.getElementById("toggle-routing");
+      const elActiveCount = document.getElementById("sim-active-count");
+      const elP0 = document.getElementById("metric-p0");
+      const elP1 = document.getElementById("metric-p1");
+      const elOutside = document.getElementById("metric-outside");
+      const elGrouped = document.getElementById("metric-grouped");
+      const elCards = document.getElementById("sim-queue-cards");
+      const elCmdCode = document.getElementById("sim-cmd-code");
+      const elCopySim = document.getElementById("copy-sim-cmd");
+
+      function renderSimulator() {
+        const hasW = elWorkloads.checked;
+        const hasT = elThreats.checked;
+        const hasR = elRouting.checked;
+        const activePlanes = 1 + (hasW ? 1 : 0) + (hasT ? 1 : 0) + (hasR ? 1 : 0);
+        elActiveCount.textContent = activePlanes + " / 4 active";
+
+        let p0 = 0;
+        let p1 = 0;
+        let outside = 0;
+        let grouped = 29;
+        let cards = [];
+
+        if (!hasW && !hasT) {
+          p0 = 0;
+          p1 = 0;
+          outside = 0;
+          grouped = 29;
+          cards = [
+            {
+              tier: "Review · P2",
+              pillClass: "pill-p2",
+              cardClass: "",
+              pkg: "old-lib-1 .. old-lib-19 (1.2.3 → 1.2.4)",
+              meta: "ECR archive@sha256:bbbb… · CRITICAL 9.9 · 19 separate actions",
+              why: "Without workload inventory or KEV/EPSS feeds, 19 Critical archive findings fill the top of the severity baseline while deployment status remains unknown.",
+              verify: "Supply --workloads and local --kev / --epss snapshots before deciding what runs in production."
+            },
+            {
+              tier: "Review · P2 (Baseline #24)",
+              pillClass: "pill-muted",
+              cardClass: "",
+              pkg: "no-patch-lib (reported 1.2.3 · MITIGATE)",
+              meta: "ECR web@sha256:aaaa… · MEDIUM 5.1 · CVE-2099-9000023",
+              why: "Ranked 24th by raw scanner score. Without KEV and workload exposure, this no-fix library sits outside a 20-item review budget.",
+              verify: "Action: MITIGATE · Add KEV and runtime inventory to test actual urgency."
+            }
+          ];
+        } else if (hasW && !hasT) {
+          p0 = 0;
+          p1 = 1;
+          outside = 1;
+          grouped = 28;
+          cards = [
+            {
+              tier: "Next · P1",
+              pillClass: "pill-p1",
+              cardClass: "is-next",
+              pkg: "demo-lib (1.2.3 → 1.2.4) on api-host-a",
+              meta: "EC2 i-00000000000000001 · HIGH 7.5 · linux-prod/baseline",
+              why: "Fresh EC2 runtime process observation (PROCESS_OBSERVED_IN_EC2_RUNTIME) + shared change target groups api-host-a and api-host-b into one patch action (29 → 28 changes).",
+              verify: "Verify: Check the updated OS package across linux-prod/baseline hosts; reboot if kernel/service requires."
+            },
+            {
+              tier: "Review · P2 (Live First)",
+              pillClass: "pill-p2",
+              cardClass: "",
+              pkg: "demo-lib & no-patch-lib on web-prod",
+              meta: "ECR web@sha256:aaaa… [deployment observed · public]",
+              why: "Confirmed live deployments sort ahead of the 19 inactive archive@sha256:bbbb… Critical findings, even before threat feeds are attached.",
+              verify: "Attach --kev examples/kev.json and --epss examples/epss.csv to evaluate active exploitation signals."
+            }
+          ];
+        } else if (!hasW && hasT) {
+          p0 = 0;
+          p1 = 4;
+          outside = 3;
+          grouped = 29;
+          cards = [
+            {
+              tier: "Next · P1 (KEV Match)",
+              pillClass: "pill-p1",
+              cardClass: "is-next",
+              pkg: "demo-lib (1.2.3 → 1.2.4) & no-patch-lib (MITIGATE)",
+              meta: "ECR web@sha256:aaaa… · KEV listed · workload unconfirmed",
+              why: "CISA KEV elevates both CVE-2099-9000020 and CVE-2099-9000023 to P1 even without inventory—refusing to wait for missing deployment data while withholding P0 until live exposure is confirmed.",
+              verify: "Verify: Confirm where web@sha256:aaaa… and ghcr.io/example/checkout@sha256:dddd… are deployed."
+            },
+            {
+              tier: "Next · P1 (Runtime + EPSS)",
+              pillClass: "pill-p1",
+              cardClass: "is-next",
+              pkg: "demo-lib (1.2.3 → 1.2.4) on i-00000000000000001",
+              meta: "EC2 host · EPSS 0.20 (fresh) · EC2 runtime process observed",
+              why: "Fresh daily EPSS (0.20 >= 0.10 threshold) plus Inspector EC2 process observation flags active host risk.",
+              verify: "Supply --workloads to bind host owners, shared change targets, and public exposure."
+            }
+          ];
+        } else {
+          p0 = 3;
+          p1 = 3;
+          outside = 4;
+          grouped = 28;
+          cards = [
+            {
+              tier: "Act now · P0",
+              pillClass: "pill-p0",
+              cardClass: "is-urgent",
+              pkg: "demo-lib (reported 1.2.3 → 1.2.4) · PATCH",
+              meta: "web-prod (us-east-1 / web@sha256:aaaaaaaaaaaa) · ID d4e0c171dc05e71acf09",
+              why: "Catalog lists CVE-2099-9000020 as exploited in the wild + confirmed deployment on public-facing web-prod." +
+                (hasR ? " Protected ECR tag keep-prod flagged; routed as likely_base_image (review_required, lineage_verified=false)." : ""),
+              verify: "Verify: Rebuild supplying image, rescan replacement platform digest, and confirm running digest in inventory."
+            },
+            {
+              tier: "Act now · P0 (Was #24 by Severity)",
+              pillClass: "pill-p0",
+              cardClass: "is-urgent",
+              pkg: "no-patch-lib (reported 1.2.3 · no fix) · MITIGATE",
+              meta: "web-prod (us-east-1 / web@sha256:aaaaaaaaaaaa) · CVE-2099-9000023 · ID a9f7a75d6a7f73ef1836",
+              why: "MEDIUM 5.1 finding promoted from severity rank #24 to P0: KEV match on public-facing web-prod with fixAvailable=NO." +
+                (hasR ? " Routed to security-team (no_fix) with protected-image KEV diagnostic." : ""),
+              verify: "Verify: Consult vendor advisory for 1.2.3; verify effective temporary control on web-prod or leave protection unverified."
+            },
+            {
+              tier: "Grouped Shared Patch · Queue #7",
+              pillClass: "pill-p2",
+              cardClass: "",
+              pkg: "sample-parser (1.2.3 → 1.2.4) across batch & events workers",
+              meta: "2 findings across 2 ECR digests · target workers/shared-build" + (hasR ? " · owner: workers (resolved)" : ""),
+              why: "Shared /app/requirements.txt groups across workers/shared-build, while /plugins/requirements.txt on events stays a separate action.",
+              verify: "Verify: Update shared manifest once, then verify replacement digests on both worker services."
+            }
+          ];
+        }
+
+        elP0.textContent = String(p0);
+        elP1.textContent = String(p1);
+        elOutside.textContent = String(outside);
+        elGrouped.textContent = String(grouped);
+
+        elCards.innerHTML = "";
+        cards.forEach(function (c) {
+          const article = document.createElement("article");
+          article.className = "queue-card " + c.cardClass;
+
+          const top = document.createElement("div");
+          top.className = "queue-card-top";
+
+          const badge = document.createElement("span");
+          badge.className = "pill " + c.pillClass;
+          badge.textContent = c.tier;
+
+          const pkg = document.createElement("span");
+          pkg.className = "queue-pkg";
+          pkg.textContent = c.pkg;
+
+          const meta = document.createElement("span");
+          meta.className = "queue-meta";
+          meta.textContent = c.meta;
+
+          const leftWrap = document.createElement("div");
+          leftWrap.style.display = "flex";
+          leftWrap.style.alignItems = "center";
+          leftWrap.style.gap = "0.6rem";
+          leftWrap.style.flexWrap = "wrap";
+          leftWrap.appendChild(badge);
+          leftWrap.appendChild(pkg);
+
+          top.appendChild(leftWrap);
+          top.appendChild(meta);
+
+          const why = document.createElement("p");
+          why.className = "queue-why";
+          why.textContent = c.why;
+
+          const verify = document.createElement("p");
+          verify.className = "queue-verify";
+          verify.textContent = c.verify;
+
+          article.appendChild(top);
+          article.appendChild(why);
+          article.appendChild(verify);
+          elCards.appendChild(article);
+        });
+
+        const cmdParts = [
+          "patch-raccoon rank",
+          "  --findings examples/inspector.json --findings examples/portable.json",
+          "  --as-of \"$(cat examples/as-of.txt)\""
+        ];
+        if (hasW) cmdParts.push("  --workloads examples/workloads.json");
+        if (hasT) cmdParts.push("  --kev examples/kev.json --epss examples/epss.csv");
+        if (hasR) cmdParts.push("  --ecr-image-evidence examples/review-demos/ecr-image-evidence.json");
+        cmdParts.push("  --format brief --output private/sim-brief.txt");
+
+        const formatted = cmdParts.join(" \\\n");
+        elCmdCode.textContent = formatted;
+        elCopySim.setAttribute("data-copy", cmdParts.map(function (s) { return s.trim(); }).join(" "));
+      }
+
+      [elWorkloads, elThreats, elRouting].forEach(function (input) {
+        input.addEventListener("change", renderSimulator);
+      });
+      renderSimulator();
+    })();
+  </script>
+</body>
+</html>

@@ -4,12 +4,18 @@
 
 Supply a locally prepared ECR metadata file to make image ages, lifecycle-policy evidence and matching retention tags visible alongside an Inspector report. Patch Raccoon makes no AWS calls for this feature. These observations neither recommend cleanup nor change a finding’s rank or fix. The separate [reviewed retirement scope](#retirement-review) remains required for retirement candidates.
 
+Try the bundled [synthetic ECR sidecar](../examples/review-demos/ecr-image-evidence.json) from the checkout:
+
 ```sh
-patch-raccoon rank --findings inspector.json --kev kev.json \
-  --ecr-image-evidence ecr-images.json --format json --output private-report.json
+umask 077
+mkdir -p private
+patch-raccoon rank --findings examples/inspector.json --kev examples/kev.json \
+  --as-of "$(cat examples/as-of.txt)" \
+  --ecr-image-evidence examples/review-demos/ecr-image-evidence.json \
+  --format brief --output private/ecr-protected-brief.txt
 ```
 
-Use `--format brief` or `--format text` with a private `--output` to show a count of distinct matching findings and up to three associated action IDs, plus a count of other IDs if needed. The count covers the full supplied report, not just the displayed actions. The warning adds no raw identifiers, tags, or finding references; the underlying brief and text reports are still private. Use private JSON for complete image observations and diagnostic details. Stale or incomplete evidence does not establish the absence of protected-image findings. API callers can pass `ecr_image_evidence=Path(...)` to `diagnose`.
+Use `--format brief` or `--format text` with a private `--output` to show a count of distinct matching findings and up to three associated action IDs, plus a count of other IDs if needed. The count covers the full supplied report, not just the displayed actions. The warning adds no raw identifiers, tags, or finding references; the underlying brief and text reports are still private. Use private JSON (`--format json --output private/ecr-report.json`) for complete image observations and diagnostic details. Stale or incomplete evidence does not establish the absence of protected-image findings. API callers can pass `ecr_image_evidence=Path(...)` to `diagnose`.
 
 ## Share a scoped count privately
 
@@ -64,10 +70,16 @@ Synthetic example (`keep*` is illustrative, not a default):
 
 Use a digest map when a workload names an image index or a mutable tag and the scan identifies a runnable child manifest. Collect registry and runtime observations in your own environment. The ranking process only reads local files.
 
+Try the bundled [OCI index workload](../examples/review-demos/workloads-index.json) and [digest map](../examples/review-demos/digest-map.json) offline, or substitute your own `private/` files:
+
 ```sh
-patch-raccoon rank --findings private/findings.json \
-  --workloads private/workloads.json --digest-map private/digest-map.json \
-  --output private/queue.json
+umask 077
+mkdir -p private
+patch-raccoon rank --findings examples/inspector.json \
+  --workloads examples/review-demos/workloads-index.json \
+  --digest-map examples/review-demos/digest-map.json \
+  --kev examples/kev.json --as-of "$(cat examples/as-of.txt)" \
+  --output private/index-queue.json
 ```
 
 ### Build the map

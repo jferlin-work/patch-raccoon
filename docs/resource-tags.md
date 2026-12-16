@@ -2,7 +2,7 @@
 
 [Reader permissions](#read-only-access) · [Collect tags](#prepare-and-collect-the-scope) · [Check coverage](#read-the-receipt-before-trusting-coverage) · [Route with or without tags](#routing-and-owner-precedence)
 
-This optional source-checkout collector reads a reviewed list of Amazon ECR repositories and EC2 instances in **one AWS account and one region**. It doesn't change a tag, discover an entire account, read image contents or automatically assign owners. The ranker itself does not contact AWS. Keep scope, captured tags and identifiers in private storage.
+This optional collector (`patch-raccoon collect tags`) reads a reviewed list of Amazon ECR repositories and EC2 instances in **one AWS account and one region**. It doesn't change a tag, discover an entire account, read image contents or automatically assign owners. The ranker itself does not contact AWS. Keep scope, captured tags and identifiers in private storage.
 
 | Scope kind | Exact ID in the scope | What is read |
 |---|---|---|
@@ -86,7 +86,10 @@ python3 - private/tag-scope.json private/resource-tags-current/manifest.json <<'
 from pathlib import Path
 from sys import argv
 
-from contrib.collect_resource_tags import reviewed_scope_sha256
+try:
+    from patchqueue.ops.collect_resource_tags import reviewed_scope_sha256
+except ModuleNotFoundError:
+    from contrib.collect_resource_tags import reviewed_scope_sha256
 from patchqueue.inputs import read_json
 
 try:
@@ -106,13 +109,26 @@ Exit `0` means the requested coverage is complete. Exit `3` means a capture was 
 
 Set `AS_OF` to the same ISO timestamp, including offset, used for the queue. Use this opt-in view to ask who should review a proposed change and where a ticket might go. The tool does not open issues, look up destinations, copy data to a tracker, edit inventory, alter priority, change gate results or merge actions. Keep the policy, optional tag receipt and preview private. A proposed owner or destination is not authorization to send anything.
 
+To practice offline without tags, run `patch-raccoon route` with the bundled [synthetic routing policy](../examples/setups/routing-policy.json):
+
 ```sh
 umask 077
-patch-raccoon rank --findings private/findings.json --workloads private/workloads.json \
+mkdir -p private
+patch-raccoon route --findings examples/inspector.json --workloads examples/workloads.json \
+  --kev examples/kev.json --as-of "$(cat examples/as-of.txt)" \
+  --routing-policy examples/setups/routing-policy.json \
+  --output private/demo-routing.json
+```
+
+With your own private inputs and pinned tag receipt:
+
+```sh
+umask 077
+patch-raccoon route --findings private/findings.json --workloads private/workloads.json \
   --as-of "$AS_OF" --routing-policy private/routes.json \
   --resource-tags-dir private/tag-receipt \
   --resource-tag-scope-sha256 REVIEWED_SCOPE_SHA256 \
-  --format routing-json --output private/routing.json
+  --output private/routing.json
 ```
 
 Omit the tag directory to use reviewed rules and the triage fallback. An unpinned tag receipt is informational only and does not provide ownership, tag-absence or environment evidence. Use the same inputs and cutoff when comparing with a detailed `--format json` report. Routing options require a private local output and cannot be combined with the gate, aggregate metrics or normal handoff exports. They make no AWS calls.

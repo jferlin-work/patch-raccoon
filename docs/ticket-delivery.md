@@ -59,7 +59,7 @@ The first observation creates an issue. A changed observation adds a comment or 
 | **GitLab Self-Managed** | Target `gitlab-host:gitlab.tools.example/team/subgroup/project`. API v4 over HTTPS, host-specific project or personal token. Use `read_api` for a read-only check, and an approved narrowly scoped identity with `api` and permission to create and add notes for ticket delivery. |
 | **Jira Server/Data Center** | Target `jira-server:jira.tools.example/DEMO/10001;security_level_id=10021`. REST v2 over HTTPS, using plain-text Jira descriptions and comments. The launcher supports PAT-capable instances through a host-specific token. Confirm permissions to browse, create, comment and set the approved security level. Older Jira Server installations without supported PAT/API behavior are unverified. |
 
-Use lowercase DNS hosts without scheme, port, user info or path in self-managed targets. The instance must serve its issue API at the HTTPS origin root, use a certificate trusted by the local runtime, and not require a redirect or proxy for this path. Put the single PAT in an owner-only POSIX file named `HOST.token` under the absolute directory set by `PATCH_RACCOON_GITLAB_TOKEN_DIR` or `PATCH_RACCOON_JIRA_TOKEN_DIR`. Do not paste tokens into a target or CLI argument. The self-managed transports reject redirects and symlinked token files. Public Cloud transport configuration is unchanged.
+Use lowercase DNS hosts without scheme, port, user info or path in self-managed targets. The instance must serve its issue API at the HTTPS origin root, use a certificate trusted by the local runtime, and not require a redirect or proxy for this path. Put the single PAT in an owner-only POSIX file named `HOST.token` under the absolute directory set by `PATCH_RACCOON_GITLAB_TOKEN_DIR` or `PATCH_RACCOON_JIRA_TOKEN_DIR`. Do not paste tokens into a target or CLI argument. Both Jira Cloud and self-managed transports reject `3xx` redirects (`2xx`-only), bypass ambient HTTP proxies (`--noproxy "*"`), and reject symlinked credential or state files.
 
 Run `patch-raccoon connect --config team --check destination` to explicitly check selected credentials and project read access. Jira also starts **each apply or reconciliation invocation** with an unauthenticated `GET /rest/api/2/serverInfo`: reported edition and base URL must agree with your configured HTTPS host before any authenticated request. An ambiguous result stops the operation; the client does not try another host. Connectivity checks do not certify issue creation permissions or the actual audience. Offline setup, report and preview do not contact destinations.
 
@@ -71,7 +71,7 @@ Confidential delivery requires exact private project metadata and enabled issues
 
 ## Retries and ambiguous outcomes
 
-Keep and back up `private/ticket-state/` on a persistent local filesystem. Each destination has its own SQLite ledger and writer lock. The writer checks the remote project's identity and records the intended write **before** sending it. A timeout, malformed receipt or interrupted process can mean the provider accepted the write. Automatic retries stop at the unresolved action in that destination. Other destinations continue. A second independent ledger, a lost ledger or a restored out-of-date backup cannot guarantee duplicate prevention. Use one authoritative state directory per destination.
+Keep and back up `private/ticket-state/` on a persistent local filesystem. Each destination has its own owner-only (`0600`) SQLite ledger and writer lock. The writer checks the remote project's identity and records the intended write **before** sending it. A timeout, malformed receipt or interrupted process can mean the provider accepted the write. Automatic retries stop at the unresolved action in that destination. Other destinations continue. A second independent ledger, a lost ledger or a restored out-of-date backup cannot guarantee duplicate prevention. Use one authoritative state directory per destination.
 
 After checking the destination privately for the reference in the failure message, supply the issue number, GitLab project-local IID or Jira issue key. For an uncertain comment, also supply its provider comment ID. The writer checks the issue scope, reference and the unique receipt before acknowledging it locally.
 
@@ -87,6 +87,14 @@ For a private grouping and capacity review, use the [offline grouped ticket plan
 
 ## Approved grouped delivery
 
+```mermaid
+flowchart LR
+    P["1. Offline Grouped Plan\n(patch-raccoon plan\n0 urgent holds)"] --> H["2. Pin Plan Digest\n(canonical_sha256 +\nexact project ID)"]
+    H --> A["3. Render Approval\n(deliver prepare ->\nexact outbound body)"]
+    A --> R["4. Human Sign-Off\n(Inspect payload &\ncopy approval SHA-256)"]
+    R --> W["5. Gated Apply\n(deliver apply -> 0600 ledger\n& confidentiality check)"]
+```
+
 This separate, explicitly selected command never runs from queued or scheduled synchronization.
 GitHub requires a private repository. GitLab.com and self-managed GitLab require a
 private project and a confidential issue. Jira Cloud and supported self-managed editions
@@ -97,7 +105,7 @@ an ID or permission response cannot prove the enrolled audience. Unsupported cap
 public destinations, unverified scope, and ambiguous writes fail closed.
 
 Prepare a private [grouped review](ticket-planning.md), inspect proposed group IDs and held
-counts, and compute the canonical hash of the parsed plan with `contrib.ticket_lifecycle.fingerprint`.
+counts, and compute the canonical hash of the parsed plan with `patchqueue.inputs.canonical_sha256` (aliased as `patchqueue.ops.tickets.lifecycle.fingerprint`).
 Use owner-only files and an independently verified numeric project or repository ID. Plans created before urgent coverage was checked must be regenerated before approval or apply. Keep original plans and approvals for read-only receipt export or reconciliation.
 
 ```sh

@@ -2,7 +2,15 @@
 
 Install `patch-raccoon` using the [README](../README.md#try-it) and start in the checkout so the example files are at the paths shown.
 All commands on this page use fictional inputs, write locally or print to the terminal,
-and need no credentials. Use a private working directory even for practice.
+and need no credentials. Use a private working directory even for practice. For an interactive multi-plane visual tour of these same synthetic fixtures, open the **[offline visual walkthrough](walkthrough.html)** in any local browser.
+
+```mermaid
+flowchart LR
+    A["1. Demo Contrast\n(27 findings -> 2 P0 cards)"] --> B["2. First Export\n(Single image, workload unknown)"]
+    B --> C["3. Deployment Evidence\n(Bind live digest & target)"]
+    C --> D["4. Saved Setup\n(Correlate brief & queue.json)"]
+    D --> E["5. Owner Handoff\n(Scoped Markdown & routing)"]
+```
 
 ## See what changes your decision
 
@@ -39,6 +47,8 @@ For your own run replace `examples/portable.json` with a complete local Inspecto
 
 ## Add deployment evidence
 
+![OCI manifest tree illuminating one active runtime container digest while dormant archive containers remain dark](assets/runtime-digest-plane.webp)
+
 Replay the **same** finding twice at the fixture's original time, changing only the inventory. Use a POSIX shell for the rest of the examples.
 
 ```sh
@@ -55,7 +65,7 @@ grep -E 'image patches:|Where:|Change target:' "$trial"/before.txt "$trial"/afte
 
 **Before:** no deployment confirmed. **After:** one observed image patch on `example-checkout`, target `checkout/container`. The version and P2 priority stay the same. Now the owner can verify a concrete rollout. The inventory says the image is deployed, not that this library ran.
 
-For real inputs use **fresh observations**, never the example clock. Add `--workloads FILE` to `patch-raccoon local`. For ECR, use the [ECS or Kubernetes inventory](workload-inventory.md) to include capture scope, timestamp and skipped digests. An inferred platform match still needs the observed running digest. No match? Check scope and age before considering [retirement review](ecr-image-evidence.md#retirement-review).
+For real inputs use **fresh observations**, never the example clock. Add `--workloads FILE` to `patch-raccoon local`. For ECR, use the [ECS or Kubernetes inventory](workload-inventory.md) to include capture scope, timestamp and skipped digests, or try the runnable [multi-platform OCI digest-map example](ecr-image-evidence.md#multi-platform-digest-map). An inferred platform match still needs the observed running digest. No match? Check scope and age before considering [retirement review](ecr-image-evidence.md#retirement-review).
 
 ## Save a setup and inspect the evidence
 
@@ -80,6 +90,8 @@ python3 -S -m unittest discover -s tests -p test_weekly.py -k guided_two_preview
 ```
 
 ## Hand off one change
+
+![Local 0600 ledger vault dispatching owner-scoped dossier cards with a fail-closed urgent check gate](assets/gated-owner-handoff.webp)
 
 In the same shell, prepare a private Markdown file for the fictional `shop` owner from the **after** run's inputs:
 

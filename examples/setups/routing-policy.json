@@ -1,0 +1,48 @@
+{
+  "schema": "patch-raccoon/routing-policy/v1",
+  "default_owner": "triage",
+  "owner_precedence": ["owner", "team", "app"],
+  "tags": {
+    "default": {
+      "owner": {"Owner": {"web": "web", "workers": "workers"}},
+      "team": {"OwningTeam": {"platform": "platform"}},
+      "app": {"Application": {"checkout": "shop"}},
+      "environment": {"Environment": {"production": "prod", "staging": "nonprod"}},
+      "criticality": {"BusinessImpact": {"tier-0": "crown_jewel", "standard": "standard"}}
+    }
+  },
+  "rules": [
+    {
+      "id": "workers-deps",
+      "fix_kind": "app_dependency",
+      "owner": "workers",
+      "labels": ["dependency"],
+      "issue_type": "Task",
+      "destination": "github:sample-org/review"
+    },
+    {
+      "id": "linux-hosts",
+      "fix_kind": "host_patch",
+      "owner": "platform",
+      "labels": ["host"],
+      "issue_type": "Task",
+      "destination": "github:sample-org/review"
+    },
+    {
+      "id": "ecr-os-review",
+      "fix_kind": "likely_base_image",
+      "owner": "image-team",
+      "labels": ["base-image"],
+      "issue_type": "Task",
+      "destination": "github:sample-org/review"
+    },
+    {
+      "id": "no-fix-mitigation",
+      "fix_kind": "no_fix",
+      "owner": "security-team",
+      "labels": ["verify-fix"],
+      "issue_type": "Task",
+      "destination": "github:sample-org/review"
+    }
+  ]
+}

@@ -74,9 +74,9 @@ for start in range(0, len(task_arns), 100):
         raise SystemExit("DescribeTasks failed. Discard this capture and collect again.")
     files.append(page)
 
-subprocess.run([sys.executable, "-m", "contrib.ecs_inventory", "--listed-tasks", listed,
+subprocess.run(["patch-raccoon", "convert", "ecs", "--listed-tasks", str(listed),
                 "--observed-at", (capture / "observed-at.txt").read_text().strip(),
-                "--output", capture / "workloads.json", *files], check=True)
+                "--output", str(capture / "workloads.json"), *map(str, files)], check=True)
 PY
 printf 'Inventory saved to %s\n' "$capture_dir/workloads.json"
 ```
