@@ -17,7 +17,7 @@ patch-raccoon demo
 
 The commands above use a POSIX shell. Want to try it without installing? From the checkout run `python3 start.py`. Look for **Act now (P0)**. The same fictional service needs two different responses: review a library update and investigate a second library with no reported fix. The demo needs no account and makes no cloud or ticket calls. If build tools are not installed, pip may fetch them; see the [offline wheel build](docs/inputs.md#build-and-install-locally).
 
-**[Walkthrough: from a scan to an owner handoff](docs/README.md)** · **[Interactive visual walkthrough (offline HTML)](docs/walkthrough.html)** · [Skip to your first export](docs/README.md#use-your-first-export)
+**[Interactive visual site & live triage workbench](https://jferlin-work.github.io/patch-raccoon/)** ([offline HTML](docs/walkthrough.html)) · **[CLI walkthrough: from a scan to an owner handoff](docs/README.md)** · [Skip to your first export](docs/README.md#use-your-first-export)
 
 <a id="set-up-once-run-again"></a>
 

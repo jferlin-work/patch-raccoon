@@ -1,0 +1,1072 @@
+<!DOCTYPE html>
+<html lang="en" data-motion="active">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Patch Raccoon — Offline Vulnerability Triage &amp; Evidence Walkthrough</title>
+  <meta name="description" content="Offline Python 3.11+ diagnostics and remediation queues for Inspector, Trivy, and portable vulnerability reports. Zero runtime dependencies, zero network calls in the ranking engine.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none' stroke='%23efe7d6' stroke-width='1.8'%3E%3Crect width='28' height='28' rx='6' fill='%230e131a' stroke='none'/%3E%3Cpolygon points='5,6 10,11 18,11 23,6 24,14 14,23 4,14'/%3E%3Ccircle cx='10.5' cy='15' r='1.3' fill='%23efe7d6' stroke='none'/%3E%3Ccircle cx='17.5' cy='15' r='1.3' fill='%23efe7d6' stroke='none'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <div class="canvas-backdrop" aria-hidden="true"></div>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <!-- Sticky Instrument Header -->
+  <header class="topbar">
+    <div class="progress-track" aria-hidden="true">
+      <div id="scroll-progress-bar" class="progress-bar"></div>
+    </div>
+    <div class="topbar-inner">
+      <a id="brand-home-link" class="brand" href="#main-content">
+        <svg class="brand-mark" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true">
+          <polygon points="5,5 10,11 18,11 23,5 24,14 14,24 4,14" />
+          <line x1="14" y1="11" x2="14" y2="24" />
+          <circle cx="10.5" cy="15" r="1.25" fill="currentColor" />
+          <circle cx="17.5" cy="15" r="1.25" fill="currentColor" />
+        </svg>
+        <span>Patch Raccoon</span>
+        <span class="brand-badge">v0.6 · 0 deps</span>
+      </a>
+
+      <nav class="primary-nav" aria-label="Primary sections">
+        <a class="nav-link" href="#evidence-planes">01 · Evidence Planes</a>
+        <a class="nav-link" href="#workbench">02 · Live Workbench</a>
+        <a class="nav-link" href="#architecture">03 · Security &amp; Pipeline</a>
+        <a class="nav-link" href="#operator-hub">04 · CLI &amp; Docs</a>
+      </nav>
+
+      <div class="topbar-actions">
+        <button id="toggle-parallax-motion" class="control-pill" type="button">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="motion-btn-label">Parallax: On</span>
+        </button>
+        <a id="nav-repo-link" class="control-pill" href="../README.md" style="text-decoration: none;">
+          GitHub ↗
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- ====================================================================
+         HERO — Multi-Plane Optical Stage + Instant Quickstart
+         ==================================================================== -->
+    <section class="hero">
+      <div class="shell hero-layout">
+        <div>
+          <p class="section-eyebrow">Air-Gapped Vulnerability Triage · Python 3.11+ Stdlib</p>
+          <h1 class="hero-title">
+            Turn noisy scanner dumps into <em>verified</em> owner decisions.
+          </h1>
+          <p class="hero-lead">
+            Raw severity sorting buries actively exploited production libraries underneath dormant
+            archive images. Patch Raccoon joins local Inspector, Trivy, or portable snapshots with
+            immutable runtime digests, CISA KEV/EPSS feeds, and SLSA layer lineage—completely offline.
+          </p>
+
+          <div class="hero-install" aria-label="Quickstart command">
+            <div class="hero-install-cmd">
+              <span class="prompt">$</span>python -m pip install . &amp;&amp; patch-raccoon demo
+            </div>
+            <button
+              id="copy-hero-install"
+              class="copy-btn"
+              type="button"
+              data-copy="python3 -m venv .venv && . .venv/bin/activate && python -m pip install . && patch-raccoon demo"
+            >Copy</button>
+          </div>
+
+          <div class="hero-cta-row">
+            <a id="cta-jump-workbench" class="btn-primary" href="#workbench">Launch Interactive Workbench</a>
+            <a id="cta-jump-planes" class="btn-secondary" href="#evidence-planes">Explore the 4 Evidence Planes</a>
+          </div>
+
+          <div class="invariant-grid" role="list" aria-label="Core evidence invariants">
+            <div class="invariant-card" role="listitem">
+              <span class="invariant-tag">Invariant 01</span>
+              <p class="invariant-copy">A scanner finding is not a live deployment.</p>
+            </div>
+            <div class="invariant-card" role="listitem">
+              <span class="invariant-tag">Invariant 02</span>
+              <p class="invariant-copy">A deployed image is not proof a package executed.</p>
+            </div>
+            <div class="invariant-card" role="listitem">
+              <span class="invariant-tag">Invariant 03</span>
+              <p class="invariant-copy">A missing inventory match is not permission to retire.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Multi-Plane Optical Stage (Unobstructed Artwork + Dedicated Telemetry Dock) -->
+        <div id="hero-optical-assembly" class="optical-assembly parallax-scroll-wrapper">
+          <div id="hero-backplane" class="optical-backplane parallax-scroll-back" aria-hidden="true"></div>
+
+          <div id="hero-optical-frame" class="optical-frame" data-optical-frame>
+            <div class="optical-topbar">
+              <span class="optical-coords">
+                <span class="coord-reticle" aria-hidden="true"></span>
+                <span>FIG 01 · THREE-PLANE OFFLINE EVIDENCE FILTER</span>
+              </span>
+              <button
+                class="expand-plate-btn"
+                type="button"
+                data-lightbox-src="assets/triage-hero-layers.webp"
+                data-lightbox-title="Figure 01 — Air-Gapped Evidence Filter Planes"
+                data-lightbox-caption="Isometric cutaway showing 27 raw scanner alerts passing through runtime digest, threat catalog, and lineage filter planes to emerge as two verified P0 action cards."
+              >Inspect 1280×720 ⤢</button>
+            </div>
+
+            <div class="plate-viewport">
+              <div class="plate-layer-glow" aria-hidden="true"></div>
+              <img
+                id="hero-plate-img"
+                class="plate-img parallax-scroll-plate"
+                src="assets/triage-hero-layers.webp"
+                width="1280"
+                height="720"
+                fetchpriority="high"
+                alt="Isometric architectural cutaway showing scattered scanner tiles passing through three translucent evidence filter planes inside an air-gapped vault and emerging as two sealed action cards."
+              >
+            </div>
+
+            <div class="telemetry-dock">
+              <div class="telemetry-cell">
+                <span class="telemetry-kicker">Synthetic Replay Input</span>
+                <span class="telemetry-val">27 Findings (19 Archive Crit)</span>
+              </div>
+              <div class="telemetry-cell">
+                <span class="telemetry-kicker">Rescued Outside Top-20</span>
+                <span class="telemetry-val tone-amber">#24 → Act Now (P0)</span>
+              </div>
+              <div class="telemetry-cell">
+                <span class="telemetry-kicker">Verified Public Urgent</span>
+                <span class="telemetry-val tone-vermilion">2 web-prod P0 Cards</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         ENGINEERING TELEMETRY RIBBON
+         ==================================================================== -->
+    <section class="metrics-ribbon" aria-label="Verified architecture metrics">
+      <div class="shell ribbon-grid">
+        <div class="ribbon-stat">
+          <span class="ribbon-num">0 Runtime Deps</span>
+          <span class="ribbon-label">Pure Python 3.11–3.15 standard library</span>
+          <span class="ribbon-sub">0 outbound network calls in patchqueue</span>
+        </div>
+        <div class="ribbon-stat">
+          <span class="ribbon-num">8.48s / 20k</span>
+          <span class="ribbon-label">−39.4% CPU across diagnose() + 5 formats</span>
+          <span class="ribbon-sub">134.1 MiB peak RSS on 224 MB / 25k replay</span>
+        </div>
+        <div class="ribbon-stat">
+          <span class="ribbon-num">0600 + O_NONBLOCK</span>
+          <span class="ribbon-label">FD-bound regular-file &amp; symlink guards</span>
+          <span class="ribbon-sub">Owner-only reports, locks &amp; SQLite ledgers</span>
+        </div>
+        <div class="ribbon-stat">
+          <span class="ribbon-num">537 Synthetic Tests</span>
+          <span class="ribbon-label">Deterministic offline replay &amp; link checks</span>
+          <span class="ribbon-sub">Fail-closed exit 2 on held urgent routes</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         01 · PINNED 4-PLATE SCROLLYTELLING THEATER
+         ==================================================================== -->
+    <section id="evidence-planes" class="section-block">
+      <div class="shell">
+        <div class="scrolly-header">
+          <p class="section-eyebrow">01 · Spatial Architecture Walkthrough</p>
+          <h2 class="section-title">Four offline evidence planes between a scan and a ticket</h2>
+          <p class="section-lead">
+            Scroll through the four verification stages below. Each plane narrows uncertainty without
+            ever fabricating deployment, execution, base-image lineage, or retirement claims.
+          </p>
+        </div>
+
+        <div class="scrolly-theater">
+          <!-- Left Scrolling Narrative Chapters -->
+          <div class="scrolly-steps">
+            <!-- STEP 1 -->
+            <article id="stage-noise" class="scrolly-step is-current" data-plate-index="0">
+              <div class="step-header">
+                <span class="step-index">Plane 01 · Signal vs. Raw Severity Trap</span>
+                <button class="step-focus-btn" type="button" data-focus-plate="0">View Plate 01</button>
+              </div>
+              <figure class="mobile-step-figure">
+                <img src="assets/triage-hero-layers.webp" width="1280" height="720" loading="lazy" alt="Three translucent evidence planes filtering chaotic alerts into two sealed action cards.">
+              </figure>
+              <h3 class="step-title">Why CVSS-first sorting hides your real P0 emergencies</h3>
+              <p class="step-prose">
+                In the bundled 27-finding fixture, an unreferenced container image
+                (<code>archive@sha256:bbbb…</code>) contributes nineteen <code>CRITICAL 9.9</code> alerts.
+                Any top-20 severity dashboard fills every slot with dormant noise while a publicly deployed,
+                actively exploited CISA KEV library with <em>no upstream patch</em> sits unseen at rank #24.
+              </p>
+              <ul class="evidence-ledger">
+                <li>
+                  <span class="pill pill-p0">Act Now · P0</span>
+                  <span><strong>demo-lib (1.2.3 → 1.2.4)</strong> — KEV listed + public <code>web-prod</code> deployment.</span>
+                </li>
+                <li>
+                  <span class="pill pill-p0">Act Now · P0</span>
+                  <span><strong>no-patch-lib (MITIGATE)</strong> — Rescued from raw rank #24 via KEV + public exposure.</span>
+                </li>
+                <li>
+                  <span class="pill pill-muted">Queue #10–#28</span>
+                  <span><strong>19 archive Criticals</strong> — Retained in closing summary; demoted below confirmed live services.</span>
+                </li>
+              </ul>
+              <div class="cmd-box">
+                <div class="cmd-head">
+                  <span>Run the built-in 27-finding replay</span>
+                  <button class="copy-btn" type="button" data-copy="patch-raccoon demo">Copy</button>
+                </div>
+                <pre class="cmd-pre"><code>patch-raccoon demo</code></pre>
+              </div>
+            </article>
+
+            <!-- STEP 2 -->
+            <article id="stage-runtime" class="scrolly-step" data-plate-index="1">
+              <div class="step-header">
+                <span class="step-index">Plane 02 · Runtime &amp; Multi-Arch OCI Digest Proof</span>
+                <button class="step-focus-btn" type="button" data-focus-plate="1">View Plate 02</button>
+              </div>
+              <figure class="mobile-step-figure">
+                <img src="assets/runtime-digest-plane.webp" width="1280" height="720" loading="lazy" alt="OCI manifest conduit illuminating one active runtime container module while archive modules remain dark.">
+              </figure>
+              <h3 class="step-title">Bind findings by immutable SHA-256 digest—never mutable tags</h3>
+              <p class="step-prose">
+                Tags like <code>:latest</code> or <code>:prod</code> drift silently between builds. Patch Raccoon
+                joins findings to ECS tasks, Kubernetes pods, and EC2 hosts strictly by immutable account, region,
+                and digest. When clusters run multi-architecture OCI index digests while scanners inspect a
+                <code>linux/amd64</code> child manifest, <code>--digest-map</code> bridges them explicitly and labels
+                the match <em>platform-inferred</em> rather than observed.
+              </p>
+              <ul class="evidence-ledger">
+                <li>
+                  <span class="pill pill-p2">Observed</span>
+                  <span>Exact container digest observed running in ECS or Kubernetes inventory.</span>
+                </li>
+                <li>
+                  <span class="pill pill-p1">Inferred</span>
+                  <span>OCI index digest observed; child platform manifest linked via local <code>digest-map.json</code>.</span>
+                </li>
+                <li>
+                  <span class="pill pill-muted">Unmatched</span>
+                  <span>Kept visible as <em>unknown workload</em> unless covered by a reviewed retirement scope.</span>
+                </li>
+              </ul>
+              <div class="cmd-box">
+                <div class="cmd-head">
+                  <span>Replay multi-platform OCI index resolution</span>
+                  <button class="copy-btn" type="button" data-copy="umask 077 && mkdir -p private && patch-raccoon rank --findings examples/inspector.json --workloads examples/review-demos/workloads-index.json --digest-map examples/review-demos/digest-map.json --kev examples/kev.json --as-of &quot;$(cat examples/as-of.txt)&quot; --format brief --output private/oci-brief.txt">Copy</button>
+                </div>
+                <pre class="cmd-pre"><code>umask 077 &amp;&amp; mkdir -p private
+patch-raccoon rank --findings examples/inspector.json \
+  --workloads examples/review-demos/workloads-index.json \
+  --digest-map examples/review-demos/digest-map.json \
+  --kev examples/kev.json --as-of "$(cat examples/as-of.txt)" \
+  --format brief --output private/oci-brief.txt</code></pre>
+              </div>
+            </article>
+
+            <!-- STEP 3 -->
+            <article id="stage-lineage" class="scrolly-step" data-plate-index="2">
+              <div class="step-header">
+                <span class="step-index">Plane 03 · Dependency Graph &amp; SLSA Base Strata</span>
+                <button class="step-focus-btn" type="button" data-focus-plate="2">View Plate 03</button>
+              </div>
+              <figure class="mobile-step-figure">
+                <img src="assets/lineage-dependency-strata.webp" width="1280" height="720" loading="lazy" alt="Container cross-section showing upper dependency graph above lower inherited OS base strata.">
+              </figure>
+              <h3 class="step-title">Separate direct manifest bumps from inherited base-image rebuilds</h3>
+              <p class="step-prose">
+                Telling an application team to bump a transitive library they don't declare—or an OS package
+                baked into a shared base layer—wastes engineering cycles. Patch Raccoon classifies five distinct
+                package evidence kinds, walks CycloneDX / Trivy dependency trees up to the top-level introducer,
+                and matches leading DiffID layer prefixes against SLSA provenance only when lineage is exact.
+              </p>
+              <ul class="evidence-ledger">
+                <li>
+                  <span class="pill pill-p2">App Graph</span>
+                  <span><code>lantern-shell@2.1.0 → lantern-codec@1.4.0 → lantern-parser@1.2.3</code></span>
+                </li>
+                <li>
+                  <span class="pill pill-p1">Base Strata</span>
+                  <span>Verified SLSA base DiffID prefix groups shared rebuilds under <code>REBUILD_BASE</code>.</span>
+                </li>
+                <li>
+                  <span class="pill pill-muted">Bundled Binary</span>
+                  <span>Inspector <code>GENERIC</code> binary copies route to upstream tool review, not OS dpkg/apk.</span>
+                </li>
+              </ul>
+              <div class="cmd-box">
+                <div class="cmd-head">
+                  <span>Trace direct vs. transitive dependency paths locally</span>
+                  <button class="copy-btn" type="button" data-copy="patch-raccoon local examples/trivy-dependencies.json">Copy</button>
+                </div>
+                <pre class="cmd-pre"><code>patch-raccoon local examples/trivy-dependencies.json</code></pre>
+              </div>
+            </article>
+
+            <!-- STEP 4 -->
+            <article id="stage-handoff" class="scrolly-step" data-plate-index="3">
+              <div class="step-header">
+                <span class="step-index">Plane 04 · 0600 Local Vault &amp; Fail-Closed Ticket Gate</span>
+                <button class="step-focus-btn" type="button" data-focus-plate="3">View Plate 04</button>
+              </div>
+              <figure class="mobile-step-figure">
+                <img src="assets/gated-owner-handoff.webp" width="1280" height="720" loading="lazy" alt="Armored local 0600 ledger vault routing dossier cards with an amber fail-closed check gate before a raised drawbridge.">
+              </figure>
+              <h3 class="step-title">Private 0600 outputs by default; urgent holds abort silent drops</h3>
+              <p class="step-prose">
+                Every private report, lock file, and SQLite observation ledger is created atomically with
+                owner-only <code>0600</code> permissions after nonblocking file-descriptor checks refuse symlinks
+                and FIFOs. When preparing grouped Jira or GitHub tickets, any held <code>P0</code> or <code>P1</code>
+                route (such as unverified OS base lineage) halts planning with <code>exit 2</code> unless an operator
+                explicitly opts into <code>--verify-base-image</code> review-only work.
+              </p>
+              <ul class="evidence-ledger">
+                <li>
+                  <span class="pill pill-p2">0600 Ledger</span>
+                  <span>Atomic temp-file + rename writes; refuses symlink targets and non-regular inputs.</span>
+                </li>
+                <li>
+                  <span class="pill pill-p0">Exit 2 Gate</span>
+                  <span>Held urgent routes block ticket plans instead of quietly omitting critical exposures.</span>
+                </li>
+                <li>
+                  <span class="pill pill-p1">2xx Transport</span>
+                  <span>Optional Jira/GitHub delivery enforces <code>--noproxy "*"</code> and rejects <code>3xx</code> redirects.</span>
+                </li>
+              </ul>
+              <div class="cmd-box">
+                <div class="cmd-head">
+                  <span>Preview fail-closed routing &amp; team-scoped Markdown</span>
+                  <button class="copy-btn" type="button" data-copy="umask 077 && mkdir -p private && patch-raccoon route --findings examples/inspector.json --workloads examples/workloads.json --kev examples/kev.json --as-of &quot;$(cat examples/as-of.txt)&quot; --routing-policy examples/setups/routing-policy.json --output private/routing.json">Copy</button>
+                </div>
+                <pre class="cmd-pre"><code>umask 077 &amp;&amp; mkdir -p private
+patch-raccoon route --findings examples/inspector.json \
+  --workloads examples/workloads.json --kev examples/kev.json \
+  --as-of "$(cat examples/as-of.txt)" \
+  --routing-policy examples/setups/routing-policy.json \
+  --output private/routing.json</code></pre>
+              </div>
+            </article>
+          </div>
+
+          <!-- Right Pinned Sticky Optical Viewport -->
+          <div class="scrolly-stage-col">
+            <div class="optical-assembly">
+              <div class="optical-backplane" aria-hidden="true"></div>
+              <div class="optical-frame" data-optical-frame>
+                <div class="optical-topbar">
+                  <span class="optical-coords">
+                    <span class="coord-reticle" aria-hidden="true"></span>
+                    <span id="sticky-plate-coord">PLATE 01 / 04 · AIR-GAPPED TRIAGE ENGINE</span>
+                  </span>
+
+                  <div class="plate-selector" role="group" aria-label="Select technical plate">
+                    <button class="plate-dot-btn" type="button" data-goto-plate="0" aria-current="true">01</button>
+                    <button class="plate-dot-btn" type="button" data-goto-plate="1" aria-current="false">02</button>
+                    <button class="plate-dot-btn" type="button" data-goto-plate="2" aria-current="false">03</button>
+                    <button class="plate-dot-btn" type="button" data-goto-plate="3" aria-current="false">04</button>
+                    <button
+                      id="sticky-expand-btn"
+                      class="expand-plate-btn"
+                      type="button"
+                      data-lightbox-src="assets/triage-hero-layers.webp"
+                      data-lightbox-title="Plate 01 — Air-Gapped Evidence Filter Planes"
+                      data-lightbox-caption="27 active findings enter; 19 dormant CRITICAL archive findings drop below live exposures while 2 verified P0 cards emerge."
+                    >⤢</button>
+                  </div>
+                </div>
+
+                <div class="stage-deck">
+                  <div class="plate-layer-glow" aria-hidden="true"></div>
+                  <figure class="stage-slide is-active" data-slide-index="0">
+                    <img
+                      src="assets/triage-hero-layers.webp"
+                      width="1280"
+                      height="720"
+                      alt="Plate 01: Scattered raw scanner alerts passing through three glass evidence planes into two sealed P0 action cards."
+                    >
+                  </figure>
+                  <figure class="stage-slide" data-slide-index="1">
+                    <img
+                      src="assets/runtime-digest-plane.webp"
+                      width="1280"
+                      height="720"
+                      alt="Plate 02: OCI manifest conduit illuminating one active oxidized-teal runtime container module while nineteen archive modules stay dark."
+                    >
+                  </figure>
+                  <figure class="stage-slide" data-slide-index="2">
+                    <img
+                      src="assets/lineage-dependency-strata.webp"
+                      width="1280"
+                      height="720"
+                      alt="Plate 03: Container cross-section showing upper application dependency tree above lower geological OS base strata."
+                    >
+                  </figure>
+                  <figure class="stage-slide" data-slide-index="3">
+                    <img
+                      src="assets/gated-owner-handoff.webp"
+                      width="1280"
+                      height="720"
+                      alt="Plate 04: Armored local 0600 ledger vault dispatching owner dossiers with an amber mechanical check gate before a raised drawbridge."
+                    >
+                  </figure>
+                </div>
+
+                <div class="stage-annotation-bar">
+                  <p id="sticky-plate-annotation" class="annotation-copy">
+                    <strong>[examples/inspector.json · examples/portable.json]</strong>
+                    27 active findings enter; 19 dormant CRITICAL archive findings drop below live exposures while 2 verified P0 cards emerge.
+                  </p>
+                </div>
+
+                <div class="telemetry-dock">
+                  <div class="telemetry-cell">
+                    <span id="st-k1-lbl" class="telemetry-kicker">Raw Top-20 Noise</span>
+                    <span id="st-k1-val" class="telemetry-val">19 archive CRITICAL</span>
+                  </div>
+                  <div class="telemetry-cell">
+                    <span id="st-k2-lbl" class="telemetry-kicker">Hidden Outside Top-20</span>
+                    <span id="st-k2-val" class="telemetry-val tone-amber">#24 no-patch-lib</span>
+                  </div>
+                  <div class="telemetry-cell">
+                    <span id="st-k3-lbl" class="telemetry-kicker">Verified P0 Output</span>
+                    <span id="st-k3-val" class="telemetry-val tone-vermilion">2 web-prod cards</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         02 · INTERACTIVE TRIAGE WORKBENCH & MULTI-FORMAT OUTPUT INSPECTOR
+         ==================================================================== -->
+    <section id="workbench" class="section-block workbench-section">
+      <div class="shell">
+        <p class="section-eyebrow">02 · Deterministic Triage Simulator</p>
+        <h2 class="section-title">Toggle offline inputs to watch the queue re-rank and inspect real outputs</h2>
+        <p class="section-lead">
+          Grounded in the bundled 27-finding synthetic dataset at <code>2026-12-09T20:00:00Z</code>.
+          Flip evidence layers or pick a preset below to watch action cards physically re-order, expand
+          any card's cryptographic receipt, or switch tabs to inspect the exact CLI outputs.
+        </p>
+
+        <p id="reorder-status" role="status" class="visually-hidden"></p>
+
+        <div class="preset-bar" role="group" aria-label="Simulator scenario presets">
+          <span class="preset-label">Presets:</span>
+          <button class="preset-btn" type="button" data-preset="raw" aria-pressed="false">1. Raw Scanner Dump</button>
+          <button class="preset-btn" type="button" data-preset="workloads" aria-pressed="false">2. + Runtime Workloads</button>
+          <button class="preset-btn" type="button" data-preset="threats" aria-pressed="false">3. + KEV &amp; EPSS Only</button>
+          <button class="preset-btn" type="button" data-preset="full" aria-pressed="true">4. Full Air-Gapped Stack + Gate</button>
+        </div>
+
+        <div class="workbench-grid">
+          <!-- Left Evidence Plane Switches -->
+          <aside class="sim-controls" aria-label="Offline evidence layer controls">
+            <div class="panel-kicker-row">
+              <span>Attached Snapshots</span>
+              <span id="sim-active-count">4 / 4 planes</span>
+            </div>
+
+            <label class="sim-toggle" for="toggle-scans">
+              <input id="toggle-scans" type="checkbox" checked disabled>
+              <span>
+                <span class="sim-toggle-title">1. Scanner Snapshots</span>
+                <span class="sim-toggle-flag">--findings inspector.json portable.json</span>
+                <span class="sim-toggle-desc">27 active findings: 19 CRITICAL on archive, HIGH/MEDIUM across web, checkout, EC2 hosts, and workers.</span>
+              </span>
+            </label>
+
+            <label class="sim-toggle" for="toggle-workloads">
+              <input id="toggle-workloads" type="checkbox" checked>
+              <span>
+                <span class="sim-toggle-title">2. Runtime Workload Inventory</span>
+                <span class="sim-toggle-flag">--workloads examples/workloads.json</span>
+                <span class="sim-toggle-desc">Binds running digests (web-prod, example-checkout, workers, EC2 baseline) and shared change targets.</span>
+              </span>
+            </label>
+
+            <label class="sim-toggle" for="toggle-threats">
+              <input id="toggle-threats" type="checkbox" checked>
+              <span>
+                <span class="sim-toggle-title">3. Local CISA KEV &amp; Daily EPSS</span>
+                <span class="sim-toggle-flag">--kev kev.json --epss epss.csv</span>
+                <span class="sim-toggle-desc">Attaches known-exploited advisories (CVE-2099-9000020, CVE-2099-9000023) and fresh 0.20 EPSS scores.</span>
+              </span>
+            </label>
+
+            <label class="sim-toggle" for="toggle-routing">
+              <input id="toggle-routing" type="checkbox" checked>
+              <span>
+                <span class="sim-toggle-title">4. Protected ECR &amp; Routing Gate</span>
+                <span class="sim-toggle-flag">--ecr-image-evidence · --routing-policy</span>
+                <span class="sim-toggle-desc">Flags protected tag <code>keep-prod</code> and holds unverified urgent OS base-image routes (fail-closed).</span>
+              </span>
+            </label>
+          </aside>
+
+          <!-- Right Tabbed Multi-Output Pane -->
+          <div class="workbench-pane">
+            <div class="sim-metrics">
+              <div class="sim-metric">
+                <span id="metric-p0" class="sim-metric-val">3</span>
+                <span class="sim-metric-lbl">Act Now (P0) Actions</span>
+              </div>
+              <div class="sim-metric">
+                <span id="metric-p1" class="sim-metric-val">3</span>
+                <span class="sim-metric-lbl">Next (P1) Actions</span>
+              </div>
+              <div class="sim-metric">
+                <span id="metric-outside" class="sim-metric-val">4</span>
+                <span class="sim-metric-lbl">Rescued Outside Top-20</span>
+              </div>
+              <div class="sim-metric">
+                <span id="metric-grouped" class="sim-metric-val">28</span>
+                <span class="sim-metric-lbl">Proposed Changes</span>
+              </div>
+            </div>
+
+            <!-- Accessible Single-Row Tablist -->
+            <div class="tablist-scroller" role="tablist" aria-label="Workbench output views">
+              <button id="tab-queue" class="tab-btn" role="tab" type="button" aria-selected="true" tabindex="0" data-panel-target="panel-queue">
+                Ranked Queue (Live Diff)
+              </button>
+              <button id="tab-brief" class="tab-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="panel-brief">
+                First-View Brief (0600)
+              </button>
+              <button id="tab-handoff" class="tab-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="panel-handoff">
+                Routing Gate / Owner MD
+              </button>
+              <button id="tab-metrics" class="tab-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="panel-metrics">
+                Metrics JSONL (v1)
+              </button>
+            </div>
+
+            <div class="tabpanel-stack">
+              <!-- PANEL 1: Live Reorderable Queue Cards -->
+              <div id="panel-queue" role="tabpanel" aria-labelledby="tab-queue" tabindex="0">
+                <div class="tabpanel-inner">
+                  <div id="sim-queue-cards" class="sim-queue-list">
+                    <!-- Persistent Card 1 -->
+                    <article id="card-web-patch" class="queue-card is-p0">
+                      <div class="queue-card-head">
+                        <div class="queue-card-title-group">
+                          <span class="queue-rank-num" data-card-rank>Queue #1</span>
+                          <span class="pill pill-p0" data-card-pill>Act now · P0</span>
+                          <span class="queue-pkg">demo-lib (1.2.3 → 1.2.4) · PATCH</span>
+                        </div>
+                        <span class="delta-badge delta-hold" data-card-delta>⚠ Hold: base_lineage_unverified</span>
+                      </div>
+                      <p class="queue-why" data-card-why></p>
+                      <details class="queue-receipt-details">
+                        <summary>
+                          <span>Action ID: d4e0c171dc05e71acf09 · web-prod (web@sha256:aaaa…)</span>
+                          <span class="receipt-expand-hint">Inspect Receipt ▾</span>
+                        </summary>
+                        <div class="receipt-kv-grid">
+                          <div class="receipt-kv"><span>Advisory &amp; Threat</span><strong>CVE-2099-9000020 (CISA KEV)</strong></div>
+                          <div class="receipt-kv"><span>Package Evidence</span><strong>installed_file (/usr/lib/demo-lib)</strong></div>
+                          <div class="receipt-kv"><span>Routing Verdict</span><strong>review_required (likely_base_image)</strong></div>
+                          <div class="receipt-kv"><span>Verification Contract</span><strong>Rescan replacement digest + verify runtime inventory</strong></div>
+                        </div>
+                      </details>
+                    </article>
+
+                    <!-- Persistent Card 2 -->
+                    <article id="card-web-mitigate" class="queue-card is-p0">
+                      <div class="queue-card-head">
+                        <div class="queue-card-title-group">
+                          <span class="queue-rank-num" data-card-rank>Queue #2</span>
+                          <span class="pill pill-p0" data-card-pill>Act now · P0 · MITIGATE</span>
+                          <span class="queue-pkg">no-patch-lib (1.2.3 · fix unavailable)</span>
+                        </div>
+                        <span class="delta-badge delta-up" data-card-delta>▲ +22 ranks (was #24)</span>
+                      </div>
+                      <p class="queue-why" data-card-why></p>
+                      <details class="queue-receipt-details">
+                        <summary>
+                          <span>Action ID: a9f7a75d6a7f73ef1836 · Raw Severity MEDIUM 5.1</span>
+                          <span class="receipt-expand-hint">Inspect Receipt ▾</span>
+                        </summary>
+                        <div class="receipt-kv-grid">
+                          <div class="receipt-kv"><span>Advisory &amp; Threat</span><strong>CVE-2099-9000023 (CISA KEV · No Fix)</strong></div>
+                          <div class="receipt-kv"><span>Owner Route</span><strong>security-team (jira:SEC · resolved)</strong></div>
+                          <div class="receipt-kv"><span>Protected Tag Alert</span><strong>keep-prod on web@sha256:aaaaaaaaaaaa</strong></div>
+                          <div class="receipt-kv"><span>Verification Contract</span><strong>Verify advisory control on web-prod or leave unverified</strong></div>
+                        </div>
+                      </details>
+                    </article>
+
+                    <!-- Persistent Card 3 -->
+                    <article id="card-checkout" class="queue-card is-p0">
+                      <div class="queue-card-head">
+                        <div class="queue-card-title-group">
+                          <span class="queue-rank-num" data-card-rank>Queue #3</span>
+                          <span class="pill pill-p0" data-card-pill>Act now · P0</span>
+                          <span class="queue-pkg">example-lib (1.2.3 → 1.2.4) · PATCH</span>
+                        </div>
+                        <span class="delta-badge delta-up" data-card-delta>▲ #23 → #3 (Owner: shop)</span>
+                      </div>
+                      <p class="queue-why" data-card-why></p>
+                      <details class="queue-receipt-details">
+                        <summary>
+                          <span>Action ID: e670e1f3bae178333966 · ghcr.io/example/checkout@sha256:dddd…</span>
+                          <span class="receipt-expand-hint">Inspect Receipt ▾</span>
+                        </summary>
+                        <div class="receipt-kv-grid">
+                          <div class="receipt-kv"><span>Source Format</span><strong>Portable JSON (examples/portable.json)</strong></div>
+                          <div class="receipt-kv"><span>Package Evidence</span><strong>os_database (/lib/apk/db/installed)</strong></div>
+                          <div class="receipt-kv"><span>Handoff Scope</span><strong>--handoff-owner shop (checkout/container)</strong></div>
+                          <div class="receipt-kv"><span>Verification Contract</span><strong>Rebuild image, rescan digest, confirm on example-checkout</strong></div>
+                        </div>
+                      </details>
+                    </article>
+
+                    <!-- Persistent Card 4 -->
+                    <article id="card-host" class="queue-card is-p1">
+                      <div class="queue-card-head">
+                        <div class="queue-card-title-group">
+                          <span class="queue-rank-num" data-card-rank>Queue #4</span>
+                          <span class="pill pill-p1" data-card-pill>Next · P1 (Grouped Hosts)</span>
+                          <span class="queue-pkg">demo-lib (1.2.3 → 1.2.4) across 2 EC2 hosts</span>
+                        </div>
+                        <span class="delta-badge delta-down" data-card-delta>⊕ 2 EC2 hosts → 1 patch</span>
+                      </div>
+                      <p class="queue-why" data-card-why></p>
+                      <details class="queue-receipt-details">
+                        <summary>
+                          <span>Action ID: bdfd3bfd65b32d7f43e6 · linux-prod/baseline (api-host-a, api-host-b)</span>
+                          <span class="receipt-expand-hint">Inspect Receipt ▾</span>
+                        </summary>
+                        <div class="receipt-kv-grid">
+                          <div class="receipt-kv"><span>Runtime Signal</span><strong>PROCESS_OBSERVED_IN_EC2_RUNTIME</strong></div>
+                          <div class="receipt-kv"><span>Daily EPSS</span><strong>0.20 (fresh · threshold ≥ 0.10)</strong></div>
+                          <div class="receipt-kv"><span>Grouping Key</span><strong>change_target: linux-prod/baseline</strong></div>
+                          <div class="receipt-kv"><span>Verification Contract</span><strong>Apply OS update across baseline hosts &amp; verify service</strong></div>
+                        </div>
+                      </details>
+                    </article>
+
+                    <!-- Persistent Card 5 -->
+                    <article id="card-workers" class="queue-card">
+                      <div class="queue-card-head">
+                        <div class="queue-card-title-group">
+                          <span class="queue-rank-num" data-card-rank>Queue #7</span>
+                          <span class="pill pill-p2" data-card-pill>Grouped Shared Patch · P2</span>
+                          <span class="queue-pkg">sample-parser (1.2.3 → 1.2.4) · workers/shared-build</span>
+                        </div>
+                        <span class="delta-badge delta-down" data-card-delta>Owner: workers (resolved)</span>
+                      </div>
+                      <p class="queue-why" data-card-why></p>
+                      <details class="queue-receipt-details">
+                        <summary>
+                          <span>2 findings across batch &amp; events worker digests · /app/requirements.txt</span>
+                          <span class="receipt-expand-hint">Inspect Receipt ▾</span>
+                        </summary>
+                        <div class="receipt-kv-grid">
+                          <div class="receipt-kv"><span>Package Evidence</span><strong>dependency_manifest (/app/requirements.txt)</strong></div>
+                          <div class="receipt-kv"><span>Boundary Discipline</span><strong>/plugins/requirements.txt kept as separate action</strong></div>
+                          <div class="receipt-kv"><span>Owner Route</span><strong>workers (inventory change_target match)</strong></div>
+                          <div class="receipt-kv"><span>Verification Contract</span><strong>Bump shared manifest once; verify both replacement digests</strong></div>
+                        </div>
+                      </details>
+                    </article>
+
+                    <!-- Persistent Card 6 -->
+                    <article id="card-archive" class="queue-card is-demoted">
+                      <div class="queue-card-head">
+                        <div class="queue-card-title-group">
+                          <span class="queue-rank-num" data-card-rank>Queue #10–#28</span>
+                          <span class="pill pill-muted" data-card-pill>Unknown Workload · P2</span>
+                          <span class="queue-pkg">old-lib-1 .. old-lib-19 (19 × CRITICAL 9.9)</span>
+                        </div>
+                        <span class="delta-badge delta-down" data-card-delta>▼ −19 below urgent work</span>
+                      </div>
+                      <p class="queue-why" data-card-why></p>
+                      <details class="queue-receipt-details">
+                        <summary>
+                          <span>ECR archive@sha256:bbbb… · 19 ungrouped unknown-workload actions</span>
+                          <span class="receipt-expand-hint">Inspect Receipt ▾</span>
+                        </summary>
+                        <div class="receipt-kv-grid">
+                          <div class="receipt-kv"><span>Workload Match</span><strong>None in supplied inventory (unknown ≠ retired)</strong></div>
+                          <div class="receipt-kv"><span>Threat Signals</span><strong>Not in KEV · EPSS below urgent threshold</strong></div>
+                          <div class="receipt-kv"><span>Retirement Guard</span><strong>Withheld until --retirement-scope proves non-deployment</strong></div>
+                          <div class="receipt-kv"><span>Next Step</span><strong>Refresh capture scope or supply reviewed retirement scope</strong></div>
+                        </div>
+                      </details>
+                    </article>
+                  </div>
+                </div>
+              </div>
+
+              <!-- PANEL 2: Verbatim First-View Brief -->
+              <div id="panel-brief" role="tabpanel" aria-labelledby="tab-brief" hidden="until-found">
+                <div class="tabpanel-inner">
+                  <pre id="sim-brief-output" class="output-preview-pre"></pre>
+                </div>
+              </div>
+
+              <!-- PANEL 3: Routing Gate JSON / Scoped Owner Markdown -->
+              <div id="panel-handoff" role="tabpanel" aria-labelledby="tab-handoff" hidden="until-found">
+                <div class="tabpanel-inner">
+                  <pre id="sim-handoff-output" class="output-preview-pre"></pre>
+                </div>
+              </div>
+
+              <!-- PANEL 4: Allowlisted Metrics JSONL -->
+              <div id="panel-metrics" role="tabpanel" aria-labelledby="tab-metrics" hidden="until-found">
+                <div class="tabpanel-inner">
+                  <pre id="sim-metrics-output" class="output-preview-pre"></pre>
+                </div>
+              </div>
+            </div>
+
+            <div class="workbench-cmd-footer">
+              <div class="cmd-box" style="margin-top: 0;">
+                <div class="cmd-head">
+                  <span>Equivalent offline CLI command (writes 0600 output)</span>
+                  <button id="copy-sim-cmd" class="copy-btn" type="button" data-copy="">Copy</button>
+                </div>
+                <pre class="cmd-pre"><code id="sim-cmd-code"></code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         03 · INTERACTIVE PIPELINE & SECURITY HARDENING EXPLORER
+         ==================================================================== -->
+    <section id="architecture" class="section-block">
+      <div class="shell">
+        <p class="section-eyebrow">03 · Defense-in-Depth &amp; Engine Internals</p>
+        <h2 class="section-title">Hardened file, environment, and transport boundaries across every stage</h2>
+        <p class="section-lead">
+          Select any stage of the pipeline below to inspect how Patch Raccoon validates untrusted files,
+          prevents ambient cloud-endpoint hijacking, and guarantees deterministic action IDs.
+        </p>
+
+        <div class="arch-explorer">
+          <div class="arch-stage-strip" role="tablist" aria-label="Pipeline security stages">
+            <button id="arch-tab-1" class="arch-node-btn" role="tab" type="button" aria-selected="true" tabindex="0" data-panel-target="arch-panel-1">
+              <span class="arch-node-step">Stage 01</span>
+              <span class="arch-node-name">FD-Bound Intake</span>
+            </button>
+            <button id="arch-tab-2" class="arch-node-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="arch-panel-2">
+              <span class="arch-node-step">Stage 02</span>
+              <span class="arch-node-name">Scoped Digest Join</span>
+            </button>
+            <button id="arch-tab-3" class="arch-node-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="arch-panel-3">
+              <span class="arch-node-step">Stage 03</span>
+              <span class="arch-node-name">5 Evidence Tiers</span>
+            </button>
+            <button id="arch-tab-4" class="arch-node-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="arch-panel-4">
+              <span class="arch-node-step">Stage 04</span>
+              <span class="arch-node-name">Deterministic Grouping</span>
+            </button>
+            <button id="arch-tab-5" class="arch-node-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="arch-panel-5">
+              <span class="arch-node-step">Stage 05</span>
+              <span class="arch-node-name">0600 Vault &amp; Transport</span>
+            </button>
+          </div>
+
+          <div class="tabpanel-stack">
+            <div id="arch-panel-1" role="tabpanel" aria-labelledby="arch-tab-1" tabindex="0">
+              <div class="arch-detail-grid">
+                <div>
+                  <h3 class="arch-detail-title">Nonblocking file-descriptor intake &amp; AWS endpoint scrubbing</h3>
+                  <p class="arch-detail-copy">
+                    Every JSON snapshot and EPSS CSV/gzip feed is opened via <code>open_regular_binary()</code>
+                    using <code>O_NONBLOCK</code> + <code>os.fstat()</code> + <code>stat.S_ISREG</code>, eliminating
+                    <code>stat()</code>-to-<code>open()</code> TOCTOU windows and refusing named pipes (FIFOs) or
+                    device files that could hang unattended pipelines.
+                  </p>
+                  <ul class="hardening-list">
+                    <li>Enforces strict byte-size ceilings before parsing JSON or decompressing <code>.csv.gz</code> streams.</li>
+                    <li>Optional AWS CLI collectors scrub <code>AWS_ENDPOINT_URL*</code> overrides and enforce <code>AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true</code>.</li>
+                    <li>Releases raw byte buffers prior to <code>json.loads()</code> to keep 25k-finding peak RSS at <code>134 MiB</code>.</li>
+                  </ul>
+                </div>
+                <div class="cmd-box" style="margin-top: 0;">
+                  <div class="cmd-head"><span>patchqueue/inputs.py · Boundary Contract</span></div>
+                  <pre class="cmd-pre"><code># 1. Open FD with O_NONBLOCK
+# 2. Verify stat.S_ISREG(os.fstat(fd).st_mode)
+# 3. Enforce max_bytes ceiling on the open FD
+# 4. Scrub AWS_ENDPOINT_URL* in optional collectors</code></pre>
+                </div>
+              </div>
+            </div>
+
+            <div id="arch-panel-2" role="tabpanel" aria-labelledby="arch-tab-2" hidden="until-found">
+              <div class="arch-detail-grid">
+                <div>
+                  <h3 class="arch-detail-title">Account, sovereign-region, and immutable digest scoping</h3>
+                  <p class="arch-detail-copy">
+                    Assets join across Inspector, Trivy, ECS, and Kubernetes strictly by normalized
+                    <code>(kind, account, region, immutable_id)</code> tuples—never mutable container tags or
+                    short hostnames that collide across environments.
+                  </p>
+                  <ul class="hardening-list">
+                    <li>Validates standard and 4-letter sovereign AWS regions (such as <code>eusc-de-east-1</code>) uniformly across ranking and fleet rollups.</li>
+                    <li>Distinguishes direct runtime container digest matches from <code>--digest-map</code> multi-arch OCI index inferences.</li>
+                    <li>Preserves workload inventory capture age and coverage gaps inside weekly preview health receipts.</li>
+                  </ul>
+                </div>
+                <div class="cmd-box" style="margin-top: 0;">
+                  <div class="cmd-head"><span>patchqueue/inventory.py · Identity Join</span></div>
+                  <pre class="cmd-pre"><code>scoped_asset_key = (
+  "AWS_ECR_CONTAINER_IMAGE",
+  "111111111111",
+  "us-east-1",
+  "web@sha256:aaaaaaaaaaaaaaaa..."
+)</code></pre>
+                </div>
+              </div>
+            </div>
+
+            <div id="arch-panel-3" role="tabpanel" aria-labelledby="arch-tab-3" hidden="until-found">
+              <div class="arch-detail-grid">
+                <div>
+                  <h3 class="arch-detail-title">Five explicit package evidence kinds—zero silent assumptions</h3>
+                  <p class="arch-detail-copy">
+                    Patch Raccoon separates what the scanner actually saw on disk from how the package must be
+                    remediated, preventing OS dpkg/apk findings, language lockfiles, and copied standalone binaries
+                    from being conflated.
+                  </p>
+                  <ul class="hardening-list">
+                    <li><code>os_database</code> &amp; <code>installed_file</code> — distinguishes OS package managers from loose library paths.</li>
+                    <li><code>dependency_manifest</code> &amp; <code>dependency_graph</code> — traces transitive vulnerabilities to their direct manifest introducer.</li>
+                    <li><code>generic_binary</code> — routes Inspector <code>GENERIC</code> executable copies to upstream tool release checks.</li>
+                  </ul>
+                </div>
+                <div class="cmd-box" style="margin-top: 0;">
+                  <div class="cmd-head"><span>patchqueue/triage.py · Priority Ladder</span></div>
+                  <pre class="cmd-pre"><code>P0_NOW    # Exploited/critical + live exposure
+P1_NEXT   # KEV unconfirmed, runtime+EPSS, SLA
+P2_VERIFY # Context gap or unconfirmed workload
+P3_PLAN   # Routine non-exposed backlog</code></pre>
+                </div>
+              </div>
+            </div>
+
+            <div id="arch-panel-4" role="tabpanel" aria-labelledby="arch-tab-4" hidden="until-found">
+              <div class="arch-detail-grid">
+                <div>
+                  <h3 class="arch-detail-title">Hashable-tuple grouping &amp; stable 20-hex Action IDs</h3>
+                  <p class="arch-detail-copy">
+                    Findings merge into a single proposed change only when they share the exact remediation
+                    surface, package target, and verified change owner (such as <code>workers/shared-build</code>
+                    or a verified SLSA base-image layer prefix).
+                  </p>
+                  <ul class="hardening-list">
+                    <li>Groups via hashable Python tuples before serializing canonical JSON + SHA-256 once per action group (−39.4% CPU on 20k findings).</li>
+                    <li>Keeps distinct manifest paths (<code>/app/requirements.txt</code> vs. <code>/plugins/requirements.txt</code>) separate even on the same container.</li>
+                    <li>Tracks distinct scanner findings separately from proposed change counts so multi-package CVEs are never double-counted.</li>
+                  </ul>
+                </div>
+                <div class="cmd-box" style="margin-top: 0;">
+                  <div class="cmd-head"><span>Deterministic Action Receipt</span></div>
+                  <pre class="cmd-pre"><code>Action ID: d4e0c171dc05e71acf09
+Type:      PATCH | MITIGATE | VERIFY_FIX
+Slots:     @dataclass(slots=True) models</code></pre>
+                </div>
+              </div>
+            </div>
+
+            <div id="arch-panel-5" role="tabpanel" aria-labelledby="arch-tab-5" hidden="until-found">
+              <div class="arch-detail-grid">
+                <div>
+                  <h3 class="arch-detail-title">Atomic 0600 outputs, SQLite ledgers, and 2xx-only ticket transport</h3>
+                  <p class="arch-detail-copy">
+                    Private briefs, owner Markdown, CSVs, and SQLite ticket-observation ledgers refuse symlinks
+                    and write under <code>umask(0o077)</code> (`0600`). External ticket delivery never runs unless
+                    an operator supplies a matching cryptographic plan approval digest.
+                  </p>
+                  <ul class="hardening-list">
+                    <li><code>atomic_output()</code> rejects symlink targets and non-regular destinations before atomic rename.</li>
+                    <li>Held urgent (<code>P0</code>/<code>P1</code>) routes fail closed with <code>exit 2</code> during grouped ticket planning.</li>
+                    <li>Optional Jira Cloud and GitHub transports pass <code>--noproxy "*"</code> and verify HTTP <code>2xx</code> status codes so <code>3xx</code> redirects are never recorded as ticket receipts.</li>
+                  </ul>
+                </div>
+                <div class="cmd-box" style="margin-top: 0;">
+                  <div class="cmd-head"><span>contrib/tickets/providers/api.py</span></div>
+                  <pre class="cmd-pre"><code># curl --silent --show-error --noproxy "*"
+#      --write-out "\n%{http_code}"
+# Accepts 200..299 only; 3xx redirects rejected
+# SQLite ledgers &amp; locks created mode 0600</code></pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         04 · OPERATOR CLI RECIPE BUILDER & DOCUMENTATION HUB
+         ==================================================================== -->
+    <section id="operator-hub" class="section-block" style="border-bottom: 0;">
+      <div class="shell">
+        <p class="section-eyebrow">04 · Operator Quickstart &amp; Reference Hub</p>
+        <h2 class="section-title">Ready-to-run offline recipes &amp; complete documentation index</h2>
+        <p class="section-lead">
+          Every recipe below works identically from an installed wheel (<code>patch-raccoon</code>) or a clean
+          source checkout using the bundled synthetic fixtures under <code>examples/</code>.
+        </p>
+
+        <div class="builder-grid">
+          <div class="recipe-menu" role="group" aria-label="Select CLI workflow recipe">
+            <button class="recipe-btn" type="button" data-recipe="demo" aria-pressed="true">
+              <span class="recipe-btn-title">1. Five-Second Offline Demo</span>
+              <span class="recipe-btn-sub">patch-raccoon demo</span>
+            </button>
+            <button class="recipe-btn" type="button" data-recipe="local" aria-pressed="false">
+              <span class="recipe-btn-title">2. Rank Local Trivy / Inspector File</span>
+              <span class="recipe-btn-sub">patch-raccoon local · rank --output</span>
+            </button>
+            <button class="recipe-btn" type="button" data-recipe="oci" aria-pressed="false">
+              <span class="recipe-btn-title">3. Multi-Arch OCI Digest Resolution</span>
+              <span class="recipe-btn-sub">--workloads · --digest-map</span>
+            </button>
+            <button class="recipe-btn" type="button" data-recipe="handoff" aria-pressed="false">
+              <span class="recipe-btn-title">4. Scoped Team Handoff &amp; Routing</span>
+              <span class="recipe-btn-sub">route · --handoff-owner shop</span>
+            </button>
+            <button class="recipe-btn" type="button" data-recipe="weekly" aria-pressed="false">
+              <span class="recipe-btn-title">5. Saved Setup &amp; Weekly Pilot</span>
+              <span class="recipe-btn-sub">connect --save · run pilot</span>
+            </button>
+          </div>
+
+          <div class="recipe-card">
+            <h3 id="recipe-title" class="recipe-card-title">Zero-Account Offline Demo (5 Seconds)</h3>
+            <p id="recipe-desc" class="recipe-card-desc">
+              Runs the bundled 27-finding synthetic fixture in-memory with zero network calls, zero credentials, and zero third-party packages.
+            </p>
+            <div class="cmd-box">
+              <div class="cmd-head">
+                <span>POSIX Shell</span>
+                <button
+                  id="recipe-copy-btn"
+                  class="copy-btn"
+                  type="button"
+                  data-copy="python3 -m venv .venv && . .venv/bin/activate&#10;python -m pip install .&#10;patch-raccoon demo"
+                >Copy</button>
+              </div>
+              <pre class="cmd-pre"><code id="recipe-code">python3 -m venv .venv &amp;&amp; . .venv/bin/activate
+python -m pip install .
+patch-raccoon demo</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <!-- Direct Documentation Reference Matrix -->
+        <div class="docs-matrix" aria-label="Operator documentation guides">
+          <a class="doc-card" href="README.md">
+            <div>
+              <span class="doc-card-tag">Core Guide</span>
+              <h3 class="doc-card-title">End-to-End CLI Walkthrough</h3>
+              <p class="doc-card-desc">Step-by-step operator progression from your first local scan export to a verified owner handoff.</p>
+            </div>
+            <span class="doc-card-path"><span>docs/README.md</span><span>→</span></span>
+          </a>
+
+          <a class="doc-card" href="inputs.md">
+            <div>
+              <span class="doc-card-tag">Schemas &amp; Wheel Build</span>
+              <h3 class="doc-card-title">Input Contract &amp; Offline Install</h3>
+              <p class="doc-card-desc">Inspector, Trivy, portable JSON, CISA KEV, daily EPSS schemas, and air-gapped wheel installation.</p>
+            </div>
+            <span class="doc-card-path"><span>docs/inputs.md</span><span>→</span></span>
+          </a>
+
+          <a class="doc-card" href="outputs.md">
+            <div>
+              <span class="doc-card-tag">Reports &amp; Receipts</span>
+              <h3 class="doc-card-title">Output Formats &amp; Reading Guide</h3>
+              <p class="doc-card-desc">How to read 0600 briefs, action JSON, scoped owner Markdown/CSV, and allowlisted metrics-jsonl.</p>
+            </div>
+            <span class="doc-card-path"><span>docs/outputs.md</span><span>→</span></span>
+          </a>
+
+          <a class="doc-card" href="installed-dependencies.md">
+            <div>
+              <span class="doc-card-tag">Graphs &amp; SLSA</span>
+              <h3 class="doc-card-title">Dependencies &amp; Base Lineage</h3>
+              <p class="doc-card-desc">Tracing transitive introducers, bundled binary copies, and verified SLSA base-image DiffID prefixes.</p>
+            </div>
+            <span class="doc-card-path"><span>docs/installed-dependencies.md</span><span>→</span></span>
+          </a>
+
+          <a class="doc-card" href="weekly-run.md">
+            <div>
+              <span class="doc-card-tag">Repeatable Ops</span>
+              <h3 class="doc-card-title">Guided Weekly Pilot &amp; Receipts</h3>
+              <p class="doc-card-desc">Run repeatable weekly previews under one timestamp, track freshness gaps, and verify SHA-256 receipts.</p>
+            </div>
+            <span class="doc-card-path"><span>docs/weekly-run.md</span><span>→</span></span>
+          </a>
+
+          <a class="doc-card" href="../SECURITY.md">
+            <div>
+              <span class="doc-card-tag">Trust Boundary</span>
+              <h3 class="doc-card-title">Security &amp; Hardening Guarantees</h3>
+              <p class="doc-card-desc">Nonblocking FD checks, symlink refusal, 0600 SQLite ledgers, AWS endpoint scrubbing, and 2xx ticket gates.</p>
+            </div>
+            <span class="doc-card-path"><span>SECURITY.md</span><span>→</span></span>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="shell footer-grid">
+      <div>
+        <strong>Patch Raccoon</strong> · Offline diagnostics and remediation queues for package vulnerability reports.
+        All walkthrough identifiers are synthetic and run locally without cloud credentials.
+      </div>
+      <nav class="footer-links" aria-label="Footer documentation links">
+        <a href="../README.md">Repository</a>
+        <a href="setup.md">Setup &amp; IAM</a>
+        <a href="workload-inventory.md">Workload Inventory</a>
+        <a href="ticket-planning.md">Ticket Planning</a>
+        <a href="ticket-delivery.md">Ticket Delivery</a>
+        <a href="../SECURITY.md">Security</a>
+      </nav>
+    </div>
+  </footer>
+
+  <!-- Native Top-Layer Lightbox Dialog for Full-Resolution Technical Plates -->
+  <dialog id="plate-lightbox" class="plate-dialog" aria-labelledby="lightbox-title">
+    <div class="dialog-head">
+      <span id="lightbox-title">Technical Plate</span>
+      <button id="lightbox-close" class="expand-plate-btn" type="button">Close ✕</button>
+    </div>
+    <figure class="dialog-body">
+      <img id="lightbox-img" src="assets/triage-hero-layers.webp" width="1280" height="720" alt="Full-resolution technical plate">
+      <figcaption id="lightbox-caption" class="dialog-caption"></figcaption>
+    </figure>
+  </dialog>
+</body>
+</html>

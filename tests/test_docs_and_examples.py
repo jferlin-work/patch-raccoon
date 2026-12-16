@@ -80,12 +80,20 @@ class DocsAndExamplesTests(unittest.TestCase):
                     )
 
     def test_offline_parallax_walkthrough_has_no_external_cdns_and_all_local_assets_exist(self):
+        self.assertTrue((ROOT / "docs" / ".nojekyll").is_file(), "docs/.nojekyll must exist for GitHub Pages")
         walkthrough = ROOT / "docs" / "walkthrough.html"
+        index_page = ROOT / "docs" / "index.html"
         self.assertTrue(walkthrough.is_file(), "docs/walkthrough.html must exist")
+        self.assertTrue(index_page.is_file(), "docs/index.html must exist")
         html = walkthrough.read_text(encoding="utf-8")
+        self.assertEqual(html, index_page.read_text(encoding="utf-8"), "docs/index.html and docs/walkthrough.html must stay in sync")
         # Ensure zero external script, stylesheet, image, or font requests for offline air-gapped viewing.
         external_assets = re.findall(r'(?:src|href)\s*=\s*["\'](https?://[^"\']+)["\']', html, flags=re.I)
         self.assertEqual(external_assets, [], f"walkthrough.html must remain 100% offline, found: {external_assets}")
+        for asset_rel in ("assets/site.css", "assets/site.js"):
+            asset_path = (walkthrough.parent / asset_rel).resolve()
+            self.assertTrue(asset_path.is_file(), f"Missing local asset {asset_rel}")
+            self.assertGreater(asset_path.stat().st_size, 512)
         local_imgs = re.findall(r'<img[^>]+src=["\']([^"\']+)["\']', html, flags=re.I)
         self.assertGreaterEqual(len(local_imgs), 4)
         for img_rel in local_imgs:
