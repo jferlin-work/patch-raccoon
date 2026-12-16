@@ -3,7 +3,6 @@
 import json
 import re
 from collections import Counter, defaultdict
-from dataclasses import asdict
 
 from ..ecr import registry_host
 from ..inventory import scoped_image
@@ -13,7 +12,10 @@ from ..triage import P0, P2, REVIEW_SEVERITIES, p2_action_reasons
 def terminal(value, limit=72):
     if value is None:
         return "unknown"
-    return json.dumps(str(value)[:limit], ensure_ascii=True)[1:-1]
+    text = (value if isinstance(value, str) else str(value))[:limit]
+    if text.isascii() and text.isprintable() and '"' not in text and "\\" not in text:
+        return text
+    return json.dumps(text, ensure_ascii=True)[1:-1]
 
 
 def protected_findings(report, groups):
@@ -22,7 +24,7 @@ def protected_findings(report, groups):
     for row in report["ecr_image_evidence"]["diagnostics"]:
         if row["code"] != "known_exploited_on_protected_ecr_image":
             continue
-        asset = asset_key(asdict(scoped_image(row, row["repository"], row["digest"])))
+        asset = asset_key(scoped_image(row, row["repository"], row["digest"]).to_dict())
         for finding in row["findings"]:
             matches[asset, finding["finding_ref"]].add(finding["cve"])
     by_action = defaultdict(set)
@@ -74,8 +76,8 @@ SCOPE_GAPS = {
 
 
 def scoped_assets(group):
-    refs = {tuple(row["asset"][key] for key in ASSET_FIELDS) for row in group["evidence"]}
-    return [dict(zip(ASSET_FIELDS, values)) for values in sorted(refs)]
+    refs = {asset_key(row["asset"]) for row in group["evidence"]}
+    return [dict(zip(ASSET_FIELDS, values, strict=True)) for values in sorted(refs)]
 
 
 IMAGE_DIGEST = re.compile(r"(?:([^@]+)@)?(sha256:[0-9a-f]{64})\Z", re.IGNORECASE)
@@ -100,13 +102,18 @@ def asset_location(asset):
 
 
 def asset_key(asset):
-    return tuple(asset[field] for field in ASSET_FIELDS)
+    return (asset["kind"], asset["id"], asset["account"], asset["region"])
 
 
 def asset_locations(groups):
     """Short labels are for reading, not identity; number any exact scopes that look alike."""
-    assets = {asset_key(row["asset"]): asset_location(row["asset"])
-              for group in groups for row in group["evidence"]}
+    assets = {}
+    for group in groups:
+        for row in group["evidence"]:
+            asset = row["asset"]
+            key = asset_key(asset)
+            if key not in assets:
+                assets[key] = asset_location(asset)
     totals = Counter(assets.values())
     used = Counter()
     for key in sorted(assets):

@@ -137,8 +137,10 @@ class WeeklyTests(unittest.TestCase):
             result = self.cli("run", *bootstrap, "--capture", str(self.guided_findings(age)),
                               "--guided-inputs", str(bundle))
             run = self.root / result["output"]
-            read = lambda name: json.loads((run / name).read_bytes())
-            queue, routing, review = map(read, ("queue.json", "routing.json", "pilot-review.json"))
+            queue, routing, review = (
+                json.loads((run / name).read_bytes())
+                for name in ("queue.json", "routing.json", "pilot-review.json")
+            )
             self.assertEqual(queue["policy"]["as_of"], routing["as_of"])
             self.assertEqual(routing["as_of"], review["as_of"])
             self.assertEqual(review["findings_on_observed_running_images"], 2)

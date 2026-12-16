@@ -71,11 +71,11 @@ class IssueAPI:
             if (not stat.S_ISREG(info.st_mode) or (os.name == "posix" and
                     (info.st_uid != os.geteuid() or info.st_mode & 0o077))):
                 raise DeliveryError("Use an owner-private, site-specific curl credential file.")
-            argv = ["curl", "--disable", "--netrc-file", str(credential), "--silent", "--fail", "--no-location", "--max-time", "20",
+            argv = ["curl", "--disable", "--noproxy", "*", "--netrc-file", str(credential),
+                    "--silent", "--fail", "--no-location", "--max-time", "20",
                     "--proto", "=https", "--request", method, "--header", "Accept: application/json",
+                    "--write-out", "\n%{http_code}",
                     f"https://{self.dest['site']}/rest/api/3/{path}"]
-            if self.grouped:
-                argv.extend(["--noproxy", "*", "--write-out", "\n%{http_code}"])
             if payload is not None:
                 argv.extend(["--header", "Content-Type: application/json", "--data-binary", "@-"])
         else:
@@ -92,7 +92,7 @@ class IssueAPI:
             if len(proc.stdout) > 4 * 1024 * 1024:
                 raise DeliveryError("Provider response exceeded the issue response limit.")
             raw = proc.stdout
-            if self.kind == "jira" and not self.jira_local and self.grouped:
+            if self.kind == "jira" and not self.jira_local:
                 raw, _, status = raw.rpartition(b"\n")
                 if not re.fullmatch(rb"2[0-9]{2}", status):
                     raise DeliveryError("Unexpected Jira status; redirects are not followed.")
@@ -110,7 +110,7 @@ class IssueAPI:
             # A named project can still allow anonymous browsing. Establish that this route denies it.
             try:
                 probe = subprocess.run(
-                    ["curl", "--disable", *(["--noproxy", "*"] if self.grouped else []),
+                    ["curl", "--disable", "--noproxy", "*",
                      "--silent", "--no-location", "--max-time", "20", "--proto", "=https",
                      "--output", os.devnull, "--write-out", "%{http_code}",
                      f"https://{self.dest['site']}/rest/api/3/project/{self.dest['key']}"],
@@ -129,7 +129,7 @@ class IssueAPI:
         else:
             try:
                 probe = subprocess.run(
-                    ["curl", "--disable", *(["--noproxy", "*"] if self.grouped else []),
+                    ["curl", "--disable", "--noproxy", "*",
                      "--silent", "--no-location", "--max-time", "20", "--proto", "=https",
                      "--header", "Accept: application/json", "--write-out", "\n%{http_code}",
                      f"https://{host}/rest/api/2/serverInfo"],

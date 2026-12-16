@@ -31,7 +31,8 @@ include-package-data = false
 [tool.setuptools.package-data]
 "patchqueue.examples" = [
     "as-of.txt", "coverage.json", "epss.csv", "inspector.json", "kev.json",
-    "portable.json", "trivy-dependencies.json", "trivy.json", "workloads.json",
+    "portable.json", "review-demos/*.json", "setups/*.json",
+    "trivy-dependencies.json", "trivy.json", "workloads.json",
 ]
 
 [tool.setuptools.dynamic]

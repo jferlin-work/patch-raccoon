@@ -5,12 +5,11 @@ import argparse
 from contextlib import redirect_stderr
 import os
 from pathlib import Path
-import re
 
 from .collect_inspector import CollectionError, collect_selected
 from .private_files import staged_run
-from patchqueue.__main__ import main as rank
-from patchqueue.inputs import AWS_REGION, InputError
+from patchqueue.__main__ import error_detail, main as rank
+from patchqueue.inputs import ACCOUNT_ID, AWS_REGION, InputError
 
 
 def write_brief(source, output, workloads):
@@ -68,7 +67,7 @@ def main(argv=None, *, prog=None):
             return 0
         if not (args.profile and args.profile.strip() and not args.profile.startswith("-")
                 and AWS_REGION.fullmatch(args.region or "")
-                and re.fullmatch(r"[0-9]{12}", args.account or "")):
+                and ACCOUNT_ID.fullmatch(args.account or "")):
             aws.error("--run requires an explicit --profile, --region and one 12-digit --account")
         if args.expect_total is None or args.expect_total < 0:
             aws.error("--run requires --expect-total from an independent count for the same scope (zero is valid)")
@@ -93,10 +92,10 @@ def main(argv=None, *, prog=None):
             if rc:
                 raise InputError("Could not finish the report.")
     except CollectionError as exc:
-        print(f"Collection failed. {exc}", file=sys.stderr)
+        print(f"Collection failed. {error_detail(exc)}", file=sys.stderr)
         return 2
     except InputError as exc:
-        print(exc, file=sys.stderr)
+        print(error_detail(exc), file=sys.stderr)
         return 2
     except OSError:
         print("Could not write the private run. Check local directory permissions and free space.", file=sys.stderr)

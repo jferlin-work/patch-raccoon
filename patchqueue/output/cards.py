@@ -113,9 +113,10 @@ def patch_card_key(group, history_state):
     copies = set()
     workloads = set()
     for row in group["evidence"]:
+        if row["evidence_kind"] != "os_database" and not (row["scanner"] == "inspector" and row["manager"] == "OS"):
+            return separate
         copy = image_copy(row)
-        if not copy or (row["evidence_kind"] != "os_database"
-                        and not (row["scanner"] == "inspector" and row["manager"] == "OS")):
+        if not copy:
             return separate
         copies.add((asset_key(row["asset"]), copy))
         workloads.add((row["workload"], row["owner"], row["change_target"], row.get("image_identity_basis")))

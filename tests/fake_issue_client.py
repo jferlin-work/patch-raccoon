@@ -28,11 +28,11 @@ if client == "curl":
         sys.exit(0)
     assert url.startswith("https://example.atlassian.net/rest/api/3/")
     path = url.split("/rest/api/3/")[1]
-    if "--write-out" in args:
-        assert "--netrc-file" not in args and args[0] == "--disable" and "--no-location" in args
+    if "--write-out" in args and "--netrc-file" not in args:
+        assert args[0] == "--disable" and "--noproxy" in args and "--no-location" in args
         sys.stdout.write("200" if fault == "curl-public" else "404")
         sys.exit(0)
-    assert args[0] == "--disable" and "--netrc-file" in args and "--no-location" in args
+    assert args[0] == "--disable" and "--noproxy" in args and "--netrc-file" in args and "--no-location" in args
     assert Path(args[args.index("--netrc-file")+1]).name == "example.atlassian.net.netrc"
     method = args[args.index("--request")+1]
 else:
@@ -88,7 +88,7 @@ elif path == issue_path + notes and method == "POST":
     cid = str(len(state["comments"])+1)
     result = {"id":cid,"body":payload["body"]}
     state["comments"][cid] = result
-elif method == "GET" and (path.startswith(issue_path + notes + "/") or path.startswith("repos/sample-org/review/issues/comments/")):
+elif method == "GET" and path.startswith((issue_path + notes + "/", "repos/sample-org/review/issues/comments/")):
     result = dict(state["comments"][path.rsplit("/", 1)[1]], issue_url="https://api.github.com/"+issue_path)
 else:
     sys.exit("unexpected API operation")
@@ -97,3 +97,5 @@ if method == "POST":
     if fault == client+"-lost":
         sys.exit("simulated lost receipt")
 print(json.dumps(result))
+if client == "curl" and "--write-out" in args:
+    sys.stdout.write("200")

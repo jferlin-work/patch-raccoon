@@ -1,0 +1,360 @@
+"""Synthetic counterexample tests for security hardening, optimizations, and packaging."""
+
+from contextlib import chdir, redirect_stderr
+from datetime import UTC, datetime
+from hashlib import sha256
+import io
+import json
+import os
+from pathlib import Path
+from subprocess import CompletedProcess
+import tempfile
+import tomllib
+import unittest
+from unittest.mock import MagicMock, patch
+
+from contrib import collect_inspector, collect_resource_tags, starter
+from contrib.cli import main as ops_main
+from contrib.fleet_rollup import context_scopes
+from contrib.tickets.observations import digest, ledger, pin_enterprise_locator, pin_github_locator
+from contrib.tickets.providers.api import DeliveryError, IssueAPI
+from patchqueue import Policy, diagnose
+from patchqueue.__main__ import atomic_output, main as cli_main
+from patchqueue.inputs import EC2, ECR, InputError, unique_keys
+from patchqueue.output import render, terminal
+from patchqueue.triage import group_key
+
+ROOT = Path(__file__).resolve().parent.parent
+AS_OF = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+ACCOUNT = "111111111111"
+DIGEST_A = "sha256:" + "a" * 64
+
+
+def synthetic_inspector_finding(index, *, kind, region="us-east-1", advisory="CVE-2026-4242"):
+    if kind == ECR:
+        resource = {
+            "type": ECR,
+            "id": DIGEST_A,
+            "region": region,
+            "details": {"awsEcrContainerImage": {
+                "registry": ACCOUNT,
+                "repositoryName": "sample/service",
+                "imageHash": DIGEST_A,
+                "architecture": "amd64",
+            }},
+        }
+    else:
+        resource = {
+            "type": EC2,
+            "id": "i-0123456789abcdef0",
+            "region": region,
+            "details": {"awsEc2Instance": {"imageId": "ami-0123456789abcdef0"}},
+        }
+    return {
+        "findingArn": f"arn:aws:inspector2:{region}:{ACCOUNT}:finding/{index:032x}",
+        "awsAccountId": ACCOUNT,
+        "status": "ACTIVE",
+        "type": "PACKAGE_VULNERABILITY",
+        "severity": "CRITICAL",
+        "inspectorScore": 9.1,
+        "firstObservedAt": "2026-03-01T00:00:00Z",
+        "updatedAt": "2026-03-10T11:00:00Z",
+        "fixAvailable": "YES",
+        "resources": [resource],
+        "packageVulnerabilityDetails": {
+            "vulnerabilityId": advisory,
+            "vulnerablePackages": [{
+                "name": "openssl",
+                "version": "3.0.13-1",
+                "fixedInVersion": "3.0.14-1",
+                "packageManager": "OS",
+                "arch": "x86_64",
+                "filePath": "/var/lib/dpkg/status",
+            }],
+        },
+    }
+
+
+class SecurityAndCleanupTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "POSIX FIFO check")
+    def test_fifo_inputs_fail_immediately_without_blocking(self):
+        fifo = self.root / "pipe.json"
+        os.mkfifo(fifo)
+        epss_fifo = self.root / "pipe.csv"
+        os.mkfifo(epss_fifo)
+        epss_gz_fifo = self.root / "pipe.csv.gz"
+        os.mkfifo(epss_gz_fifo)
+        valid_findings = self.root / "findings.json"
+        valid_findings.write_text(json.dumps({"findings": []}), encoding="utf-8")
+
+        with self.assertRaisesRegex(InputError, "regular file"):
+            diagnose([fifo], policy=Policy(as_of=AS_OF))
+        with self.assertRaisesRegex(InputError, "regular file"):
+            diagnose([valid_findings], epss=epss_fifo, policy=Policy(as_of=AS_OF))
+        with self.assertRaisesRegex(InputError, "regular file"):
+            diagnose([valid_findings], epss=epss_gz_fifo, policy=Policy(as_of=AS_OF))
+
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as result:
+            cli_main(["--findings", str(fifo), "--as-of", AS_OF.isoformat()])
+        self.assertEqual(result.exception.code, 2)
+        self.assertIn("regular file", err.getvalue())
+
+    def test_atomic_output_refuses_symlinks_and_directories(self):
+        findings = self.root / "findings.json"
+        findings.write_text(json.dumps({"findings": []}), encoding="utf-8")
+        report = diagnose([findings], policy=Policy(as_of=AS_OF))
+
+        protected = self.root / "protected.json"
+        protected.write_text('{"sentinel": true}\n', encoding="utf-8")
+        link = self.root / "link-out.json"
+        link.symlink_to(protected)
+        dangling = self.root / "dangling-out.json"
+        dangling.symlink_to(self.root / "nonexistent.json")
+        directory = self.root / "dir-out"
+        directory.mkdir()
+
+        for bad_target in (link, dangling, directory):
+            with self.subTest(target=bad_target.name):
+                with self.assertRaisesRegex(InputError, "regular file path"):
+                    atomic_output(bad_target, report, "json")
+                err = io.StringIO()
+                with redirect_stderr(err), self.assertRaises(SystemExit) as result:
+                    ops_main(["rank", "--findings", str(findings), "--as-of", AS_OF.isoformat(),
+                              "--output", str(bad_target)])
+                self.assertEqual(result.exception.code, 2)
+        self.assertEqual(protected.read_text(encoding="utf-8"), '{"sentinel": true}\n')
+
+    def test_aws_collectors_scrub_endpoint_url_overrides(self):
+        injected = {
+            "AWS_ENDPOINT_URL": "https://redirect.invalid",
+            "AWS_ENDPOINT_URL_INSPECTOR2": "https://redirect-inspector.invalid",
+            "AWS_ENDPOINT_URL_STS": "https://redirect-sts.invalid",
+            "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "false",
+        }
+        with patch.dict(os.environ, injected, clear=False):
+            env = collect_inspector.aws_cli_env()
+            self.assertEqual(env["AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"], "true")
+            self.assertNotIn("AWS_ENDPOINT_URL", env)
+            self.assertFalse(any(key.startswith("AWS_ENDPOINT_URL_") for key in env))
+
+            seen_envs = []
+
+            def fake_inspector_run(_cmd, *, stdout=None, env=None, **_kwargs):
+                seen_envs.append(dict(env))
+                if stdout is not None and hasattr(stdout, "write"):
+                    stdout.write(b'{"findings": []}')
+                return CompletedProcess([], 0)
+
+            with patch.object(collect_inspector.subprocess, "run", side_effect=fake_inspector_run):
+                collect_inspector.require_sso_profile("readonly-sso")
+                collect_inspector.collect(self.root / "capture", "us-east-1", {}, 0, profile="readonly-sso")
+            self.assertEqual(len(seen_envs), 2)
+            for call_env in seen_envs:
+                self.assertEqual(call_env["AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"], "true")
+                self.assertNotIn("AWS_ENDPOINT_URL", call_env)
+
+            tag_envs = []
+
+            def fake_tag_run(cmd, *, stdout, env=None, **_kwargs):
+                tag_envs.append(dict(env))
+                if "get-caller-identity" in cmd:
+                    stdout.write(json.dumps({
+                        "Account": ACCOUNT,
+                        "Arn": f"arn:aws:sts::{ACCOUNT}:assumed-role/reader/session",
+                    }).encode("utf-8"))
+                else:
+                    stdout.write(b'{"tags": []}')
+
+            scope = {
+                "schema": "patch-raccoon/aws-tag-scope/v1",
+                "account": ACCOUNT,
+                "region": "us-east-1",
+                "tag_keys": ["Owner"],
+                "resources": [{"kind": "AWS_ECR_REPOSITORY", "id": "sample/service"}],
+            }
+            self.root.chmod(0o700)
+            self.assertTrue(collect_resource_tags.collect(
+                self.root / "tags", "readonly-sso", scope, runner=fake_tag_run,
+            ))
+            for call_env in tag_envs:
+                self.assertEqual(call_env["AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"], "true")
+                self.assertNotIn("AWS_ENDPOINT_URL", call_env)
+
+    def test_ungrouped_jira_cloud_rejects_redirect_body_and_bypasses_proxies(self):
+        jira = {
+            "type": "jira", "site": "example.atlassian.net", "key": "DEMO",
+            "issue_type_id": "10001", "security_level_id": "10002",
+        }
+        credential = self.root / "example.atlassian.net.netrc"
+        credential.touch(mode=0o600)
+        api = IssueAPI(jira, grouped=False)
+        with patch.dict(os.environ, {"PATCH_RACCOON_JIRA_NETRC_DIR": str(self.root)}), \
+                patch("contrib.tickets.providers.api.subprocess.run",
+                      return_value=CompletedProcess([], 0, b'{"key":"DEMO-1"}\n302')) as run:
+            with self.assertRaisesRegex(DeliveryError, "redirects are not followed"):
+                api.request("GET", "issue/DEMO-1")
+            argv = run.call_args.args[0]
+            self.assertIn("--noproxy", argv)
+            self.assertEqual(argv[argv.index("--noproxy") + 1], "*")
+            self.assertIn("--no-location", argv)
+
+        with patch("contrib.tickets.providers.api.subprocess.run",
+                   return_value=CompletedProcess([], 0, b"404")) as probe:
+            api.jira_visibility()
+            self.assertIn("--noproxy", probe.call_args.args[0])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file mode and symlink checks")
+    def test_ticket_state_creates_owner_only_sqlite_files_and_refuses_symlinks(self):
+        dest = {"type": "github", "repo": "sample-org/review"}
+        gitlab_dest = {"type": "gitlab", "repo": "sample-group/review"}
+        with chdir(self.root):
+            previous_mask = os.umask(0o022)
+            try:
+                with ledger(dest):
+                    pass
+                gh_api = MagicMock(dest=dest, project_id="101")
+                pin_github_locator(gh_api)
+                gl_api = MagicMock(dest=gitlab_dest, project_id="202")
+                pin_enterprise_locator(gl_api)
+            finally:
+                os.umask(previous_mask)
+
+            state_dir = self.root / "private" / "ticket-state"
+            sqlite_files = list(state_dir.iterdir())
+            self.assertGreaterEqual(len(sqlite_files), 4)
+            for file_path in sqlite_files:
+                self.assertEqual(file_path.stat().st_mode & 0o077, 0, file_path.name)
+
+            outside = self.root / "outside.txt"
+            outside.write_text("do-not-touch\n", encoding="utf-8")
+            other_dest = {"type": "github", "repo": "sample-org/other"}
+            stem = digest("github:sample-org/other")
+            (state_dir / (stem + ".sqlite3")).symlink_to(outside)
+            with self.assertRaises(DeliveryError):
+                with ledger(other_dest):
+                    pass
+            self.assertEqual(outside.read_text(encoding="utf-8"), "do-not-touch\n")
+
+    def test_starter_sanitizes_control_characters_and_terminal_matches_json_escaping(self):
+        for sample in (
+            "openssl",
+            "us-east-1 / sample/service@sha256:aaaaaaaaaaaa",
+            'quote"and\\slash',
+            "control\x1b[31m\r\ntext",
+            "unicode-pkg-\u2603",
+            None,
+        ):
+            for limit in (72, 12, None):
+                expected = "unknown" if sample is None else json.dumps(str(sample)[:limit], ensure_ascii=True)[1:-1]
+                self.assertEqual(terminal(sample, limit=limit), expected)
+
+        findings = self.root / "findings.json"
+        findings.write_text("{}", encoding="utf-8")
+        err = io.StringIO()
+        with chdir(self.root), patch.object(
+            starter, "write_brief", side_effect=InputError("bad\x1b[31m\ninput"),
+        ), redirect_stderr(err):
+            self.assertEqual(starter.main(["local", str(findings)]), 2)
+        self.assertNotIn("\x1b", err.getvalue())
+        self.assertEqual(len(err.getvalue().strip().splitlines()), 1)
+
+    def test_fleet_context_supports_sovereign_regions_and_cli_validates_output_parent(self):
+        workloads = self.root / "workloads.json"
+        raw = b'{"workloads":[]}\n'
+        workloads.write_bytes(raw)
+        valid_ctx = self.root / "context.json"
+        valid_ctx.write_text(json.dumps({
+            "format": "patch-raccoon/fleet-context/v1",
+            "scopes": [
+                {"account": ACCOUNT, "region": "eusc-de-east-1",
+                 "workloads": {"file": "workloads.json", "sha256": sha256(raw).hexdigest()}},
+                {"account": ACCOUNT, "region": "us-east-12"},
+            ],
+        }), encoding="utf-8")
+        parsed = context_scopes(valid_ctx)
+        self.assertIn((ACCOUNT, "eusc-de-east-1"), parsed)
+        self.assertIn((ACCOUNT, "us-east-12"), parsed)
+
+        invalid_ctx = self.root / "bad-context.json"
+        invalid_ctx.write_text(json.dumps({
+            "format": "patch-raccoon/fleet-context/v1",
+            "scopes": [{"account": ACCOUNT, "region": "us-e1ast-1"}],
+        }), encoding="utf-8")
+        with self.assertRaises(InputError):
+            context_scopes(invalid_ctx)
+
+        missing_out = self.root / "missing-dir" / "out.json"
+        for subcommand in ("index", "rollup"):
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc = ops_main(["fleet", subcommand, "--index", str(self.root / "none.json"),
+                               "--output", str(missing_out)])
+            self.assertEqual(rc, 2)
+
+    def test_unique_keys_and_ecr_ec2_parity_across_api_and_cli_and_example_packaging(self):
+        with self.assertRaisesRegex(InputError, "duplicate JSON key"):
+            unique_keys([("a", 1), ("b", 2), ("a", 3)])
+        self.assertEqual(unique_keys([("a", 1), ("b", 2)]), {"a": 1, "b": 2})
+
+        findings = self.root / "inspector.json"
+        findings.write_text(json.dumps({"findings": [
+            synthetic_inspector_finding(1, kind=ECR),
+            synthetic_inspector_finding(2, kind=EC2),
+        ]}), encoding="utf-8")
+        # EC2 has a stale workload observation; ECR has a missing workload observation.
+        workloads = self.root / "workloads.json"
+        workloads.write_text(json.dumps({"workloads": [{
+            "account": ACCOUNT,
+            "region": "us-east-1",
+            "resource_type": EC2,
+            "resource_id": "i-0123456789abcdef0",
+            "workload": "legacy-host",
+            "owner": "platform-team",
+            "deployed": True,
+            "environment": "prod",
+            "exposure": "public",
+            "criticality": "crown_jewel",
+            "observed_at": "2026-03-01T00:00:00Z",
+        }]}), encoding="utf-8")
+
+        api_report = diagnose([findings], workloads=workloads, policy=Policy(as_of=AS_OF))
+        self.assertEqual(len(api_report["queue"]), 2)
+        by_kind = {row["evidence"][0]["asset"]["kind"]: row for row in api_report["queue"]}
+        self.assertIn("context_missing", by_kind[ECR]["evidence"][0]["reasons"])
+        self.assertIn("context_stale", by_kind[EC2]["evidence"][0]["reasons"])
+        self.assertEqual(group_key(by_kind[ECR]["evidence"][0]),
+                         json.dumps(["local", ACCOUNT, "us-east-1", ECR, f"sample/service@{DIGEST_A}",
+                                     None, "/var/lib/dpkg/status", None, None,
+                                     "evidence_kind", "os_database", "PATCH", "OS", "x86_64",
+                                     "openssl", None, "3.0.13-1", None, "3.0.14-1"],
+                                    separators=(",", ":"), ensure_ascii=False))
+
+        cli_out = self.root / "cli-queue.json"
+        rc = ops_main(["rank", "--findings", str(findings), "--workloads", str(workloads),
+                       "--as-of", AS_OF.isoformat(), "--format", "json", "--output", str(cli_out)])
+        self.assertEqual(rc, 0)
+        cli_report = json.loads(cli_out.read_text(encoding="utf-8"))
+        self.assertEqual(cli_report, json.loads(json.dumps(api_report)))
+
+        buf = io.StringIO()
+        render(api_report, "brief", buf)
+        self.assertIn("openssl", buf.getvalue())
+
+        pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        patterns = pyproject["tool"]["setuptools"]["package-data"]["patchqueue.examples"]
+        examples_dir = ROOT / "examples"
+        matched = {path.relative_to(examples_dir).as_posix()
+                   for pattern in patterns for path in examples_dir.glob(pattern) if path.is_file()}
+        tracked = {path.relative_to(examples_dir).as_posix()
+                   for path in examples_dir.rglob("*") if path.is_file()}
+        self.assertEqual(matched, tracked)
+
+
+if __name__ == "__main__":
+    unittest.main()

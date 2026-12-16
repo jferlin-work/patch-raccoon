@@ -14,7 +14,7 @@ from patchqueue import Policy, diagnose
 from patchqueue.capture_index import verify_index
 from patchqueue.fleet import GROUPS, MAX_PROJECTED_ROWS, ProjectionLimit, report_projection, summarize_verified_index
 from patchqueue.pages import CaptureLimitError
-from patchqueue.inputs import InputError, MAX_JSON_BYTES, read_json, time
+from patchqueue.inputs import ACCOUNT_ID, AWS_REGION, InputError, MAX_JSON_BYTES, read_json, time
 
 CONTEXT = "patch-raccoon/fleet-context/v1"
 DIRECT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}[.]json\Z")
@@ -36,8 +36,8 @@ def context_scopes(path):
                 or entry.keys() - {"account", "region", "workloads", "digest_map", "team_by_owner"}):
             raise InputError("invalid fleet context scope")
         account, region = entry["account"], entry["region"]
-        if (not isinstance(account, str) or not re.fullmatch(r"[0-9]{12}", account)
-                or not isinstance(region, str) or not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]", region)
+        if (not isinstance(account, str) or not ACCOUNT_ID.fullmatch(account)
+                or not isinstance(region, str) or not AWS_REGION.fullmatch(region)
                 or (account, region) in output):
             raise InputError("invalid or repeated fleet context identity")
         teams = entry.get("team_by_owner", {})
@@ -132,8 +132,8 @@ def main(argv=None, *, prog=None):
     parser.add_argument("--max-age-hours", type=int, default=48)
     args = parser.parse_args(argv)
     try:
-        if os.path.lexists(args.output):
-            raise InputError("fleet report path already exists")
+        if os.path.lexists(args.output) or not args.output.parent.is_dir():
+            raise InputError("fleet report path already exists or parent directory is missing")
         as_of = time(args.as_of, "--as-of") if args.as_of else datetime.now(UTC)
         context = context_scopes(args.context)
         kev = None

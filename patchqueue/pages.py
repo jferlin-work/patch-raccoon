@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import stat
 
-from .inputs import MAX_JSON_BYTES, InputError, obj, reject_nonfinite, rows, string, time, unique_keys
+from .inputs import ACCOUNT_ID, MAX_JSON_BYTES, InputError, obj, reject_nonfinite, rows, string, time, unique_keys
 
 FORMAT = "patch-raccoon/inspector-pages/v1"
 HASH = re.compile(r"[0-9a-f]{64}")
@@ -18,7 +18,7 @@ class CaptureLimitError(InputError):
     """A scoped replay exceeded a configured processing budget."""
 
 
-@dataclass
+@dataclass(slots=True)
 class CaptureBudget:
     """Limits shared by an offline replay of one or more authorized captures."""
     bytes_left: int
@@ -44,7 +44,7 @@ def capture_json(path, checksum=None, *, budget=None):
     # Hash and parse the same bytes. On POSIX, refuse links and avoid blocking on a FIFO.
     if path.is_symlink() or not path.is_file():
         raise InputError(f"capture requires a regular file: {path.name}")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     limit = min(MAX_JSON_BYTES, budget.bytes_left) if budget is not None else MAX_JSON_BYTES
     with os.fdopen(os.open(path, flags), "rb") as stream:
         info = os.fstat(stream.fileno())
@@ -63,13 +63,15 @@ def capture_json(path, checksum=None, *, budget=None):
     if checksum is not None and sha256(raw).hexdigest() != checksum:
         raise InputError(f"capture page checksum mismatch: {path.name}")
     try:
-        return obj(json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_keys,
+        text = raw.decode("utf-8-sig")
+        del raw
+        return obj(json.loads(text, object_pairs_hook=unique_keys,
                               parse_constant=reject_nonfinite), path.name)
     except (ValueError, RecursionError) as exc:
         raise InputError(f"invalid JSON in capture: {path.name}") from exc
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Capture:
     directory: Path
     expect_total: int | None = None
@@ -154,7 +156,7 @@ class Capture:
                         or parts[3] != region or not parts[5].startswith("finding/")):
                     raise InputError(f"finding ARN outside capture region or service in {name}")
                 account = parts[4]
-                if not re.fullmatch(r"[0-9]{12}", account) or finding.get("awsAccountId", account) != account:
+                if not ACCOUNT_ID.fullmatch(account) or finding.get("awsAccountId", account) != account:
                     raise InputError(f"finding account disagrees with its ARN in {name}")
                 if allowed_accounts is not None and account not in allowed_accounts:
                     raise InputError(f"finding outside capture account filter in {name}")

@@ -1,25 +1,17 @@
 """Local evidence checks for a proposed comment. No transport or ledger writes."""
 
-from hashlib import sha256
-import json
 import re
 
 from patchqueue import Capture
 from patchqueue.history import STATUSES, validate_snapshot
-from patchqueue.inputs import InputError, rows, time
+from patchqueue.inputs import InputError, canonical_sha256, rows, time
 from .providers.api import IssueAPI, integer_id
 from .remediation import HASH, NOTE, corroborate, matches
 
 REVIEW = "patch-raccoon/ticket-review/v1"
 RECEIPTS = "patch-raccoon/ticket-receipts/v1"
 
-
-def fingerprint(value):
-    digest = sha256()
-    encoder = json.JSONEncoder(sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-    for part in encoder.iterencode(value):
-        digest.update(part.encode("utf-8"))
-    return digest.hexdigest()
+fingerprint = canonical_sha256
 
 
 def checked_snapshot(report, directory, manifest_sha256=None):

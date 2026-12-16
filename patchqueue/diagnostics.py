@@ -1,9 +1,8 @@
 """Explain common cases where a scanner's package location changes the next check."""
 
 from collections import Counter, defaultdict
-import re
 
-from .adapters import INSPECTOR_MANAGER_ALIASES, NODE_MANAGERS, PYTHON_MANAGERS, inspector_generic_executable
+from .adapters import INSPECTOR_MANAGER_ALIASES, NODE_MANAGERS, PYTHON_DIST_SEP, PYTHON_MANAGERS, inspector_generic_executable
 from .inputs import ECR
 
 BUNDLED_TOOL = "generic_executable_unverified"
@@ -81,7 +80,7 @@ def comparison_key(record):
     if record.source == "inspector":
         manager = INSPECTOR_MANAGER_ALIASES.get(manager, manager)
     if manager in PYTHON_MANAGERS or manager == "PYPI":
-        return record.source, record.asset, "python", re.sub(r"[-_.]+", "-", pkg.name).lower()
+        return record.source, record.asset, "python", PYTHON_DIST_SEP.sub("-", pkg.name).lower()
     if manager in NODE_MANAGERS:
         return record.source, record.asset, "node", pkg.name
     if manager:
@@ -113,15 +112,18 @@ def package_diagnostics(records):
             other = versions.get((comparison_key(record), opposite[pkg.evidence_kind]))
             if other and pkg.version not in other:
                 codes.append("declared_installed_versions_differ")
-        path = "/" + (pkg.path or "").replace("\\", "/").lstrip("/")
-        if ((pkg.manager or "").upper() in NODE_MANAGERS and pkg.evidence_kind == "installed"
-                and "/../" not in path and path.endswith("/node_modules/npm/node_modules/" + pkg.name + "/package.json")):
-            codes.append("dependency_bundled_in_npm")
+        if pkg.path and (pkg.manager or "").upper() in NODE_MANAGERS and pkg.evidence_kind == "installed":
+            path = "/" + pkg.path.replace("\\", "/").lstrip("/")
+            if "/../" not in path and path.endswith("/node_modules/npm/node_modules/" + pkg.name + "/package.json"):
+                codes.append("dependency_bundled_in_npm")
         if (record.source == "inspector" and record.asset.kind == ECR and pkg.manager == "OS"
                 and pkg.name in {"linux", "kernel", "kernel-core", "kernel-headers", "linux-libc-dev", "linux-headers"}):
             codes.append("image_kernel_package_scope")
-        observations.append(codes)
-        counts.update(codes)
+        if codes:
+            observations.append(codes)
+            counts.update(codes)
+        else:
+            observations.append(())
     summary = {code: {"package_observations": counts[code], "next_check": GUIDANCE[code]}
                for code in sorted(counts)}
     return observations, summary

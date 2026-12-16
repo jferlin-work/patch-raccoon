@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 from .adapters import SEVERITIES
-from .inputs import AWS_ARN, AWS_REGION, InputError, coverage_partition, obj, time
+from .inputs import ACCOUNT_ID, AWS_ARN, AWS_REGION, InputError, coverage_partition, obj, single_account_inspector_filters, time
 from .pages import HASH, Capture, CaptureBudget, CaptureLimitError, capture_json
 
 FORMAT = "patch-raccoon/inspector-capture-index/v1"
@@ -18,7 +18,7 @@ MAX_INDEX_BYTES = 256 * 1024
 MAX_PAGES = 10_000
 MAX_ROWS = 150_000
 MAX_CAPTURE_BYTES = 1024 * 1024 * 1024
-ACCOUNT = re.compile(r"[0-9]{12}")
+ACCOUNT = ACCOUNT_ID
 DIRECTORY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}")
 
 
@@ -30,7 +30,7 @@ class _CaptureTimeMismatch(InputError):
     pass
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Scope:
     account: str
     region: str
@@ -84,10 +84,7 @@ def _read_index(path):
     return scopes
 
 
-def _filters(account):
-    return {key: [{"comparison": "EQUALS", "value": value}] for key, value in (
-        ("awsAccountId", account), ("findingStatus", "ACTIVE"), ("findingType", "PACKAGE_VULNERABILITY"),
-    )}
+_filters = single_account_inspector_filters
 
 
 def _verify_scope(scope, root, as_of, cutoff, budget, project_scope):

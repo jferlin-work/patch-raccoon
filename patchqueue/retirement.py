@@ -1,9 +1,8 @@
 """Suggest private retirement reviews only for explicitly assessed ECR platform images."""
 
 from collections import defaultdict
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-import re
 
 from .ecr import REFERENCE, registry_host
 from .inputs import (
@@ -11,6 +10,7 @@ from .inputs import (
     resource_asset, rows, time,
 )
 from .inventory import scoped_image
+from .pages import HASH
 
 
 def repository_key(asset):
@@ -34,7 +34,7 @@ def workload_ecr_asset(asset):
     return Asset(account, region, ECR, f"{ref['repo']}@{ref['pin']}")
 
 
-@dataclass
+@dataclass(slots=True)
 class RetirementScope:
     workloads_sha256: str
     digest_map_sha256: str | None
@@ -55,11 +55,11 @@ class RetirementScope:
             hashes.append("digest_map_sha256")
         for key in hashes:
             value = doc.get(key)
-            if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+            if not isinstance(value, str) or not HASH.fullmatch(value):
                 raise InputError(f"retirement scope: {key} must be a lowercase SHA-256 hex digest")
-        for field in ("all_consumers_checked", "retention_checked"):
-            if type(doc.get(field)) is not bool:
-                raise InputError(f"retirement scope: {field} must be an explicit boolean")
+        for field_name in ("all_consumers_checked", "retention_checked"):
+            if type(doc.get(field_name)) is not bool:
+                raise InputError(f"retirement scope: {field_name} must be an explicit boolean")
         images = {scoped_image(row, row.get("repository"), row.get("platform_digest"))
                   for row in complete_rows(doc, "images", path)}
         return cls(doc["workloads_sha256"], doc.get("digest_map_sha256"),
@@ -147,8 +147,8 @@ class RetirementScope:
             if asset in self.usage:
                 blocked.add("inspector_usage_evidence")
             if blocked:
-                withheld.append({"asset": asdict(asset), "reasons": sorted(blocked)})
+                withheld.append({"asset": asset.to_dict(), "reasons": sorted(blocked)})
             else:
-                candidates.append({"action": "RETIRE_CANDIDATE", "asset": asdict(asset),
+                candidates.append({"action": "RETIRE_CANDIDATE", "asset": asset.to_dict(),
                                    "distinct_findings": len(findings[asset])})
         return {"observed_at": self.observed_at.isoformat(), "candidates": candidates, "withheld": withheld}

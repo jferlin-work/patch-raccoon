@@ -2,8 +2,10 @@
 
 import csv
 import gzip
+import io
 import json
 import math
+import os
 import re
 import stat
 from itertools import chain
@@ -11,35 +13,43 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
-from pathlib import Path
 
 EC2 = "AWS_EC2_INSTANCE"
 ECR = "AWS_ECR_CONTAINER_IMAGE"
 AWS_TYPES = {EC2, ECR}
 PORTABLE_TYPES = {"APPLICATION", "CONTAINER_IMAGE", "HOST", "FILESYSTEM"}
 ASSET_TYPES = AWS_TYPES | PORTABLE_TYPES
+SCOPED_ASSET_FIELDS = ("kind", "account", "region", "id")
 MAX_JSON_BYTES = 64 * 1024 * 1024
 MAX_EPSS_CHARS = 96 * 1024 * 1024
+ACCOUNT_ID = re.compile(r"[0-9]{12}", re.ASCII)
 CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}", re.ASCII)
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}", re.ASCII)
 AWS_REGION = re.compile(r"[a-z]{2,4}(?:-[a-z]+)+-[0-9]+", re.ASCII)
 AWS_ARN = re.compile(r"arn:(aws(?:-[a-z0-9-]+)?):([a-z0-9-]+):([a-z0-9-]+):([0-9]{12}):(.+)")
 ECS_FAMILY_REVISION = re.compile(r"[a-zA-Z0-9_-]{1,255}:[1-9][0-9]{0,9}")
+ECR_LOCATOR_DIGEST = re.compile(rf"(.+?)[/@:]({DIGEST.pattern})")
+ECR_LOCATOR_REPO = re.compile(r"[a-z0-9][a-z0-9._/-]*", re.ASCII)
+EPSS_SCORE_DATE = re.compile(r"(?:^|[,\s])score_date\s*:\s*(\d{4}-\d{2}-\d{2})")
+_CANONICAL_ENCODER = json.JSONEncoder(sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
 class InputError(ValueError):
     """Malformed or incomplete input snapshot."""
 
 
-@dataclass(frozen=True, order=True)
+@dataclass(frozen=True, order=True, slots=True)
 class Asset:
     account: str
     region: str
     kind: str
     id: str
 
+    def to_dict(self) -> dict[str, str]:
+        return {"account": self.account, "region": self.region, "kind": self.kind, "id": self.id}
 
-@dataclass(frozen=True)
+
+@dataclass(frozen=True, slots=True)
 class Workload:
     name: str
     owner: str | None
@@ -57,6 +67,23 @@ class Workload:
     task_definition_counts: tuple[tuple[str, int], ...] = ()
 
 
+def scoped_asset_key(asset):
+    return (asset["kind"], asset["account"], asset["region"], asset["id"])
+
+
+def canonical_sha256(value):
+    digest = sha256()
+    for chunk in _CANONICAL_ENCODER.iterencode(value):
+        digest.update(chunk.encode("utf-8"))
+    return digest.hexdigest()
+
+
+def single_account_inspector_filters(account):
+    return {key: [{"comparison": "EQUALS", "value": value}] for key, value in (
+        ("awsAccountId", account), ("findingStatus", "ACTIVE"), ("findingType", "PACKAGE_VULNERABILITY"),
+    )}
+
+
 def obj(value, label):
     if not isinstance(value, dict):
         raise InputError(f"{label}: expected an object")
@@ -71,9 +98,11 @@ def rows(value, label):
 
 
 def string(value, label):
-    if not isinstance(value, str) or not value.strip():
-        raise InputError(f"{label}: expected a nonempty string")
-    return value.strip()
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped:
+            return stripped
+    raise InputError(f"{label}: expected a nonempty string")
 
 
 def optional_string(value, label):
@@ -82,11 +111,12 @@ def optional_string(value, label):
 
 def time(value, label):
     try:
-        if type(value) in (int, float):
+        if isinstance(value, str):
+            dt = datetime.fromisoformat(value)
+            if dt.tzinfo is not None:
+                return dt.astimezone(UTC)
+        elif type(value) in (int, float):
             return datetime.fromtimestamp(value, UTC)
-        dt = datetime.fromisoformat(value)
-        if dt.tzinfo is not None:
-            return dt.astimezone(UTC)
     except (TypeError, ValueError, OverflowError, OSError):
         pass
     raise InputError(f"{label}: expected an ISO timestamp with offset or epoch seconds")
@@ -100,7 +130,7 @@ def fresh(value, now, max_age):
     return value is not None and now - max_age <= value <= now
 
 
-@dataclass
+@dataclass(slots=True)
 class FindingTimes:
     """Bounded timing evidence for one input file or one validated capture."""
     source: str
@@ -181,12 +211,29 @@ def regular_file(path, max_bytes):
         raise InputError(f"{path}: input exceeds {max_bytes} bytes; split or trim the export")
 
 
+def open_regular_binary(path, max_bytes):
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except IsADirectoryError as exc:
+        raise InputError(f"{path}: input must be a regular file") from exc
+    stream = os.fdopen(fd, "rb")
+    try:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise InputError(f"{path}: input must be a regular file")
+        if info.st_size > max_bytes:
+            raise InputError(f"{path}: input exceeds {max_bytes} bytes; split or trim the export")
+        return stream
+    except BaseException:
+        stream.close()
+        raise
+
+
 def unique_keys(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise InputError("duplicate JSON key")
-        result[key] = value
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise InputError("duplicate JSON key")
     return result
 
 
@@ -196,15 +243,16 @@ def reject_nonfinite(_value):
 
 def read_json_value(path, *, expected_sha256=None):
     try:
-        regular_file(path, MAX_JSON_BYTES)
-        with path.open("rb") as stream:
+        with open_regular_binary(path, MAX_JSON_BYTES) as stream:
             raw = stream.read(MAX_JSON_BYTES + 1)
         if len(raw) > MAX_JSON_BYTES:
             raise InputError("JSON input exceeded the per-file limit during the read")
         if expected_sha256 is not None and sha256(raw).hexdigest() != expected_sha256:
             raise InputError("input SHA-256 differs from the reviewed snapshot")
+        text = raw.decode("utf-8-sig")
+        del raw
         return json.loads(
-            raw.decode("utf-8-sig"), object_pairs_hook=unique_keys, parse_constant=reject_nonfinite,
+            text, object_pairs_hook=unique_keys, parse_constant=reject_nonfinite,
         )
     except (OSError, ValueError, RecursionError) as exc:
         raise InputError(f"{path}: {exc}") from exc
@@ -266,8 +314,8 @@ def resource_asset(finding, resource):
     image = obj(details.get("awsEcrContainerImage") or {}, f"{arn}.awsEcrContainerImage")
     resource_id = string(resource.get("id"), f"{arn}.resource.id")
     # Older exports can use short opaque IDs. Compare explicit scope only when present.
-    finding_arn = AWS_ARN.fullmatch(arn)
-    resource_arn = AWS_ARN.fullmatch(resource_id)
+    finding_arn = AWS_ARN.fullmatch(arn) if arn.startswith("arn:") else None
+    resource_arn = AWS_ARN.fullmatch(resource_id) if resource_id.startswith("arn:") else None
     exact = not finding_arn or finding_arn.group(2, 3, 4) == ("inspector2", region, account)
     if resource_arn:
         service = "ecr" if kind == ECR else "ec2"
@@ -280,10 +328,10 @@ def resource_asset(finding, resource):
                 exact = exact and resource_id == hashed
             elif resource_arn and resource_arn[2] == "ecr" and resource_arn[5].startswith("repository/"):
                 locator = resource_arn[5].removeprefix("repository/")
-                match = re.fullmatch(rf"(.+?)[/@:]({DIGEST.pattern})", locator)
+                match = ECR_LOCATOR_DIGEST.fullmatch(locator)
                 if match:
                     exact = exact and match.groups() == (repo, hashed)
-                elif re.fullmatch(r"[a-z0-9][a-z0-9._/-]*", locator):
+                elif ECR_LOCATOR_REPO.fullmatch(locator):
                     exact = exact and locator == repo
             resource_id = digest_id(repo, hashed, arn)
             exact = exact and image.get("registry", account) == account
@@ -387,33 +435,35 @@ def epss_snapshot(path, now, max_age_days):
         return {}, {"state": "not_provided"}
     scores = {}
     score_date = None
-    regular_file(path, MAX_JSON_BYTES)
-    opener = gzip.open if path.suffix == ".gz" else Path.open
-    with opener(path, "rt", encoding="utf-8-sig", newline="") as stream:
-        lines = bounded_csv_lines(stream, path)
-        first = next(lines, "")
-        if first.startswith("#"):
-            match = re.search(r"(?:^|[,\s])score_date\s*:\s*(\d{4}-\d{2}-\d{2})", first)
-            if not match:
-                raise InputError(f"{path}: unrecognized EPSS metadata")
-            score_date = date.fromisoformat(match[1])
-        else:
-            lines = chain([first], lines)
-        reader = csv.DictReader(lines)
-        if not {"cve", "epss"}.issubset(reader.fieldnames or ()):
-            raise InputError(f"{path}: EPSS CSV needs cve and epss columns")
-        state = "undated"
-        if score_date is not None:
-            age = now.date() - score_date
-            state = "future" if age.days < 0 else (
-                "stale" if age > timedelta(days=max_age_days) else "fresh"
-            )
-        for row in reader:
-            cve = string(row.get("cve"), f"{path}:{reader.line_num}.cve").upper()
-            value = number(row.get("epss"), 0, 1, f"{path}:{reader.line_num}.epss")
-            if not CVE.fullmatch(cve) or value is None or (cve in scores and scores[cve] != value):
-                raise InputError(f"{path}:{reader.line_num}: invalid or conflicting EPSS record")
-            scores[cve] = value
+    with open_regular_binary(path, MAX_JSON_BYTES) as raw_stream:
+        text_stream = (gzip.open(raw_stream, "rt", encoding="utf-8-sig", newline="")
+                       if path.suffix == ".gz"
+                       else io.TextIOWrapper(raw_stream, encoding="utf-8-sig", newline=""))
+        with text_stream as stream:
+            lines = bounded_csv_lines(stream, path)
+            first = next(lines, "")
+            if first.startswith("#"):
+                match = EPSS_SCORE_DATE.search(first)
+                if not match:
+                    raise InputError(f"{path}: unrecognized EPSS metadata")
+                score_date = date.fromisoformat(match[1])
+            else:
+                lines = chain([first], lines)
+            reader = csv.DictReader(lines)
+            if not {"cve", "epss"}.issubset(reader.fieldnames or ()):
+                raise InputError(f"{path}: EPSS CSV needs cve and epss columns")
+            state = "undated"
+            if score_date is not None:
+                age = now.date() - score_date
+                state = "future" if age.days < 0 else (
+                    "stale" if age > timedelta(days=max_age_days) else "fresh"
+                )
+            for row in reader:
+                cve = string(row.get("cve"), f"{path}:{reader.line_num}.cve").upper()
+                value = number(row.get("epss"), 0, 1, f"{path}:{reader.line_num}.epss")
+                if not CVE.fullmatch(cve) or value is None or (cve in scores and scores[cve] != value):
+                    raise InputError(f"{path}:{reader.line_num}: invalid or conflicting EPSS record")
+                scores[cve] = value
     if not scores:
         raise InputError(f"{path}: EPSS file is empty")
     return (scores if state == "fresh" else {}), {
@@ -435,8 +485,10 @@ COVERAGE_SCOPE_STATES = (
     "not_scanned_reported", "unknown_status", "conflicting_observations",
 )
 COVERAGE_REPOSITORY = r"repository/[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*"
+COVERAGE_REPOSITORY_ID = re.compile(COVERAGE_REPOSITORY, re.ASCII)
 COVERAGE_ECR_ID = re.compile(COVERAGE_REPOSITORY + r"/sha256:[0-9a-f]{64}", re.ASCII)
 COVERAGE_EC2_ID = re.compile(r"i-(?:[0-9a-f]{8}|[0-9a-f]{17})", re.ASCII)
+COVERAGE_LAMBDA_ID = re.compile(r"function:[A-Za-z0-9_.-]+(?::(?:[$]LATEST|[A-Za-z0-9_-]+))?", re.ASCII)
 
 
 def coverage_text(value):
@@ -488,7 +540,7 @@ def coverage_identity(row):
         identity["partition"] = expected_partition
     if not all(identity.values()) or scan not in {"PACKAGE", "NETWORK", "CODE"}:
         return "incomplete_identity", identity
-    if not re.fullmatch(r"[0-9]{12}", identity["account"]) or not AWS_REGION.fullmatch(identity["region"]):
+    if not ACCOUNT_ID.fullmatch(identity["account"]) or not AWS_REGION.fullmatch(identity["region"]):
         return "incomplete_identity", identity
     if kind == EC2:
         locator = arn[5].removeprefix("instance/") if arn and arn[2] == "ec2" and arn[5].startswith("instance/") else resource
@@ -500,9 +552,9 @@ def coverage_identity(row):
             return "unverified_resource_id", identity
     elif not arn or "*" in resource:
         return "unverified_resource_id", identity
-    elif kind == "AWS_ECR_REPOSITORY" and (arn[2] != "ecr" or not re.fullmatch(COVERAGE_REPOSITORY, arn[5])):
+    elif kind == "AWS_ECR_REPOSITORY" and (arn[2] != "ecr" or not COVERAGE_REPOSITORY_ID.fullmatch(arn[5])):
         return "conflicting_identity", identity
-    elif kind == "AWS_LAMBDA_FUNCTION" and (arn[2] != "lambda" or not re.fullmatch(r"function:[A-Za-z0-9_.-]+(?::(?:[$]LATEST|[A-Za-z0-9_-]+))?", arn[5])):
+    elif kind == "AWS_LAMBDA_FUNCTION" and (arn[2] != "lambda" or not COVERAGE_LAMBDA_ID.fullmatch(arn[5])):
         return "conflicting_identity", identity
     elif kind not in {"AWS_ECR_REPOSITORY", "AWS_LAMBDA_FUNCTION"}:
         return "unsupported_resource_type", identity

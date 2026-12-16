@@ -74,19 +74,45 @@ def impact(groups, has_inventory):
 
     summaries = []
     for (kind, account, region, repo, bound), rows in scopes.items():
-        counts = totals(rows)
-        if not bound:
-            counts["assets"] = None
-        if not has_inventory or not bound:
-            counts.update(observed_workloads=None, inferred_only_workloads=None)
-        counts["critical"] = len({r["finding_ref"] for r in rows if r["severity"] == "CRITICAL"})
-        counts["untriaged"] = len({r["finding_ref"] for r in rows if r["severity"] == "UNTRIAGED"})
-        counts["known_exploited"] = len({r["finding_ref"] for r in rows if r["kev"] is True})
-        counts["kev_unknown"] = len({r["finding_ref"] for r in rows if r["kev"] is None})
-        if counts["kev_unknown"] == counts["findings"]:
-            counts["known_exploited"] = None
-        summaries.append(dict(asset_kind=kind, account=account, region=region, repository=repo,
-                              identity="bound" if bound else "unverified", **counts))
+        assets, findings, deployed, inferred = set(), set(), set(), set()
+        critical, untriaged, known_exploited, kev_unknown = set(), set(), set(), set()
+        for row in rows:
+            asset = row["asset"]
+            scope = asset["account"], asset["region"]
+            if bound:
+                assets.add((*scope, asset["kind"], asset["id"]))
+            ref = row["finding_ref"]
+            findings.add(ref)
+            if has_inventory and bound:
+                workload = (*scope, row["workload"])
+                if observed(row):
+                    deployed.add(workload)
+                elif platform_inferred(row):
+                    inferred.add(workload)
+            sev = row["severity"]
+            if sev == "CRITICAL":
+                critical.add(ref)
+            elif sev == "UNTRIAGED":
+                untriaged.add(ref)
+            kev = row["kev"]
+            if kev is True:
+                known_exploited.add(ref)
+            elif kev is None:
+                kev_unknown.add(ref)
+        finding_count = len(findings)
+        unknown_count = len(kev_unknown)
+        summaries.append({
+            "asset_kind": kind, "account": account, "region": region, "repository": repo,
+            "identity": "bound" if bound else "unverified",
+            "assets": len(assets) if bound else None,
+            "findings": finding_count,
+            "observed_workloads": len(deployed) if has_inventory and bound else None,
+            "inferred_only_workloads": len(inferred - deployed) if has_inventory and bound else None,
+            "critical": len(critical),
+            "untriaged": len(untriaged),
+            "known_exploited": None if unknown_count == finding_count else len(known_exploited),
+            "kev_unknown": unknown_count,
+        })
     summaries.sort(key=lambda s: (-(s["known_exploited"] or 0), -s["critical"], -s["findings"],
                                   s["asset_kind"], s["repository"], s["region"], s["account"], s["identity"]))
     return summaries, patches

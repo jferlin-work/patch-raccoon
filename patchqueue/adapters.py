@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from functools import lru_cache
 from hashlib import sha256
 import json
 import re
@@ -73,7 +74,7 @@ class Package(NamedTuple):
         return None if self.fix_disputed else self.reported_fix
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Record:
     source: str
     ref: str
@@ -117,6 +118,20 @@ class Record:
         return bool(file_locator_parts(package.path))
 
 
+URI_SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", re.ASCII)
+DRIVE_PREFIX = re.compile(r"^[a-zA-Z]:/", re.ASCII)
+EXECUTABLE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_+-]*", re.ASCII)
+PYTHON_DIST_SEP = re.compile(r"[-_.]+", re.ASCII)
+FIX_VERSION_TOKEN = re.compile(r"[vV]?[0-9][A-Za-z0-9]*(?:[.+_~:-][A-Za-z0-9]+)*", re.ASCII)
+FIX_WILDCARD_BRANCH = re.compile(r"[vV]?[0-9]+(?:\.[0-9]+)*\.[xX](?:$|[.+-])", re.ASCII)
+AMI_ID = re.compile(r"ami-(?:[0-9a-f]{8}|[0-9a-f]{17})", re.ASCII)
+NON_EXECUTABLES = frozenset({
+    "gemfile", "pipfile", "brewfile", "makefile", "dockerfile", "containerfile",
+    "metadata", "pkg-info", "packages", "manifest", "readme", "license",
+    "installed", "status",
+})
+
+
 def optional_path(value, label, *, nonblank=False):
     # Keep the original path as a group key, including significant surrounding spaces.
     if nonblank:
@@ -126,17 +141,20 @@ def optional_path(value, label, *, nonblank=False):
     return value or None
 
 
+@lru_cache(maxsize=4096)
 def file_locator_parts(path):
     """Recognize a file within the scanned artifact, preserving raw path bytes in group IDs."""
     if not path or "\x00" in path or path.strip().lower() in UNKNOWN_VALUE:
         return ()
     location = path.replace("\\", "/").removeprefix("./")
     # URIs (including pkg: identifiers) cannot identify an artifact-local file.
-    if "://" in location or (re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", location)
-                             and not re.match(r"^[a-zA-Z]:/", location)):
+    if ":" in location and ("://" in location or (
+        URI_SCHEME.match(location) and not DRIVE_PREFIX.match(location)
+    )):
         return ()
-    parts = location.split("/")
-    if not parts[-1].strip() or parts[-1].strip().lower() in UNKNOWN_VALUE or ".." in parts or "." in parts:
+    parts = tuple(location.split("/"))
+    last = parts[-1].strip()
+    if not last or last.lower() in UNKNOWN_VALUE or ".." in parts or "." in parts:
         return ()
     return parts
 
@@ -148,10 +166,7 @@ def inspector_generic_executable(path):
         return False
     # Extensionless tool names only. Don't infer a binary from a manifest,
     # package database, URI, or arbitrary application file.
-    return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_+-]*", parts[-1])
-                and parts[-1].lower() not in {"gemfile", "pipfile", "brewfile", "makefile", "dockerfile", "containerfile",
-                                      "metadata", "pkg-info", "packages", "manifest", "readme", "license",
-                                      "installed", "status"})
+    return bool(EXECUTABLE_NAME.fullmatch(parts[-1]) and parts[-1].lower() not in NON_EXECUTABLES)
 
 
 def package_evidence(manager, path, package, version, *, os_packages=False):
@@ -171,7 +186,7 @@ def package_evidence(manager, path, package, version, *, os_packages=False):
                 trailer = "-" + version
                 if directory.endswith(trailer):
                     dist = directory.removesuffix(trailer)
-                    if re.sub(r"[-_.]+", "-", dist).lower() == re.sub(r"[-_.]+", "-", package).lower():
+                    if PYTHON_DIST_SEP.sub("-", dist).lower() == PYTHON_DIST_SEP.sub("-", package).lower():
                         return "installed"
                 return "unknown"
         if (name in {"requirements.txt", "requirements.in", "constraints.txt", "Pipfile", "Pipfile.lock",
@@ -235,8 +250,8 @@ def fix_options(value, availability=None):
     if len(parts) > 16:
         return {}
     for part in parts:
-        if (len(part) > 128 or not re.fullmatch(r"[vV]?[0-9][A-Za-z0-9]*(?:[.+_~:-][A-Za-z0-9]+)*", part)
-                or re.match(r"[vV]?[0-9]+(?:\.[0-9]+)*\.[xX](?:$|[.+-])", part)):
+        if (len(part) > 128 or not FIX_VERSION_TOKEN.fullmatch(part)
+                or FIX_WILDCARD_BRANCH.match(part)):
             return {}
     options = sorted(set(parts))
     if len(options) < 2:
@@ -247,7 +262,15 @@ def fix_options(value, availability=None):
     return context
 
 
+@lru_cache(maxsize=4096)
+def _single_keyed_cves(advisory):
+    upper = advisory.upper()
+    return (upper,) if CVE.fullmatch(upper) else ()
+
+
 def keyed_cves(advisory, aliases=()):
+    if not aliases:
+        return _single_keyed_cves(advisory)
     return tuple(sorted({s.upper() for s in (advisory, *aliases) if CVE.fullmatch(s.upper())}))
 
 
@@ -281,11 +304,11 @@ def inspector_runtime(kind, package, finding, image, now, max_age):
 def build_copy_architectures(asset, image, resource, finding, raw):
     # Ranking accepts some historical, normalized identifiers. A cross-source join also
     # needs unmodified image and package labels and agreement with every reported architecture.
-    if asset.kind != ECR:
+    if asset.kind != ECR or not usable(raw.get("filePath")):
         return None
     identifiers = (finding.get("awsAccountId"), resource.get("region", asset.region), resource.get("id"),
                    image.get("repositoryName"), image.get("imageHash"), raw.get("name"), raw.get("version"),
-                   raw.get("packageManager"), raw.get("filePath"))
+                   raw.get("packageManager"))
     architectures = tuple(v for v in (image.get("architecture"), raw.get("arch")) if v is not None)
     if all(usable(v) for v in (*identifiers, *architectures)):
         return architectures
@@ -347,7 +370,10 @@ def inspector_records(exports, diagnostics, now, max_age, retirement=None, suppr
         score = number(item.get("inspectorScore"), 0, 10, "finding.inspectorScore")
         epss = number(obj(item.get("epss") or {}, "finding.epss").get("score"), 0, 1, "finding.epss")
         advisory = string(vuln.get("vulnerabilityId"), f"{ref}: vulnerabilityId").upper()
+        cves = keyed_cves(advisory)
         first_observed = optional_time(item.get("firstObservedAt"), "finding.firstObservedAt")
+        fix_available = item.get("fixAvailable")
+        exploit_available = item.get("exploitAvailable")
         for resource in resources:
             asset, image, exact = resource_asset(item, resource)
             unverified = None
@@ -359,25 +385,27 @@ def inspector_records(exports, diagnostics, now, max_age, retirement=None, suppr
             if asset.kind == EC2:
                 details = (resource.get("details") or {}).get("awsEc2Instance")
                 image_id = details.get("imageId") if isinstance(details, dict) else None
-                if isinstance(image_id, str) and re.fullmatch(r"ami-(?:[0-9a-f]{8}|[0-9a-f]{17})", image_id):
+                if isinstance(image_id, str) and AMI_ID.fullmatch(image_id):
                     launch_ami = image_id
+            ecr_copy_usable = None
             for raw in rows(packages, f"{ref}: vulnerablePackages"):
                 fixed = raw.get("fixedInVersion")
                 reported_fix = fix(fixed)
-                unavailable = no_fix_hint(fixed, item.get("fixAvailable"))
+                unavailable = no_fix_hint(fixed, fix_available)
                 name = string(raw.get("name"), f"{ref}: package.name")
                 version = string(raw.get("version"), f"{ref}: package.version")
                 manager = optional_string(raw.get("packageManager") or None, "package.packageManager")
                 path = optional_path(raw.get("filePath"), "package.filePath")
                 layer = raw.get("sourceLayerHash")
+                evidence_kind = package_evidence(INSPECTOR_MANAGER_ALIASES.get(manager, manager),
+                                                 path, name, version, os_packages=manager == "OS")
                 package = Package(
                     name, version, reported_fix,
                     manager,
                     optional_string(raw.get("arch") or None, "package.arch"),
                     path,
                     raw.get("epoch"), raw.get("release"), no_fix_hint=unavailable,
-                    evidence_kind=package_evidence(INSPECTOR_MANAGER_ALIASES.get(manager, manager),
-                                                   path, name, version, os_packages=manager == "OS"),
+                    evidence_kind=evidence_kind,
                     source_layer_hash=layer if isinstance(layer, str) and DIGEST.fullmatch(layer) else None,
                     fix_disputed=bool(reported_fix and unavailable),
                 )
@@ -385,12 +413,27 @@ def inspector_records(exports, diagnostics, now, max_age, retirement=None, suppr
                 if not exact:
                     live = False
                     runtime["fresh_positive"] = False
-                yield Record("inspector", ref, asset, exact, advisory, keyed_cves(advisory),
-                             severity, package, runtime, live, score, epss, item.get("exploitAvailable"),
+                build_archs = None
+                if asset.kind == ECR and evidence_kind == "installed":
+                    if ecr_copy_usable is None:
+                        image_arch = image.get("architecture")
+                        ecr_copy_usable = (
+                            (image_arch is None or usable(image_arch))
+                            and all(usable(v) for v in (item.get("awsAccountId"), resource.get("region", asset.region),
+                                                        resource.get("id"), image.get("repositoryName"), image.get("imageHash")))
+                        )
+                    if ecr_copy_usable and usable(raw.get("filePath")):
+                        pkg_arch = raw.get("arch")
+                        if ((pkg_arch is None or usable(pkg_arch))
+                                and usable(raw.get("name")) and usable(raw.get("version"))
+                                and usable(raw.get("packageManager"))):
+                            build_archs = tuple(v for v in (image.get("architecture"), pkg_arch) if v is not None)
+                yield Record("inspector", ref, asset, exact, advisory, cves,
+                             severity, package, runtime, live, score, epss, exploit_available,
                              first_observed_at=first_observed, ec2_launch_ami=launch_ami,
                              unverified_resource=unverified,
-                             build_architectures=build_copy_architectures(asset, image, resource, item, raw),
-                             package_context=fix_options(fixed, item.get("fixAvailable")) or None)
+                             build_architectures=build_archs,
+                             package_context=fix_options(fixed, fix_available) or None)
 
 
 def portable_version(package):
@@ -584,10 +627,10 @@ def uncertain_gcp_claims(records):
                 continue  # The ordinary exact-copy rule handles these reports.
             common = sorted(left & right)
 
-            def index(rows):
+            def index(rows, cols=common):
                 by_scope = defaultdict(list)
                 for base, fields, ref in rows:
-                    by_scope[base, tuple(fields[i] for i in common)].append(ref)
+                    by_scope[base, tuple(fields[i] for i in cols)].append(ref)
                 return by_scope
 
             positive, negative = index(fixes), index(unavailable)
