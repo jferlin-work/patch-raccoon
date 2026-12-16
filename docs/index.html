@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Patch Raccoon — Offline Vulnerability Triage &amp; Evidence Walkthrough</title>
+  <title>Patch Raccoon — Offline Vulnerability Triage, Dataflow &amp; Setup Guide</title>
   <meta name="description" content="Offline Python 3.11+ diagnostics and remediation queues for Inspector, Trivy, and portable vulnerability reports. Zero runtime dependencies, zero network calls in the ranking engine.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none' stroke='%23efe7d6' stroke-width='1.8'%3E%3Crect width='28' height='28' rx='6' fill='%230e131a' stroke='none'/%3E%3Cpolygon points='5,6 10,11 18,11 23,6 24,14 14,23 4,14'/%3E%3Ccircle cx='10.5' cy='15' r='1.3' fill='%23efe7d6' stroke='none'/%3E%3Ccircle cx='17.5' cy='15' r='1.3' fill='%23efe7d6' stroke='none'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="assets/site.css">
@@ -31,10 +31,11 @@
       </a>
 
       <nav class="primary-nav" aria-label="Primary sections">
-        <a class="nav-link" href="#evidence-planes">01 · Evidence Planes</a>
-        <a class="nav-link" href="#workbench">02 · Live Workbench</a>
-        <a class="nav-link" href="#architecture">03 · Security &amp; Pipeline</a>
-        <a class="nav-link" href="#operator-hub">04 · CLI &amp; Docs</a>
+        <a class="nav-link" href="#dataflow">01 · Dataflow &amp; Outputs</a>
+        <a class="nav-link" href="#evidence-planes">02 · Visual Walkthrough</a>
+        <a class="nav-link" href="#workbench">03 · Live Simulator</a>
+        <a class="nav-link" href="#setup-guide">04 · End-to-End Setup</a>
+        <a class="nav-link" href="#architecture">05 · Security &amp; Docs</a>
       </nav>
 
       <div class="topbar-actions">
@@ -79,8 +80,8 @@
           </div>
 
           <div class="hero-cta-row">
-            <a id="cta-jump-workbench" class="btn-primary" href="#workbench">Launch Interactive Workbench</a>
-            <a id="cta-jump-planes" class="btn-secondary" href="#evidence-planes">Explore the 4 Evidence Planes</a>
+            <a id="cta-jump-dataflow" class="btn-primary" href="#dataflow">See Input → Output Dataflow</a>
+            <a id="cta-jump-workbench" class="btn-secondary" href="#workbench">Try Live Triage Simulator</a>
           </div>
 
           <div class="invariant-grid" role="list" aria-label="Core evidence invariants">
@@ -179,16 +180,220 @@
     </section>
 
     <!-- ====================================================================
-         01 · PINNED 4-PLATE SCROLLYTELLING THEATER
+         01 · INTERACTIVE INPUT-TO-OUTPUT DATAFLOW & DELIVERABLE BLUEPRINT
+         ==================================================================== -->
+    <section id="dataflow" class="section-block">
+      <div class="shell">
+        <p class="section-eyebrow">01 · How Data Moves Through Patch Raccoon</p>
+        <h2 class="section-title">From local snapshots in to owner-ready deliverables out</h2>
+        <p class="section-lead">
+          You only need <strong>one scanner export</strong> to start; every other input is optional enrichment.
+          Click any <strong>Input</strong> on the left or <strong>Deliverable</strong> on the right to trace how the
+          offline engine processes it and preview what it creates.
+        </p>
+
+        <div class="dataflow-board">
+          <div class="df-board-topbar">
+            <span>DATAFLOW SCHEMATIC · ALL RANKING &amp; GROUPING RUNS IN LOCAL MEMORY</span>
+            <span class="df-hint">Click any input or deliverable card to trace its signal path</span>
+          </div>
+
+          <div id="df-schematic" class="df-schematic">
+            <svg id="df-svg-wires" class="df-svg-layer" aria-hidden="true"></svg>
+
+            <!-- LEFT COLUMN: LOCAL INPUTS -->
+            <div class="df-col" role="group" aria-label="Local input snapshots">
+              <div class="df-col-header">
+                <span>1. Local Snapshots In</span>
+                <span>Regular Files</span>
+              </div>
+
+              <button class="df-node-btn is-connected" type="button" data-df-in="in-scans" aria-pressed="false">
+                <div class="df-node-top">
+                  <span class="df-node-title">Scanner Findings</span>
+                  <span class="df-node-tag">Required</span>
+                </div>
+                <span class="df-node-sub">Inspector · Trivy v2 · Portable JSON</span>
+                <span class="df-port-right" aria-hidden="true"></span>
+              </button>
+
+              <button class="df-node-btn is-connected" type="button" data-df-in="in-workloads" aria-pressed="false">
+                <div class="df-node-top">
+                  <span class="df-node-title">Runtime Inventory</span>
+                  <span class="df-node-tag">Optional</span>
+                </div>
+                <span class="df-node-sub">ECS Tasks · K8s Pods · EC2 Hosts</span>
+                <span class="df-port-right" aria-hidden="true"></span>
+              </button>
+
+              <button class="df-node-btn is-connected" type="button" data-df-in="in-threats" aria-pressed="false">
+                <div class="df-node-top">
+                  <span class="df-node-title">Threat Catalogs</span>
+                  <span class="df-node-tag">Optional</span>
+                </div>
+                <span class="df-node-sub">Local CISA KEV JSON · Daily EPSS CSV</span>
+                <span class="df-port-right" aria-hidden="true"></span>
+              </button>
+
+              <button class="df-node-btn is-connected" type="button" data-df-in="in-lineage" aria-pressed="false">
+                <div class="df-node-top">
+                  <span class="df-node-title">Lineage &amp; Digest Map</span>
+                  <span class="df-node-tag">Optional</span>
+                </div>
+                <span class="df-node-sub">OCI Index Map · Package Graph · SLSA</span>
+                <span class="df-port-right" aria-hidden="true"></span>
+              </button>
+
+              <button class="df-node-btn is-dimmed" type="button" data-df-in="in-policy" aria-pressed="false">
+                <div class="df-node-top">
+                  <span class="df-node-title">Routing &amp; SLA Policy</span>
+                  <span class="df-node-tag">Optional</span>
+                </div>
+                <span class="df-node-sub">SLA Windows · Tags · Tracker Rules</span>
+                <span class="df-port-right" aria-hidden="true"></span>
+              </button>
+            </div>
+
+            <!-- CENTER COLUMN: 5-STAGE ENGINE CORE -->
+            <div class="df-col">
+              <div class="df-col-header">
+                <span>2. Air-Gapped Engine</span>
+                <span>patchqueue</span>
+              </div>
+
+              <div id="df-engine-core" class="df-engine-box">
+                <div class="df-engine-badge">
+                  <span>0 Network · 0 Third-Party Deps</span>
+                  <span>Python 3.11+</span>
+                </div>
+                <ol class="df-stage-list">
+                  <li class="df-stage-item is-active-stage" data-df-stage="st-1">
+                    <span><span class="df-stage-num">01</span>FD-Safe Intake &amp; Parse</span>
+                    <span class="df-stage-mod">inputs.py</span>
+                  </li>
+                  <li class="df-stage-item is-active-stage" data-df-stage="st-2">
+                    <span><span class="df-stage-num">02</span>Immutable Digest Join</span>
+                    <span class="df-stage-mod">inventory.py</span>
+                  </li>
+                  <li class="df-stage-item is-active-stage" data-df-stage="st-3">
+                    <span><span class="df-stage-num">03</span>5-Tier Evidence &amp; Priority</span>
+                    <span class="df-stage-mod">triage.py</span>
+                  </li>
+                  <li class="df-stage-item is-active-stage" data-df-stage="st-4">
+                    <span><span class="df-stage-num">04</span>Shared Target Grouping</span>
+                    <span class="df-stage-mod">layers.py</span>
+                  </li>
+                  <li class="df-stage-item is-active-stage" data-df-stage="st-5">
+                    <span><span class="df-stage-num">05</span>0600 Writer &amp; Urgent Gate</span>
+                    <span class="df-stage-mod">output/</span>
+                  </li>
+                </ol>
+              </div>
+            </div>
+
+            <!-- RIGHT COLUMN: CONCRETE DELIVERABLES OUT -->
+            <div class="df-col" role="group" aria-label="Deliverables created by Patch Raccoon">
+              <div class="df-col-header">
+                <span>3. Deliverables Created</span>
+                <span>Owner-Ready</span>
+              </div>
+
+              <button class="df-node-btn is-selected" type="button" data-df-out="out-brief" aria-pressed="true">
+                <span class="df-port-left" aria-hidden="true"></span>
+                <div class="df-node-top">
+                  <span class="df-node-title">First-View Operator Brief</span>
+                  <span class="df-node-tag">0600 TXT</span>
+                </div>
+                <span class="df-node-sub">Work counts, gaps &amp; top P0/P1 action cards</span>
+              </button>
+
+              <button class="df-node-btn is-dimmed" type="button" data-df-out="out-handoff" aria-pressed="false">
+                <span class="df-port-left" aria-hidden="true"></span>
+                <div class="df-node-top">
+                  <span class="df-node-title">Team-Scoped Handoff</span>
+                  <span class="df-node-tag">0600 MD / CSV</span>
+                </div>
+                <span class="df-node-sub">Filtered dossier for 1 service owner (--handoff-owner)</span>
+              </button>
+
+              <button class="df-node-btn is-dimmed" type="button" data-df-out="out-queue" aria-pressed="false">
+                <span class="df-port-left" aria-hidden="true"></span>
+                <div class="df-node-top">
+                  <span class="df-node-title">Full Queue &amp; Trend Snapshot</span>
+                  <span class="df-node-tag">0600 JSON</span>
+                </div>
+                <span class="df-node-sub">Stable 20-hex Action IDs &amp; weekly diff (--previous)</span>
+              </button>
+
+              <button class="df-node-btn is-dimmed" type="button" data-df-out="out-metrics" aria-pressed="false">
+                <span class="df-port-left" aria-hidden="true"></span>
+                <div class="df-node-top">
+                  <span class="df-node-title">Privacy-Safe Metrics</span>
+                  <span class="df-node-tag">JSONL</span>
+                </div>
+                <span class="df-node-sub">Allowlisted aggregate counts (0 asset names or CVEs)</span>
+              </button>
+
+              <button class="df-node-btn is-dimmed" type="button" data-df-out="out-tickets" aria-pressed="false">
+                <span class="df-port-left" aria-hidden="true"></span>
+                <div class="df-node-top">
+                  <span class="df-node-title">Gated Ticket Plan &amp; Receipts</span>
+                  <span class="df-node-tag">GitHub · Jira · GitLab</span>
+                </div>
+                <span class="df-node-sub">Fail-closed plan + SHA-256 approved apply + SQLite</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Selected Node / Deliverable Inspector Drawer -->
+          <div class="deliverable-inspector" aria-live="polite">
+            <div>
+              <p id="di-eyebrow" class="di-eyebrow">Deliverable 01 · Human Triage Summary</p>
+              <h3 id="di-title" class="di-title">First-View Operator Brief (private/brief.txt)</h3>
+              <p id="di-desc" class="di-desc">
+                Leads with distinct work counts, visible inventory uncertainty, largest grouped patch wins,
+                and top P0/P1 action cards so an operator sees what truly matters in two minutes.
+              </p>
+
+              <div class="di-meta-grid">
+                <div class="di-meta-box">
+                  <span class="di-meta-lbl">Intended Reader</span>
+                  <span id="di-audience" class="di-meta-val">Security / platform triage operator</span>
+                </div>
+                <div class="di-meta-box">
+                  <span class="di-meta-lbl">Privacy &amp; File Mode</span>
+                  <span id="di-mode" class="di-meta-val">0600 private file (--output required)</span>
+                </div>
+                <div class="di-meta-box" style="grid-column: 1 / -1;">
+                  <span class="di-meta-lbl">CLI Flag / Invocation</span>
+                  <span id="di-flag" class="di-meta-val">--format brief --output private/brief.txt</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="cmd-box" style="margin-top: 0;">
+              <div class="cmd-head">
+                <span>Sample Artifact / Command Preview</span>
+                <button id="di-copy-btn" class="copy-btn" type="button" data-copy="">Copy</button>
+              </div>
+              <pre id="di-sample-pre" class="cmd-pre"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         02 · PINNED 4-PLATE SCROLLYTELLING THEATER
          ==================================================================== -->
     <section id="evidence-planes" class="section-block">
       <div class="shell">
         <div class="scrolly-header">
-          <p class="section-eyebrow">01 · Spatial Architecture Walkthrough</p>
-          <h2 class="section-title">Four offline evidence planes between a scan and a ticket</h2>
+          <p class="section-eyebrow">02 · Visual Deep Dive</p>
+          <h2 class="section-title">How the four evidence planes eliminate false urgency</h2>
           <p class="section-lead">
-            Scroll through the four verification stages below. Each plane narrows uncertainty without
-            ever fabricating deployment, execution, base-image lineage, or retirement claims.
+            Scroll through the four technical plates below to see what breaks in naive scanner workflows—and
+            how each offline evidence plane resolves it without guessing.
           </p>
         </div>
 
@@ -204,13 +409,17 @@
               <figure class="mobile-step-figure">
                 <img src="assets/triage-hero-layers.webp" width="1280" height="720" loading="lazy" alt="Three translucent evidence planes filtering chaotic alerts into two sealed action cards.">
               </figure>
-              <h3 class="step-title">Why CVSS-first sorting hides your real P0 emergencies</h3>
-              <p class="step-prose">
-                In the bundled 27-finding fixture, an unreferenced container image
-                (<code>archive@sha256:bbbb…</code>) contributes nineteen <code>CRITICAL 9.9</code> alerts.
-                Any top-20 severity dashboard fills every slot with dormant noise while a publicly deployed,
-                actively exploited CISA KEV library with <em>no upstream patch</em> sits unseen at rank #24.
-              </p>
+              <h3 class="step-title">Rescue exploited P0 work buried beneath dormant Criticals</h3>
+              <div class="contrast-pair">
+                <div class="contrast-cell is-trap">
+                  <strong>Without Raccoon</strong>
+                  19 <code>CRITICAL 9.9</code> alerts on unused <code>archive@sha256:bbbb…</code> fill the entire top-20 queue while an exploited KEV library sits hidden at #24.
+                </div>
+                <div class="contrast-cell is-fix">
+                  <strong>With Raccoon</strong>
+                  Confirmed live public exposure + CISA KEV pulls both <code>web-prod</code> emergencies to P0 while keeping archive gaps tracked in the summary.
+                </div>
+              </div>
               <ul class="evidence-ledger">
                 <li>
                   <span class="pill pill-p0">Act Now · P0</span>
@@ -219,10 +428,6 @@
                 <li>
                   <span class="pill pill-p0">Act Now · P0</span>
                   <span><strong>no-patch-lib (MITIGATE)</strong> — Rescued from raw rank #24 via KEV + public exposure.</span>
-                </li>
-                <li>
-                  <span class="pill pill-muted">Queue #10–#28</span>
-                  <span><strong>19 archive Criticals</strong> — Retained in closing summary; demoted below confirmed live services.</span>
                 </li>
               </ul>
               <div class="cmd-box">
@@ -243,14 +448,17 @@
               <figure class="mobile-step-figure">
                 <img src="assets/runtime-digest-plane.webp" width="1280" height="720" loading="lazy" alt="OCI manifest conduit illuminating one active runtime container module while archive modules remain dark.">
               </figure>
-              <h3 class="step-title">Bind findings by immutable SHA-256 digest—never mutable tags</h3>
-              <p class="step-prose">
-                Tags like <code>:latest</code> or <code>:prod</code> drift silently between builds. Patch Raccoon
-                joins findings to ECS tasks, Kubernetes pods, and EC2 hosts strictly by immutable account, region,
-                and digest. When clusters run multi-architecture OCI index digests while scanners inspect a
-                <code>linux/amd64</code> child manifest, <code>--digest-map</code> bridges them explicitly and labels
-                the match <em>platform-inferred</em> rather than observed.
-              </p>
+              <h3 class="step-title">Join containers by immutable SHA-256 digest—never mutable tags</h3>
+              <div class="contrast-pair">
+                <div class="contrast-cell is-trap">
+                  <strong>Without Raccoon</strong>
+                  Mutable <code>:prod</code> tags point to newer builds than running pods, or multi-arch OCI index digests fail to match scanned <code>linux/amd64</code> manifests.
+                </div>
+                <div class="contrast-cell is-fix">
+                  <strong>With Raccoon</strong>
+                  Joins strictly on <code>(account, region, sha256)</code> and resolves multi-arch OCI index digests via <code>--digest-map</code> labeled explicitly as <em>platform-inferred</em>.
+                </div>
+              </div>
               <ul class="evidence-ledger">
                 <li>
                   <span class="pill pill-p2">Observed</span>
@@ -259,10 +467,6 @@
                 <li>
                   <span class="pill pill-p1">Inferred</span>
                   <span>OCI index digest observed; child platform manifest linked via local <code>digest-map.json</code>.</span>
-                </li>
-                <li>
-                  <span class="pill pill-muted">Unmatched</span>
-                  <span>Kept visible as <em>unknown workload</em> unless covered by a reviewed retirement scope.</span>
                 </li>
               </ul>
               <div class="cmd-box">
@@ -288,13 +492,17 @@ patch-raccoon rank --findings examples/inspector.json \
               <figure class="mobile-step-figure">
                 <img src="assets/lineage-dependency-strata.webp" width="1280" height="720" loading="lazy" alt="Container cross-section showing upper dependency graph above lower inherited OS base strata.">
               </figure>
-              <h3 class="step-title">Separate direct manifest bumps from inherited base-image rebuilds</h3>
-              <p class="step-prose">
-                Telling an application team to bump a transitive library they don't declare—or an OS package
-                baked into a shared base layer—wastes engineering cycles. Patch Raccoon classifies five distinct
-                package evidence kinds, walks CycloneDX / Trivy dependency trees up to the top-level introducer,
-                and matches leading DiffID layer prefixes against SLSA provenance only when lineage is exact.
-              </p>
+              <h3 class="step-title">Route transitive libraries and inherited OS layers to the real owner</h3>
+              <div class="contrast-pair">
+                <div class="contrast-cell is-trap">
+                  <strong>Without Raccoon</strong>
+                  App teams receive tickets for transitive sub-dependencies they don't declare or inherited OS packages that require a platform base-image rebuild.
+                </div>
+                <div class="contrast-cell is-fix">
+                  <strong>With Raccoon</strong>
+                  Traces CycloneDX/Trivy trees up to the direct manifest introducer and matches leading DiffID prefixes against SLSA provenance for shared <code>REBUILD_BASE</code> actions.
+                </div>
+              </div>
               <ul class="evidence-ledger">
                 <li>
                   <span class="pill pill-p2">App Graph</span>
@@ -302,11 +510,7 @@ patch-raccoon rank --findings examples/inspector.json \
                 </li>
                 <li>
                   <span class="pill pill-p1">Base Strata</span>
-                  <span>Verified SLSA base DiffID prefix groups shared rebuilds under <code>REBUILD_BASE</code>.</span>
-                </li>
-                <li>
-                  <span class="pill pill-muted">Bundled Binary</span>
-                  <span>Inspector <code>GENERIC</code> binary copies route to upstream tool review, not OS dpkg/apk.</span>
+                  <span>Verified SLSA base DiffID prefix groups shared rebuilds; ambiguous layers stay per-image.</span>
                 </li>
               </ul>
               <div class="cmd-box">
@@ -327,31 +531,30 @@ patch-raccoon rank --findings examples/inspector.json \
               <figure class="mobile-step-figure">
                 <img src="assets/gated-owner-handoff.webp" width="1280" height="720" loading="lazy" alt="Armored local 0600 ledger vault routing dossier cards with an amber fail-closed check gate before a raised drawbridge.">
               </figure>
-              <h3 class="step-title">Private 0600 outputs by default; urgent holds abort silent drops</h3>
-              <p class="step-prose">
-                Every private report, lock file, and SQLite observation ledger is created atomically with
-                owner-only <code>0600</code> permissions after nonblocking file-descriptor checks refuse symlinks
-                and FIFOs. When preparing grouped Jira or GitHub tickets, any held <code>P0</code> or <code>P1</code>
-                route (such as unverified OS base lineage) halts planning with <code>exit 2</code> unless an operator
-                explicitly opts into <code>--verify-base-image</code> review-only work.
-              </p>
+              <h3 class="step-title">Keep reports 0600-private; block ticket plans when urgent work is held</h3>
+              <div class="contrast-pair">
+                <div class="contrast-cell is-trap">
+                  <strong>Without Raccoon</strong>
+                  Automated sync bots spray sensitive asset names into broad trackers—or silently skip unrouted P0 findings while reporting a clean sync.
+                </div>
+                <div class="contrast-cell is-fix">
+                  <strong>With Raccoon</strong>
+                  Writes atomic <code>0600</code> local dossiers, aborts grouped plans (<code>exit 2</code>) if any P0/P1 route is held, and requires a SHA-256 approval digest before writes.
+                </div>
+              </div>
               <ul class="evidence-ledger">
                 <li>
-                  <span class="pill pill-p2">0600 Ledger</span>
-                  <span>Atomic temp-file + rename writes; refuses symlink targets and non-regular inputs.</span>
-                </li>
-                <li>
                   <span class="pill pill-p0">Exit 2 Gate</span>
-                  <span>Held urgent routes block ticket plans instead of quietly omitting critical exposures.</span>
+                  <span>Held urgent routes halt ticket planning unless <code>--verify-base-image</code> review is explicitly requested.</span>
                 </li>
                 <li>
-                  <span class="pill pill-p1">2xx Transport</span>
-                  <span>Optional Jira/GitHub delivery enforces <code>--noproxy "*"</code> and rejects <code>3xx</code> redirects.</span>
+                  <span class="pill pill-p2">Reference-Only</span>
+                  <span>Outbound tickets default to confidential opaque references; raw paths &amp; account IDs never leave disk.</span>
                 </li>
               </ul>
               <div class="cmd-box">
                 <div class="cmd-head">
-                  <span>Preview fail-closed routing &amp; team-scoped Markdown</span>
+                  <span>Preview fail-closed routing offline</span>
                   <button class="copy-btn" type="button" data-copy="umask 077 && mkdir -p private && patch-raccoon route --findings examples/inspector.json --workloads examples/workloads.json --kev examples/kev.json --as-of &quot;$(cat examples/as-of.txt)&quot; --routing-policy examples/setups/routing-policy.json --output private/routing.json">Copy</button>
                 </div>
                 <pre class="cmd-pre"><code>umask 077 &amp;&amp; mkdir -p private
@@ -456,11 +659,11 @@ patch-raccoon route --findings examples/inspector.json \
     </section>
 
     <!-- ====================================================================
-         02 · INTERACTIVE TRIAGE WORKBENCH & MULTI-FORMAT OUTPUT INSPECTOR
+         03 · INTERACTIVE TRIAGE WORKBENCH & MULTI-FORMAT OUTPUT INSPECTOR
          ==================================================================== -->
     <section id="workbench" class="section-block workbench-section">
       <div class="shell">
-        <p class="section-eyebrow">02 · Deterministic Triage Simulator</p>
+        <p class="section-eyebrow">03 · Interactive Triage Simulator</p>
         <h2 class="section-title">Toggle offline inputs to watch the queue re-rank and inspect real outputs</h2>
         <p class="section-lead">
           Grounded in the bundled 27-finding synthetic dataset at <code>2026-12-09T20:00:00Z</code>.
@@ -565,7 +768,6 @@ patch-raccoon route --findings examples/inspector.json \
               <div id="panel-queue" role="tabpanel" aria-labelledby="tab-queue" tabindex="0">
                 <div class="tabpanel-inner">
                   <div id="sim-queue-cards" class="sim-queue-list">
-                    <!-- Persistent Card 1 -->
                     <article id="card-web-patch" class="queue-card is-p0">
                       <div class="queue-card-head">
                         <div class="queue-card-title-group">
@@ -590,7 +792,6 @@ patch-raccoon route --findings examples/inspector.json \
                       </details>
                     </article>
 
-                    <!-- Persistent Card 2 -->
                     <article id="card-web-mitigate" class="queue-card is-p0">
                       <div class="queue-card-head">
                         <div class="queue-card-title-group">
@@ -615,7 +816,6 @@ patch-raccoon route --findings examples/inspector.json \
                       </details>
                     </article>
 
-                    <!-- Persistent Card 3 -->
                     <article id="card-checkout" class="queue-card is-p0">
                       <div class="queue-card-head">
                         <div class="queue-card-title-group">
@@ -640,7 +840,6 @@ patch-raccoon route --findings examples/inspector.json \
                       </details>
                     </article>
 
-                    <!-- Persistent Card 4 -->
                     <article id="card-host" class="queue-card is-p1">
                       <div class="queue-card-head">
                         <div class="queue-card-title-group">
@@ -665,7 +864,6 @@ patch-raccoon route --findings examples/inspector.json \
                       </details>
                     </article>
 
-                    <!-- Persistent Card 5 -->
                     <article id="card-workers" class="queue-card">
                       <div class="queue-card-head">
                         <div class="queue-card-title-group">
@@ -690,7 +888,6 @@ patch-raccoon route --findings examples/inspector.json \
                       </details>
                     </article>
 
-                    <!-- Persistent Card 6 -->
                     <article id="card-archive" class="queue-card is-demoted">
                       <div class="queue-card-head">
                         <div class="queue-card-title-group">
@@ -755,15 +952,169 @@ patch-raccoon route --findings examples/inspector.json \
     </section>
 
     <!-- ====================================================================
-         03 · INTERACTIVE PIPELINE & SECURITY HARDENING EXPLORER
+         04 · INTERACTIVE END-TO-END SETUP CONFIGURATOR (4-PHASE STEPPER)
          ==================================================================== -->
-    <section id="architecture" class="section-block">
+    <section id="setup-guide" class="section-block">
       <div class="shell">
-        <p class="section-eyebrow">03 · Defense-in-Depth &amp; Engine Internals</p>
-        <h2 class="section-title">Hardened file, environment, and transport boundaries across every stage</h2>
+        <p class="section-eyebrow">04 · End-to-End Setup Configurator</p>
+        <h2 class="section-title">From zero to repeatable weekly triage in four steps</h2>
         <p class="section-lead">
-          Select any stage of the pipeline below to inspect how Patch Raccoon validates untrusted files,
-          prevents ambient cloud-endpoint hijacking, and guarantees deterministic action IDs.
+          Select your findings source, runtime platform, and tracking preference below. Every generated
+          step uses exact installed-wheel commands, enforces <code>umask 077</code>, and clearly marks
+          what runs 100% offline versus optional read-only collection or approved ticket writes.
+        </p>
+
+        <div class="setup-configurator">
+          <!-- 3-Axis Environment Picker -->
+          <div class="setup-picker-bar">
+            <div role="group" aria-label="Choose findings source">
+              <span class="picker-group-label">1. Findings Source</span>
+              <div class="seg-pills">
+                <button class="seg-btn" type="button" data-setup-axis="source" data-setup-val="file" aria-pressed="true">Local File (Trivy / JSON)</button>
+                <button class="seg-btn" type="button" data-setup-axis="source" data-setup-val="aws" aria-pressed="false">AWS Inspector SSO</button>
+                <button class="seg-btn" type="button" data-setup-axis="source" data-setup-val="gcp" aria-pressed="false">GCP Artifact Analysis</button>
+              </div>
+            </div>
+
+            <div role="group" aria-label="Choose workload runtime">
+              <span class="picker-group-label">2. Runtime Inventory</span>
+              <div class="seg-pills">
+                <button class="seg-btn" type="button" data-setup-axis="runtime" data-setup-val="none" aria-pressed="false">None Yet</button>
+                <button class="seg-btn" type="button" data-setup-axis="runtime" data-setup-val="ecs" aria-pressed="true">Amazon ECS</button>
+                <button class="seg-btn" type="button" data-setup-axis="runtime" data-setup-val="k8s" aria-pressed="false">Kubernetes / EKS</button>
+              </div>
+            </div>
+
+            <div role="group" aria-label="Choose tracking destination">
+              <span class="picker-group-label">3. Handoff &amp; Tracking</span>
+              <div class="seg-pills">
+                <button class="seg-btn" type="button" data-setup-axis="dest" data-setup-val="local" aria-pressed="true">Private Files Only</button>
+                <button class="seg-btn" type="button" data-setup-axis="dest" data-setup-val="github" aria-pressed="false">GitHub Issues</button>
+                <button class="seg-btn" type="button" data-setup-axis="dest" data-setup-val="jira" aria-pressed="false">Jira Cloud</button>
+                <button class="seg-btn" type="button" data-setup-axis="dest" data-setup-val="gitlab" aria-pressed="false">GitLab</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Least-Privilege & Network Boundary Summary -->
+          <div class="setup-trust-strip">
+            <div class="trust-item">
+              <strong>Access Needed:</strong>
+              <span id="setup-trust-auth">ECS reader (ecs:ListTasks, ecs:DescribeTasks)</span>
+            </div>
+            <div class="trust-item">
+              <strong>Trust Boundary:</strong>
+              <span id="setup-trust-net">100% air-gapped end to end (0 outbound network calls)</span>
+            </div>
+            <button id="copy-full-setup-btn" class="copy-btn" type="button" data-copy="">
+              Copy All 4 Phases
+            </button>
+          </div>
+
+          <!-- Connected 4-Phase Vertical Timeline -->
+          <div class="e2e-timeline">
+            <!-- PHASE 1 -->
+            <div class="e2e-phase">
+              <div class="e2e-step-badge">01</div>
+              <div class="e2e-phase-card">
+                <div class="e2e-phase-top">
+                  <h3 class="e2e-phase-title">Install in a virtual environment &amp; smoke-test offline</h3>
+                  <span id="e2e-boundary-1" class="e2e-phase-boundary">100% Offline</span>
+                </div>
+                <p class="e2e-phase-desc">
+                  Create a dedicated operator directory with <code>umask 077</code> and verify the zero-dependency CLI against the built-in synthetic fixture.
+                </p>
+                <div class="cmd-box">
+                  <div class="cmd-head">
+                    <span>Phase 01 · Bootstrap</span>
+                    <button id="e2e-copy-1" class="copy-btn" type="button" data-copy="">Copy</button>
+                  </div>
+                  <pre class="cmd-pre"><code id="e2e-code-1"></code></pre>
+                </div>
+                <div id="e2e-chips-1" class="artifact-chips"></div>
+              </div>
+            </div>
+
+            <!-- PHASE 2 -->
+            <div class="e2e-phase">
+              <div class="e2e-step-badge">02</div>
+              <div class="e2e-phase-card">
+                <div class="e2e-phase-top">
+                  <h3 class="e2e-phase-title">Prepare findings &amp; convert runtime digest inventory</h3>
+                  <span id="e2e-boundary-2" class="e2e-phase-boundary">100% Offline</span>
+                </div>
+                <p class="e2e-phase-desc">
+                  Stage your scanner export (or verified read-only Inspector capture) and convert container runtime observations into immutable digest inventory.
+                </p>
+                <div class="cmd-box">
+                  <div class="cmd-head">
+                    <span>Phase 02 · Evidence Intake</span>
+                    <button id="e2e-copy-2" class="copy-btn" type="button" data-copy="">Copy</button>
+                  </div>
+                  <pre class="cmd-pre"><code id="e2e-code-2"></code></pre>
+                </div>
+                <div id="e2e-chips-2" class="artifact-chips"></div>
+              </div>
+            </div>
+
+            <!-- PHASE 3 -->
+            <div class="e2e-phase">
+              <div class="e2e-step-badge">03</div>
+              <div class="e2e-phase-card">
+                <div class="e2e-phase-top">
+                  <h3 class="e2e-phase-title">Save a reusable setup &amp; run your first private queue</h3>
+                  <span id="e2e-boundary-3" class="e2e-phase-boundary">100% Offline Engine</span>
+                </div>
+                <p class="e2e-phase-desc">
+                  <code>patch-raccoon connect --save</code> records file paths, SLA policy, and target scopes (never credentials) so weekly runs stay repeatable.
+                </p>
+                <div class="cmd-box">
+                  <div class="cmd-head">
+                    <span>Phase 03 · Saved Configuration &amp; Ranking</span>
+                    <button id="e2e-copy-3" class="copy-btn" type="button" data-copy="">Copy</button>
+                  </div>
+                  <pre class="cmd-pre"><code id="e2e-code-3"></code></pre>
+                </div>
+                <div id="e2e-chips-3" class="artifact-chips"></div>
+              </div>
+            </div>
+
+            <!-- PHASE 4 -->
+            <div class="e2e-phase">
+              <div class="e2e-step-badge">04</div>
+              <div class="e2e-phase-card">
+                <div class="e2e-phase-top">
+                  <h3 class="e2e-phase-title">Distribute scoped owner handoffs or apply approved ticket plans</h3>
+                  <span id="e2e-boundary-4" class="e2e-phase-boundary">100% Offline Verification</span>
+                </div>
+                <p class="e2e-phase-desc">
+                  Export team-filtered dossiers and privacy-safe metrics—or draft an offline ticket plan, review its SHA-256 digest, and apply approved updates.
+                </p>
+                <div class="cmd-box">
+                  <div class="cmd-head">
+                    <span>Phase 04 · Handoff &amp; Repeatable Governance</span>
+                    <button id="e2e-copy-4" class="copy-btn" type="button" data-copy="">Copy</button>
+                  </div>
+                  <pre class="cmd-pre"><code id="e2e-code-4"></code></pre>
+                </div>
+                <div id="e2e-chips-4" class="artifact-chips"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         05 · SECURITY HARDENING EXPLORER & DOCUMENTATION HUB
+         ==================================================================== -->
+    <section id="architecture" class="section-block" style="border-bottom: 0;">
+      <div class="shell">
+        <p class="section-eyebrow">05 · Defense-in-Depth &amp; Reference Guides</p>
+        <h2 class="section-title">Hardened boundaries across every file, environment, and transport stage</h2>
+        <p class="section-lead">
+          Inspect the security guarantees enforced across the codebase below, or jump directly into
+          any operator reference manual.
         </p>
 
         <div class="arch-explorer">
@@ -919,66 +1270,6 @@ Slots:     @dataclass(slots=True) models</code></pre>
             </div>
           </div>
         </div>
-      </div>
-    </section>
-
-    <!-- ====================================================================
-         04 · OPERATOR CLI RECIPE BUILDER & DOCUMENTATION HUB
-         ==================================================================== -->
-    <section id="operator-hub" class="section-block" style="border-bottom: 0;">
-      <div class="shell">
-        <p class="section-eyebrow">04 · Operator Quickstart &amp; Reference Hub</p>
-        <h2 class="section-title">Ready-to-run offline recipes &amp; complete documentation index</h2>
-        <p class="section-lead">
-          Every recipe below works identically from an installed wheel (<code>patch-raccoon</code>) or a clean
-          source checkout using the bundled synthetic fixtures under <code>examples/</code>.
-        </p>
-
-        <div class="builder-grid">
-          <div class="recipe-menu" role="group" aria-label="Select CLI workflow recipe">
-            <button class="recipe-btn" type="button" data-recipe="demo" aria-pressed="true">
-              <span class="recipe-btn-title">1. Five-Second Offline Demo</span>
-              <span class="recipe-btn-sub">patch-raccoon demo</span>
-            </button>
-            <button class="recipe-btn" type="button" data-recipe="local" aria-pressed="false">
-              <span class="recipe-btn-title">2. Rank Local Trivy / Inspector File</span>
-              <span class="recipe-btn-sub">patch-raccoon local · rank --output</span>
-            </button>
-            <button class="recipe-btn" type="button" data-recipe="oci" aria-pressed="false">
-              <span class="recipe-btn-title">3. Multi-Arch OCI Digest Resolution</span>
-              <span class="recipe-btn-sub">--workloads · --digest-map</span>
-            </button>
-            <button class="recipe-btn" type="button" data-recipe="handoff" aria-pressed="false">
-              <span class="recipe-btn-title">4. Scoped Team Handoff &amp; Routing</span>
-              <span class="recipe-btn-sub">route · --handoff-owner shop</span>
-            </button>
-            <button class="recipe-btn" type="button" data-recipe="weekly" aria-pressed="false">
-              <span class="recipe-btn-title">5. Saved Setup &amp; Weekly Pilot</span>
-              <span class="recipe-btn-sub">connect --save · run pilot</span>
-            </button>
-          </div>
-
-          <div class="recipe-card">
-            <h3 id="recipe-title" class="recipe-card-title">Zero-Account Offline Demo (5 Seconds)</h3>
-            <p id="recipe-desc" class="recipe-card-desc">
-              Runs the bundled 27-finding synthetic fixture in-memory with zero network calls, zero credentials, and zero third-party packages.
-            </p>
-            <div class="cmd-box">
-              <div class="cmd-head">
-                <span>POSIX Shell</span>
-                <button
-                  id="recipe-copy-btn"
-                  class="copy-btn"
-                  type="button"
-                  data-copy="python3 -m venv .venv && . .venv/bin/activate&#10;python -m pip install .&#10;patch-raccoon demo"
-                >Copy</button>
-              </div>
-              <pre class="cmd-pre"><code id="recipe-code">python3 -m venv .venv &amp;&amp; . .venv/bin/activate
-python -m pip install .
-patch-raccoon demo</code></pre>
-            </div>
-          </div>
-        </div>
 
         <!-- Direct Documentation Reference Matrix -->
         <div class="docs-matrix" aria-label="Operator documentation guides">
@@ -991,22 +1282,22 @@ patch-raccoon demo</code></pre>
             <span class="doc-card-path"><span>docs/README.md</span><span>→</span></span>
           </a>
 
-          <a class="doc-card" href="inputs.md">
+          <a class="doc-card" href="setup.md">
             <div>
-              <span class="doc-card-tag">Schemas &amp; Wheel Build</span>
-              <h3 class="doc-card-title">Input Contract &amp; Offline Install</h3>
-              <p class="doc-card-desc">Inspector, Trivy, portable JSON, CISA KEV, daily EPSS schemas, and air-gapped wheel installation.</p>
+              <span class="doc-card-tag">Onboarding &amp; IAM</span>
+              <h3 class="doc-card-title">Setup &amp; Least-Privilege Readers</h3>
+              <p class="doc-card-desc">Saved setups, SLA policy JSON, short-lived AWS SSO reader policies, and offline wheel installs.</p>
             </div>
-            <span class="doc-card-path"><span>docs/inputs.md</span><span>→</span></span>
+            <span class="doc-card-path"><span>docs/setup.md</span><span>→</span></span>
           </a>
 
-          <a class="doc-card" href="outputs.md">
+          <a class="doc-card" href="workload-inventory.md">
             <div>
-              <span class="doc-card-tag">Reports &amp; Receipts</span>
-              <h3 class="doc-card-title">Output Formats &amp; Reading Guide</h3>
-              <p class="doc-card-desc">How to read 0600 briefs, action JSON, scoped owner Markdown/CSV, and allowlisted metrics-jsonl.</p>
+              <span class="doc-card-tag">Runtime Proof</span>
+              <h3 class="doc-card-title">ECS &amp; Kubernetes Inventory</h3>
+              <p class="doc-card-desc">Capture and convert running ECS task and Kubernetes Pod digests offline with scope reconciliation.</p>
             </div>
-            <span class="doc-card-path"><span>docs/outputs.md</span><span>→</span></span>
+            <span class="doc-card-path"><span>docs/workload-inventory.md</span><span>→</span></span>
           </a>
 
           <a class="doc-card" href="installed-dependencies.md">
@@ -1048,8 +1339,8 @@ patch-raccoon demo</code></pre>
       </div>
       <nav class="footer-links" aria-label="Footer documentation links">
         <a href="../README.md">Repository</a>
-        <a href="setup.md">Setup &amp; IAM</a>
-        <a href="workload-inventory.md">Workload Inventory</a>
+        <a href="inputs.md">Input Contract</a>
+        <a href="outputs.md">Output Contract</a>
         <a href="ticket-planning.md">Ticket Planning</a>
         <a href="ticket-delivery.md">Ticket Delivery</a>
         <a href="../SECURITY.md">Security</a>
