@@ -927,73 +927,594 @@
   renderWorkbench(false);
 
   /* ========================================================================
-     7. Operator Workflow Recipe Builder
+     7. Interactive Input-to-Output Dataflow & Deliverable Blueprint
      ======================================================================== */
-  const RECIPES = {
-    demo: {
-      title: "Zero-Account Offline Demo (5 Seconds)",
-      desc: "Runs the bundled 27-finding synthetic fixture in-memory with zero network calls, zero credentials, and zero third-party packages.",
-      cmd: "python3 -m venv .venv && . .venv/bin/activate\npython -m pip install .\npatch-raccoon demo"
+  const DF_ITEMS = {
+    "out-brief": {
+      kind: "output",
+      eyebrow: "Deliverable 01 · Human Triage Summary",
+      title: "First-View Operator Brief (private/brief.txt)",
+      desc: "Leads with distinct work counts, visible inventory uncertainty, largest grouped patch wins, and top P0/P1 action cards so an operator sees what truly matters in two minutes.",
+      audience: "Security / platform triage operator",
+      mode: "0600 private file (--output required)",
+      flag: "--format brief --output private/brief.txt",
+      inputs: ["in-scans", "in-workloads", "in-threats", "in-lineage"],
+      stages: ["st-1", "st-2", "st-3", "st-4", "st-5"],
+      sample: [
+        "Work to review: changes | distinct scanner findings",
+        "  Observed image patches: 4 | 4",
+        "  Host patches: 2 | 3",
+        "  No-fix mitigations: 2 | 1",
+        "  Unknown-workload image patches: 20 | 20",
+        "Largest grouped patch candidate: queue #7, 2 findings across 2 assets.",
+        "",
+        "Act now (P0) | demo-lib (reported 1.2.3 -> 1.2.4)",
+        "  Where: web-prod (us-east-1 / web@sha256:aaaaaaaaaaaa) [deployment observed]",
+        "  Action ID: d4e0c171dc05e71acf09"
+      ].join("\n")
     },
-    local: {
-      title: "Rank a Local Trivy or Inspector Export",
-      desc: "Turns any regular-file Inspector, Trivy, or portable JSON snapshot into an owner-only (0600) private brief.",
-      cmd: "umask 077 && mkdir -p private\npatch-raccoon local examples/trivy-dependencies.json\n# Or write a private 0600 brief explicitly:\npatch-raccoon rank --findings examples/inspector.json \\\n  --workloads examples/workloads.json \\\n  --kev examples/kev.json --epss examples/epss.csv \\\n  --as-of \"$(cat examples/as-of.txt)\" \\\n  --format brief --output private/brief.txt"
+    "out-handoff": {
+      kind: "output",
+      eyebrow: "Deliverable 02 · Zero-Leak Team Dossier",
+      title: "Team-Scoped Markdown & CSV (private/shop.md · shop.csv)",
+      desc: "Filters the queue strictly to one verified owner or change target (--handoff-owner shop), giving that team exact package fixes and verification steps without exposing sibling teams' assets.",
+      audience: "Application or service team owner",
+      mode: "0600 scoped Markdown or spreadsheet CSV",
+      flag: "--format markdown --handoff-owner shop --output private/shop.md",
+      inputs: ["in-scans", "in-workloads", "in-threats", "in-lineage"],
+      stages: ["st-1", "st-2", "st-3", "st-4", "st-5"],
+      sample: [
+        "# Patch queue (Scoped to owner: shop)",
+        "",
+        "| Work | Changes | Distinct scanner findings |",
+        "| --- | --- | --- |",
+        "| Observed image patches | 1 | 1 |",
+        "",
+        "## P0_NOW PATCH",
+        "  Package: example-lib (1.2.3 -> 1.2.4)",
+        "  Change target: checkout/container · Asset: ghcr.io/example/checkout@sha256:dddd…",
+        "  Verify: Rescan replacement digest & confirm in runtime inventory."
+      ].join("\n")
     },
-    oci: {
-      title: "Multi-Platform OCI Index & Digest Resolution",
-      desc: "Resolves scanned child platform manifests (linux/amd64) against running OCI index digests without trusting mutable image tags.",
-      cmd: "umask 077 && mkdir -p private\npatch-raccoon rank --findings examples/inspector.json \\\n  --workloads examples/review-demos/workloads-index.json \\\n  --digest-map examples/review-demos/digest-map.json \\\n  --kev examples/kev.json \\\n  --as-of \"$(cat examples/as-of.txt)\" \\\n  --format brief --output private/oci-brief.txt"
+    "out-queue": {
+      kind: "output",
+      eyebrow: "Deliverable 03 · Machine-Verifiable Ledger",
+      title: "Full Queue v3 & Trend Snapshot (queue.json · snapshot.json)",
+      desc: "Preserves every ranked action, reason code, evidence tier, and stable 20-hex Action ID—enabling deterministic week-over-week comparison (--previous) and unexpected finding-drop alerts.",
+      audience: "Offline automation & weekly trend comparison",
+      mode: "0600 canonical JSON",
+      flag: "--format json --output private/queue.json",
+      inputs: ["in-scans", "in-workloads", "in-threats", "in-lineage", "in-policy"],
+      stages: ["st-1", "st-2", "st-3", "st-4", "st-5"],
+      sample: JSON.stringify({
+        schema: "patch-raccoon/queue/v3",
+        as_of: "2026-12-09T20:00:00+00:00",
+        findings_ranked: 27,
+        actions_total: 28,
+        top_action: {
+          id: "d4e0c171dc05e71acf09",
+          priority: "P0_NOW",
+          type: "PATCH",
+          package: "demo-lib",
+          target_version: "1.2.4",
+          evidence_kind: "installed_file"
+        }
+      }, null, 2)
     },
-    handoff: {
-      title: "Scoped Team Handoff & Fail-Closed Routing Preview",
-      desc: "Generates a team-scoped Markdown handoff (0600) and a routing preview that holds unverified urgent OS base-image patches.",
-      cmd: "umask 077 && mkdir -p private\npatch-raccoon route --findings examples/inspector.json \\\n  --workloads examples/workloads.json --kev examples/kev.json \\\n  --as-of \"$(cat examples/as-of.txt)\" \\\n  --routing-policy examples/setups/routing-policy.json \\\n  --output private/routing.json\n\npatch-raccoon rank --findings examples/portable.json \\\n  --workloads examples/workloads.json \\\n  --as-of \"$(cat examples/as-of.txt)\" \\\n  --format markdown --handoff-owner shop \\\n  --output private/shop.md"
+    "out-metrics": {
+      kind: "output",
+      eyebrow: "Deliverable 04 · Privacy-Safe Telemetry",
+      title: "Allowlisted Aggregate Metrics (metrics-jsonl)",
+      desc: "Emits a single JSONL record containing only aggregate priority, action-type, and evidence-gap counters—guaranteed free of hostnames, account IDs, file paths, or CVE identifiers.",
+      audience: "Engineering leadership & trend dashboards",
+      mode: "Allowlisted stdout or appendable JSONL",
+      flag: "--format metrics-jsonl",
+      inputs: ["in-scans", "in-workloads", "in-threats"],
+      stages: ["st-1", "st-2", "st-3", "st-4"],
+      sample: JSON.stringify({
+        schema: "patch-raccoon.metrics.v1",
+        as_of: "2026-12-09T20:00:00+00:00",
+        findings_ranked: 27,
+        actions_total: 28,
+        actions_by_priority: { P0_NOW: 3, P1_NEXT: 3, P2_VERIFY: 22, P3_PLAN: 0 },
+        urgent_findings_outside_severity_top: 4,
+        evidence_without_owner: 1
+      }, null, 2)
     },
-    weekly: {
-      title: "Guided Weekly Pilot & Cryptographic Receipt Check",
-      desc: "Runs a repeatable private weekly preview under a single evaluation timestamp and verifies the resulting receipt hash offline.",
-      cmd: "umask 077 && mkdir -p private\npatch-raccoon connect --source file \\\n  --file examples/inspector.json \\\n  --workloads examples/workloads.json \\\n  --kev examples/kev.json --epss examples/epss.csv \\\n  --policy examples/setups/policy.json \\\n  --destination none --save pilot\n\npatch-raccoon run pilot"
+    "out-tickets": {
+      kind: "output",
+      eyebrow: "Deliverable 05 · Gated External Workflows",
+      title: "Fail-Closed Routing, Ticket Plan & 0600 SQLite Receipts",
+      desc: "Classifies owner routes offline, aborts grouped planning (exit 2) if any P0/P1 route is held, defaults outbound tickets to reference-only privacy, and tracks idempotent updates in a 0600 SQLite ledger.",
+      audience: "GitHub Issues, GitLab, or Jira Cloud / Server",
+      mode: "Offline plan + explicit SHA-256 approved apply",
+      flag: "patch-raccoon route ... && patch-raccoon plan ...",
+      inputs: ["in-scans", "in-workloads", "in-threats", "in-lineage", "in-policy"],
+      stages: ["st-1", "st-2", "st-3", "st-4", "st-5"],
+      sample: JSON.stringify({
+        schema: "patch-raccoon/routing-preview/v1",
+        urgent_gate: "FAIL_CLOSED_EXIT_2_IF_HELD",
+        outbound_default: "visibility=confidential;detail=reference-only",
+        sample_route: {
+          id: "d4e0c171dc05e71acf09",
+          priority: "P0_NOW",
+          status: "review_required",
+          review_reasons: ["base_lineage_unverified"]
+        }
+      }, null, 2)
+    },
+    "in-scans": {
+      kind: "input",
+      eyebrow: "Input 01 · Primary Findings Snapshot (Required)",
+      title: "AWS Inspector, Trivy SchemaVersion 2, or Portable v1 JSON",
+      desc: "Opened via nonblocking file-descriptor verification (O_NONBLOCK + S_ISREG) with byte ceilings. Normalizes package locators, advisories, reported fixes, and EC2 runtime observations.",
+      audience: "Feeds all 5 outputs",
+      mode: "Local regular file or verified capture directory",
+      flag: "--findings export.json (or --findings-dir DIR)",
+      inputs: ["in-scans"],
+      outputs: ["out-brief", "out-handoff", "out-queue", "out-metrics", "out-tickets"],
+      stages: ["st-1", "st-3", "st-4", "st-5"],
+      sample: "# Quickest way to rank any supported local file:\numask 077 && mkdir -p private\npatch-raccoon local examples/inspector.json"
+    },
+    "in-workloads": {
+      kind: "input",
+      eyebrow: "Input 02 · Runtime Deployment Proof (Optional)",
+      title: "ECS Tasks, Kubernetes Pods, and Host Workload Inventory",
+      desc: "Joins scanned images to live workloads strictly by account, region, and immutable SHA-256 digest. Elevates public/live services above dormant registry archives and binds team change targets.",
+      audience: "Enriches prioritization, grouping & team handoffs",
+      mode: "Converted offline via patch-raccoon convert ecs|kubernetes",
+      flag: "--workloads private/workloads.json",
+      inputs: ["in-workloads"],
+      outputs: ["out-brief", "out-handoff", "out-queue", "out-metrics", "out-tickets"],
+      stages: ["st-1", "st-2", "st-3", "st-4"],
+      sample: "patch-raccoon convert kubernetes \\\n  --observed-at \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \\\n  --cluster prod-eks --output private/workloads.json private/pods.json"
+    },
+    "in-threats": {
+      kind: "input",
+      eyebrow: "Input 03 · Exploitation Intelligence (Optional)",
+      title: "Local CISA KEV Catalog & Daily FIRST EPSS Snapshot",
+      desc: "Identifies vulnerabilities actively exploited in the wild (KEV) or carrying high exploitation probability (EPSS >= 0.10), rescuing low-CVSS emergencies hidden outside raw top-20 lists.",
+      audience: "Drives P0_NOW and P1_NEXT urgency tiers",
+      mode: "Local JSON & .csv / .csv.gz snapshots (0 network calls)",
+      flag: "--kev kev.json --epss epss.csv.gz",
+      inputs: ["in-threats"],
+      outputs: ["out-brief", "out-handoff", "out-queue", "out-metrics", "out-tickets"],
+      stages: ["st-1", "st-3"],
+      sample: "# Without --kev, KEV status stays explicitly 'unknown' (never assumed clean)\npatch-raccoon rank --findings examples/inspector.json \\\n  --kev examples/kev.json --epss examples/epss.csv \\\n  --output private/brief.txt --format brief"
+    },
+    "in-lineage": {
+      kind: "input",
+      eyebrow: "Input 04 · Build & Multi-Arch Provenance (Optional)",
+      title: "OCI Index Digest Map, Package Graph & SLSA Base Lineage",
+      desc: "Bridges multi-platform OCI index digests to scanned child manifests, walks transitive dependencies up to direct manifest introducers, and groups verified shared base-image rebuilds.",
+      audience: "Prevents misrouted app vs. base-image tickets",
+      mode: "Local JSON sidecars from build / SBOM provenance",
+      flag: "--digest-map · --package-graph · --base-lineage",
+      inputs: ["in-lineage"],
+      outputs: ["out-brief", "out-handoff", "out-queue", "out-tickets"],
+      stages: ["st-1", "st-2", "st-3", "st-4"],
+      sample: "patch-raccoon rank --findings examples/inspector.json \\\n  --workloads examples/review-demos/workloads-index.json \\\n  --digest-map examples/review-demos/digest-map.json \\\n  --format brief --output private/oci-brief.txt"
+    },
+    "in-policy": {
+      kind: "input",
+      eyebrow: "Input 05 · Governance & Ownership Rules (Optional)",
+      title: "SLA Policy Thresholds, Resource Tags & Routing Policy",
+      desc: "Applies custom severity SLA windows (e.g. CRITICAL=15d, HIGH=30d), reconciles reviewed AWS resource tags, and maps actions deterministically to GitHub, GitLab, or Jira destinations.",
+      audience: "Controls SLA breaches, routing & ticket plans",
+      mode: "Saved in private/<setup>.json via patch-raccoon connect",
+      flag: "--policy policy.json --routing-policy routing-policy.json",
+      inputs: ["in-policy"],
+      outputs: ["out-queue", "out-tickets"],
+      stages: ["st-1", "st-3", "st-5"],
+      sample: "{\n  \"sla_days\": { \"CRITICAL\": 15, \"HIGH\": 30 },\n  \"top\": 5\n}"
     }
   };
 
-  const recipeBtns = Array.from(document.querySelectorAll(".recipe-btn[data-recipe]"));
-  const recipeTitle = document.getElementById("recipe-title");
-  const recipeDesc = document.getElementById("recipe-desc");
-  const recipeCode = document.getElementById("recipe-code");
-  const recipeCopy = document.getElementById("recipe-copy-btn");
+  const dfSchematic = document.getElementById("df-schematic");
+  const dfSvg = document.getElementById("df-svg-wires");
+  const dfEngineBox = document.getElementById("df-engine-core");
+  const dfInBtns = Array.from(document.querySelectorAll("[data-df-in]"));
+  const dfOutBtns = Array.from(document.querySelectorAll("[data-df-out]"));
+  const dfStages = Array.from(document.querySelectorAll("[data-df-stage]"));
 
-  recipeBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      const key = btn.getAttribute("data-recipe") || "demo";
-      const rec = RECIPES[key];
-      if (!rec) return;
-      recipeBtns.forEach(function (b) {
-        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+  const diEyebrow = document.getElementById("di-eyebrow");
+  const diTitle = document.getElementById("di-title");
+  const diDesc = document.getElementById("di-desc");
+  const diAudience = document.getElementById("di-audience");
+  const diMode = document.getElementById("di-mode");
+  const diFlag = document.getElementById("di-flag");
+  const diSample = document.getElementById("di-sample-pre");
+  const diCopyBtn = document.getElementById("di-copy-btn");
+
+  let selectedDfKey = "out-brief";
+
+  function drawDataflowWires() {
+    if (!dfSchematic || !dfSvg || !dfEngineBox) return;
+    if (window.innerWidth <= 1024) {
+      dfSvg.innerHTML = "";
+      return;
+    }
+    const boardRect = dfSchematic.getBoundingClientRect();
+    if (boardRect.width < 100) return;
+    dfSvg.setAttribute("viewBox", "0 0 " + boardRect.width + " " + boardRect.height);
+
+    const item = DF_ITEMS[selectedDfKey] || DF_ITEMS["out-brief"];
+    const activeInputs = new Set(item.inputs || []);
+    const activeOutputs = new Set(item.kind === "output" ? [selectedDfKey] : (item.outputs || []));
+
+    const engRect = dfEngineBox.getBoundingClientRect();
+    const engLeftX = engRect.left - boardRect.left;
+    const engRightX = engRect.right - boardRect.left;
+    const engCenterY = engRect.top - boardRect.top + engRect.height * 0.5;
+
+    const paths = [];
+
+    dfInBtns.forEach(function (btn, idx) {
+      const id = btn.getAttribute("data-df-in");
+      const r = btn.getBoundingClientRect();
+      const x1 = r.right - boardRect.left;
+      const y1 = r.top - boardRect.top + r.height * 0.5;
+      const y2 = engCenterY + (idx - 2) * 18;
+      const cx1 = x1 + (engLeftX - x1) * 0.52;
+      const cx2 = engLeftX - (engLeftX - x1) * 0.42;
+      const lit = activeInputs.has(id);
+      paths.push({
+        d: "M " + x1.toFixed(1) + " " + y1.toFixed(1) +
+           " C " + cx1.toFixed(1) + " " + y1.toFixed(1) + ", " +
+           cx2.toFixed(1) + " " + y2.toFixed(1) + ", " +
+           engLeftX.toFixed(1) + " " + y2.toFixed(1),
+        cls: lit ? "df-wire is-lit" : "df-wire",
+        lit: lit
       });
-      if (recipeTitle) recipeTitle.textContent = rec.title;
-      if (recipeDesc) recipeDesc.textContent = rec.desc;
-      if (recipeCode) recipeCode.textContent = rec.cmd;
-      if (recipeCopy) recipeCopy.setAttribute("data-copy", rec.cmd);
+    });
+
+    dfOutBtns.forEach(function (btn, idx) {
+      const id = btn.getAttribute("data-df-out");
+      const r = btn.getBoundingClientRect();
+      const x2 = r.left - boardRect.left;
+      const y2 = r.top - boardRect.top + r.height * 0.5;
+      const y1 = engCenterY + (idx - 2) * 18;
+      const cx1 = engRightX + (x2 - engRightX) * 0.42;
+      const cx2 = x2 - (x2 - engRightX) * 0.52;
+      const lit = activeOutputs.has(id);
+      paths.push({
+        d: "M " + engRightX.toFixed(1) + " " + y1.toFixed(1) +
+           " C " + cx1.toFixed(1) + " " + y1.toFixed(1) + ", " +
+           cx2.toFixed(1) + " " + y2.toFixed(1) + ", " +
+           x2.toFixed(1) + " " + y2.toFixed(1),
+        cls: lit ? "df-wire is-lit-amber" : "df-wire",
+        lit: lit
+      });
+    });
+
+    /* Paint unlit background wires first, lit active wires on top */
+    paths.sort(function (a, b) { return (a.lit ? 1 : 0) - (b.lit ? 1 : 0); });
+
+    dfSvg.innerHTML = paths.map(function (p) {
+      return '<path class="' + p.cls + '" d="' + p.d + '"/>';
+    }).join("");
+  }
+
+  function selectDataflowNode(key) {
+    const item = DF_ITEMS[key];
+    if (!item) return;
+    selectedDfKey = key;
+
+    const activeInputs = new Set(item.inputs || []);
+    const activeOutputs = new Set(item.kind === "output" ? [key] : (item.outputs || []));
+    const activeStages = new Set(item.stages || []);
+
+    dfInBtns.forEach(function (btn) {
+      const id = btn.getAttribute("data-df-in");
+      const isSel = key === id;
+      const isConn = !isSel && activeInputs.has(id);
+      btn.classList.toggle("is-selected", isSel);
+      btn.classList.toggle("is-connected", isConn);
+      btn.classList.toggle("is-dimmed", !isSel && !isConn);
+      btn.setAttribute("aria-pressed", isSel ? "true" : "false");
+    });
+
+    dfOutBtns.forEach(function (btn) {
+      const id = btn.getAttribute("data-df-out");
+      const isSel = key === id;
+      const isConn = !isSel && activeOutputs.has(id);
+      btn.classList.toggle("is-selected", isSel);
+      btn.classList.toggle("is-connected", isConn);
+      btn.classList.toggle("is-dimmed", !isSel && !isConn);
+      btn.setAttribute("aria-pressed", isSel ? "true" : "false");
+    });
+
+    dfStages.forEach(function (st) {
+      const id = st.getAttribute("data-df-stage");
+      const on = activeStages.has(id);
+      st.classList.toggle("is-active-stage", on);
+      st.classList.toggle("is-dimmed", !on);
+    });
+
+    if (diEyebrow) diEyebrow.textContent = item.eyebrow;
+    if (diTitle) diTitle.textContent = item.title;
+    if (diDesc) diDesc.textContent = item.desc;
+    if (diAudience) diAudience.textContent = item.audience;
+    if (diMode) diMode.textContent = item.mode;
+    if (diFlag) diFlag.textContent = item.flag;
+    if (diSample) diSample.textContent = item.sample;
+    if (diCopyBtn) diCopyBtn.setAttribute("data-copy", item.sample);
+
+    drawDataflowWires();
+  }
+
+  dfInBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      selectDataflowNode(btn.getAttribute("data-df-in"));
     });
   });
 
-  /* ========================================================================
-     8. Clipboard Copy Buttons
-     ======================================================================== */
-  document.querySelectorAll(".copy-btn").forEach(function (btn) {
+  dfOutBtns.forEach(function (btn) {
     btn.addEventListener("click", function () {
-      const text = btn.getAttribute("data-copy") || "";
-      if (!text || !navigator.clipboard || !navigator.clipboard.writeText) return;
-      navigator.clipboard.writeText(text).then(function () {
-        const prev = btn.textContent;
-        btn.textContent = "Copied";
-        btn.setAttribute("data-copied", "true");
-        setTimeout(function () {
-          btn.textContent = prev;
-          btn.removeAttribute("data-copied");
-        }, 1400);
+      selectDataflowNode(btn.getAttribute("data-df-out"));
+    });
+  });
+
+  if (dfSchematic) {
+    selectDataflowNode("out-brief");
+    window.addEventListener("resize", drawDataflowWires);
+    if ("ResizeObserver" in window) {
+      const ro = new ResizeObserver(function () { drawDataflowWires(); });
+      ro.observe(dfSchematic);
+    }
+  }
+
+  /* ========================================================================
+     8. Interactive End-to-End Setup Configurator (Source × Runtime × Target)
+     ======================================================================== */
+  const setupState = {
+    source: "file",
+    runtime: "ecs",
+    dest: "local"
+  };
+
+  const setupPickerBtns = Array.from(document.querySelectorAll(".seg-btn[data-setup-axis]"));
+  const elTrustAuth = document.getElementById("setup-trust-auth");
+  const elTrustNet = document.getElementById("setup-trust-net");
+  const elCopyAllSetup = document.getElementById("copy-full-setup-btn");
+
+  function renderSetupSteps() {
+    const src = setupState.source;
+    const rt = setupState.runtime;
+    const dst = setupState.dest;
+
+    /* 1. Least-Privilege & Network Boundary Summary */
+    const authParts = [];
+    if (src === "aws") authParts.push("AWS SSO reader (inspector2:ListFindings)");
+    if (rt === "ecs") authParts.push("ECS reader (ecs:ListTasks, ecs:DescribeTasks)");
+    if (rt === "k8s") authParts.push("kubectl Pod read in 1 namespace");
+    if (dst === "github") authParts.push("gh CLI Issues write on private repo");
+    if (dst === "jira") authParts.push("0600 <site>.netrc in PATCH_RACCOON_JIRA_NETRC_DIR");
+    if (dst === "gitlab") authParts.push("glab session with Issues/Notes write");
+
+    if (elTrustAuth) {
+      elTrustAuth.textContent = authParts.length
+        ? authParts.join(" + ")
+        : "0 cloud credentials or tracker tokens required";
+    }
+    if (elTrustNet) {
+      elTrustNet.textContent = (src === "aws" || dst !== "local")
+        ? "Ranking & planning stay 100% offline; collection/delivery run as separate explicit commands"
+        : "100% air-gapped end to end (0 outbound network calls)";
+    }
+
+    /* Phase 1: Workspace & Smoke-Test */
+    const p1Cmd = [
+      "python3 -m venv .venv && . .venv/bin/activate",
+      "python -m pip install .",
+      "umask 077 && mkdir -p private",
+      "patch-raccoon demo"
+    ].join("\n");
+
+    /* Phase 2: Collect & Convert Scoped Evidence */
+    const p2Lines = ["umask 077 && mkdir -p private"];
+    const p2Chips = [];
+    let p2Boundary = "100% Offline";
+    let p2IsNet = false;
+    let findingsFlag = "--file private/findings.json";
+
+    if (src === "file") {
+      p2Lines.push("# Place your Trivy SchemaVersion 2, Inspector, or Portable JSON in private/:");
+      p2Lines.push("cp /path/to/scanner-export.json private/findings.json");
+      p2Chips.push("private/findings.json");
+    } else if (src === "aws") {
+      p2Boundary = "Read-Only AWS CLI Capture";
+      p2IsNet = true;
+      p2Lines.push("# Authenticate short-lived reader session & collect verified Inspector pages:");
+      p2Lines.push("aws sso login --profile raccoon-read");
+      p2Lines.push("patch-raccoon collect --profile raccoon-read --region us-east-1 \\");
+      p2Lines.push("  --filters private/scope-filters.json --expect-total \"$EXPECTED_TOTAL\" \\");
+      p2Lines.push("  --destination private/capture-01");
+      findingsFlag = "--capture private/capture-01";
+      p2Chips.push("private/capture-01/ (verified pages)");
+    } else {
+      p2Lines.push("# Convert local GCP Artifact Analysis v1 occurrences offline (no credentials needed):");
+      p2Lines.push("patch-raccoon convert gcp --image us-docker.pkg.dev/proj/repo/web@sha256:... \\");
+      p2Lines.push("  --output-name gcp-findings raw-gcp-occurrences.json");
+      findingsFlag = "--file private/gcp-findings.json";
+      p2Chips.push("private/gcp-findings.json (0600)");
+    }
+
+    if (rt === "ecs") {
+      p2Lines.push("");
+      p2Lines.push("# Convert ECS ListTasks + DescribeTasks exports into digest-bound workload inventory:");
+      p2Lines.push("patch-raccoon convert ecs \\");
+      p2Lines.push("  --observed-at \"$(cat private/ecs-capture/observed-at.txt)\" \\");
+      p2Lines.push("  --listed-tasks private/ecs-capture/listed.json \\");
+      p2Lines.push("  --output private/workloads.json private/ecs-capture/describe-*.json");
+      p2Chips.push("private/workloads.json (0600)");
+    } else if (rt === "k8s") {
+      p2Lines.push("");
+      p2Lines.push("# Convert single-namespace Kubernetes Pod JSON into digest-bound workload inventory:");
+      p2Lines.push("patch-raccoon convert kubernetes \\");
+      p2Lines.push("  --observed-at \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \\");
+      p2Lines.push("  --cluster prod-cluster --output private/workloads.json private/pods.json");
+      p2Chips.push("private/workloads.json (0600)");
+    } else {
+      p2Lines.push("# Optional later: add --workloads from ECS or Kubernetes to separate live vs. dormant images.");
+    }
+    const p2Cmd = p2Lines.join("\n");
+
+    /* Phase 3: Save Setup & Generate Private Queue + Scoped Handoffs */
+    const p3Lines = ["umask 077"];
+    const connectParts = ["patch-raccoon connect"];
+    if (src === "aws") {
+      connectParts.push("  --source aws --profile raccoon-read --region us-east-1 --account 111111111111");
+    } else {
+      connectParts.push("  --source file " + findingsFlag);
+    }
+    if (rt !== "none") {
+      connectParts.push("  --workloads private/workloads.json");
+    }
+    connectParts.push("  --kev private/kev.json --epss private/epss.csv.gz");
+    connectParts.push("  --policy examples/setups/policy.json");
+
+    if (dst === "local") {
+      connectParts.push("  --destination none --save team-pilot");
+    } else if (dst === "github") {
+      connectParts.push("  --target github:sample-org/security-review --save team-pilot");
+    } else if (dst === "jira") {
+      connectParts.push("  --target 'jira:sample-team.atlassian.net/SEC/10001' --save team-pilot");
+    } else {
+      connectParts.push("  --target gitlab:sample-group/security/review --save team-pilot");
+    }
+
+    p3Lines.push(connectParts.join(" \\\n"));
+    p3Lines.push("");
+    if (src === "aws") {
+      p3Lines.push("patch-raccoon run team-pilot --capture private/capture-01");
+    } else {
+      p3Lines.push("patch-raccoon run team-pilot");
+    }
+    const p3Cmd = p3Lines.join("\n");
+    const p3Chips = ["private/team-pilot.json (0600)", "private/runs/<timestamp>/brief.txt", "private/runs/<timestamp>/queue.json"];
+
+    /* Phase 4: Weekly Verification & Optional Gated Ticket Delivery */
+    const p4Lines = [];
+    const p4Chips = [];
+    let p4Boundary = "100% Offline Verification";
+    let p4IsNet = false;
+
+    if (dst === "local") {
+      p4Lines.push("# Export a zero-leak Markdown handoff scoped to a single engineering owner:");
+      p4Lines.push("patch-raccoon rank " + (src === "aws" ? "--findings-dir private/capture-01" : ("--findings " + findingsFlag.replace("--file ", ""))) +
+        (rt !== "none" ? " \\\n  --workloads private/workloads.json" : "") +
+        " \\\n  --format markdown --handoff-owner web --output private/web-handoff.md");
+      p4Lines.push("");
+      p4Lines.push("# Emit privacy-safe aggregate metrics (0 asset names or CVEs) for weekly tracking:");
+      p4Lines.push("patch-raccoon rank " + (src === "aws" ? "--findings-dir private/capture-01" : ("--findings " + findingsFlag.replace("--file ", ""))) +
+        " --format metrics-jsonl >> private/weekly-metrics.jsonl");
+      p4Chips.push("private/web-handoff.md (0600)", "private/weekly-metrics.jsonl");
+    } else {
+      const targetSpec = dst === "github"
+        ? "github:sample-org/security-review"
+        : (dst === "jira" ? "jira:sample-team.atlassian.net/SEC/10001" : "gitlab:sample-group/security/review");
+      p4Boundary = "Offline Plan → Explicit Approved Write";
+      p4IsNet = true;
+      p4Lines.push("# 1. Build fail-closed grouped ticket plan offline (exits 2 if any P0/P1 route is held):");
+      p4Lines.push("patch-raccoon plan team-pilot --only '" + targetSpec + "' \\");
+      p4Lines.push("  --queue \"$RUN_DIR/queue.json\" --minimum-priority P1 --cap 10 --out weekly-review");
+      p4Lines.push("");
+      p4Lines.push("# 2. Inspect private/ticket-review-weekly-review.json, prepare approval, then apply (2xx-only, no proxy):");
+      p4Lines.push("patch-raccoon deliver prepare team-pilot --only '" + targetSpec + "' \\");
+      p4Lines.push("  --plan private/ticket-review-weekly-review.json --approval private/approval.json \\");
+      p4Lines.push("  --sha256 \"$REVIEWED_PLAN_SHA256\"");
+      p4Lines.push("patch-raccoon deliver apply team-pilot --only '" + targetSpec + "' \\");
+      p4Lines.push("  --plan private/ticket-review-weekly-review.json --approval private/approval.json \\");
+      p4Lines.push("  --sha256 \"$REVIEWED_PLAN_SHA256\"");
+      p4Chips.push("private/ticket-review-weekly-review.json", "private/approval.json", "0600 SQLite observation ledger");
+    }
+    const p4Cmd = p4Lines.join("\n");
+
+    function updatePhaseDom(num, cmd, boundaryText, isNet, chips) {
+      const codeEl = document.getElementById("e2e-code-" + num);
+      const copyEl = document.getElementById("e2e-copy-" + num);
+      const bndEl = document.getElementById("e2e-boundary-" + num);
+      const chipsEl = document.getElementById("e2e-chips-" + num);
+      if (codeEl) codeEl.textContent = cmd;
+      if (copyEl) copyEl.setAttribute("data-copy", cmd);
+      if (bndEl) {
+        bndEl.textContent = boundaryText;
+        bndEl.className = "e2e-phase-boundary" + (isNet ? " is-network" : "");
+      }
+      if (chipsEl && chips) {
+        chipsEl.innerHTML = "";
+        const lbl = document.createElement("span");
+        lbl.className = "artifact-chip-lbl";
+        lbl.textContent = "Creates:";
+        chipsEl.appendChild(lbl);
+        chips.forEach(function (c) {
+          const span = document.createElement("span");
+          span.className = "artifact-chip";
+          span.textContent = c;
+          chipsEl.appendChild(span);
+        });
+      }
+    }
+
+    updatePhaseDom(1, p1Cmd, "100% Offline", false, [".venv/", "private/ (0700)"]);
+    updatePhaseDom(2, p2Cmd, p2Boundary, p2IsNet, p2Chips);
+    updatePhaseDom(3, p3Cmd, "100% Offline Engine", false, p3Chips);
+    updatePhaseDom(4, p4Cmd, p4Boundary, p4IsNet, p4Chips);
+
+    if (elCopyAllSetup) {
+      const fullScript = [
+        "# Phase 1: Install & Smoke-Test",
+        p1Cmd,
+        "",
+        "# Phase 2: Capture & Convert Scoped Inputs",
+        p2Cmd,
+        "",
+        "# Phase 3: Save Setup & Rank Offline",
+        p3Cmd,
+        "",
+        "# Phase 4: Handoffs & Approved Delivery",
+        p4Cmd
+      ].join("\n");
+      elCopyAllSetup.setAttribute("data-copy", fullScript);
+    }
+  }
+
+  setupPickerBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const axis = btn.getAttribute("data-setup-axis");
+      const val = btn.getAttribute("data-setup-val");
+      if (!axis || !val) return;
+      setupState[axis] = val;
+      setupPickerBtns.forEach(function (b) {
+        if (b.getAttribute("data-setup-axis") === axis) {
+          b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+        }
       });
+      renderSetupSteps();
+    });
+  });
+
+  if (setupPickerBtns.length) {
+    renderSetupSteps();
+  }
+
+  /* ========================================================================
+     9. Delegated Clipboard Copy Handler
+     ======================================================================== */
+  document.addEventListener("click", function (ev) {
+    const btn = ev.target && ev.target.closest ? ev.target.closest(".copy-btn") : null;
+    if (!btn) return;
+    const text = btn.getAttribute("data-copy") || "";
+    if (!text || !navigator.clipboard || !navigator.clipboard.writeText) return;
+    navigator.clipboard.writeText(text).then(function () {
+      const prev = btn.textContent;
+      btn.textContent = "Copied";
+      btn.setAttribute("data-copied", "true");
+      setTimeout(function () {
+        btn.textContent = prev;
+        btn.removeAttribute("data-copied");
+      }, 1400);
     });
   });
 

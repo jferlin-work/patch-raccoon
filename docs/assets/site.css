@@ -1633,6 +1633,550 @@ html[data-motion="reduced"] .stage-slide {
 }
 
 /* ==========================================================================
+   01 · INTERACTIVE INPUT-TO-OUTPUT DATAFLOW & DELIVERABLE BLUEPRINT
+   ========================================================================== */
+.dataflow-board {
+  margin-top: 2.25rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+
+.df-board-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.7rem 1.25rem;
+  background: rgba(9, 12, 16, 0.85);
+  border-bottom: 1px solid var(--line-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.73rem;
+  color: var(--ink-secondary);
+}
+
+.df-hint {
+  color: var(--teal-bright);
+}
+
+.df-schematic {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr) minmax(0, 1.1fr);
+  gap: 2.5rem;
+  padding: 1.65rem 1.5rem;
+  background:
+    linear-gradient(to right, rgba(238, 230, 214, 0.025) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(to bottom, rgba(238, 230, 214, 0.025) 1px, transparent 1px) 0 0 / 24px 24px,
+    var(--bg-deep);
+  align-items: center;
+}
+
+.df-svg-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.df-wire {
+  fill: none;
+  stroke: rgba(238, 230, 214, 0.11);
+  stroke-width: 1.4;
+  transition: stroke 200ms ease, stroke-width 200ms ease, opacity 200ms ease;
+}
+
+.df-wire.is-lit {
+  stroke: var(--teal-bright);
+  stroke-width: 2.1;
+  stroke-dasharray: 6 5;
+}
+
+.df-wire.is-lit-amber {
+  stroke: var(--amber-bright);
+  stroke-width: 2.1;
+  stroke-dasharray: 6 5;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) .df-wire.is-lit,
+  html:not([data-motion="reduced"]) .df-wire.is-lit-amber {
+    animation: wire-flow 1.15s linear infinite;
+  }
+}
+
+@keyframes wire-flow {
+  to { stroke-dashoffset: -22; }
+}
+
+.df-col {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.df-col-header {
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--ink-muted);
+  margin-bottom: 0.25rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.df-node-btn {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  background: var(--bg-surface);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.68rem 0.85rem;
+  color: var(--ink-primary);
+  cursor: pointer;
+  position: relative;
+  transition: border-color 160ms ease, background-color 160ms ease, transform 160ms ease, opacity 160ms ease;
+}
+
+.df-node-btn:hover {
+  background: var(--bg-elevated);
+  border-color: var(--line-strong);
+}
+
+.df-node-btn.is-selected {
+  background: var(--bg-elevated);
+  border-color: var(--parchment);
+  box-shadow: 0 0 0 1px rgba(239, 231, 214, 0.25), var(--shadow-sm);
+}
+
+.df-node-btn.is-connected {
+  border-color: rgba(106, 212, 192, 0.55);
+  background: rgba(62, 166, 147, 0.08);
+}
+
+.df-node-btn.is-dimmed {
+  opacity: 0.48;
+}
+
+.df-port-right,
+.df-port-left {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bg-deep);
+  border: 1.5px solid var(--line-strong);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.df-port-right { right: -5px; }
+.df-port-left { left: -5px; }
+
+.df-node-btn.is-selected .df-port-left,
+.df-node-btn.is-selected .df-port-right,
+.df-node-btn.is-connected .df-port-left,
+.df-node-btn.is-connected .df-port-right {
+  background: var(--teal-bright);
+  border-color: var(--teal-bright);
+}
+
+.df-node-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.df-node-title {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.df-node-tag {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  padding: 0.08rem 0.38rem;
+  border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.df-node-sub {
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  color: var(--ink-muted);
+  display: block;
+  margin-top: 0.18rem;
+}
+
+/* Center Engine Core Spine */
+.df-engine-box {
+  background: rgba(14, 19, 26, 0.94);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  padding: 0.95rem;
+  position: relative;
+  box-shadow: var(--shadow-sm);
+}
+
+.df-engine-badge {
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  color: var(--amber-bright);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 0.55rem;
+  margin-bottom: 0.6rem;
+  border-bottom: 1px solid var(--line-faint);
+}
+
+.df-stage-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.df-stage-item {
+  position: relative;
+  padding: 0.48rem 0.65rem;
+  border-radius: var(--radius-xs);
+  background: var(--bg-surface);
+  border: 1px solid var(--line-faint);
+  font-size: 0.79rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  transition: border-color 160ms ease, background-color 160ms ease, opacity 160ms ease;
+}
+
+.df-stage-item.is-active-stage {
+  border-color: rgba(245, 186, 98, 0.55);
+  background: rgba(230, 157, 53, 0.09);
+}
+
+.df-stage-item.is-dimmed {
+  opacity: 0.45;
+}
+
+.df-stage-num {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: var(--amber-bright);
+  margin-right: 0.35rem;
+}
+
+.df-stage-mod {
+  font-family: var(--font-mono);
+  font-size: 0.67rem;
+  color: var(--ink-muted);
+}
+
+/* Deliverable Inspector Drawer Below Schematic */
+.deliverable-inspector {
+  border-top: 1px solid var(--line-subtle);
+  background: var(--bg-surface);
+  padding: 1.4rem 1.5rem;
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr);
+  gap: 1.75rem;
+  align-items: start;
+}
+
+.di-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--teal-bright);
+  margin: 0 0 0.35rem;
+}
+
+.di-title {
+  font-family: var(--font-serif);
+  font-size: 1.32rem;
+  margin: 0 0 0.5rem;
+  color: var(--ink-primary);
+}
+
+.di-desc {
+  font-size: 0.89rem;
+  color: var(--ink-secondary);
+  margin: 0 0 0.95rem;
+}
+
+.di-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.di-meta-box {
+  background: var(--bg-deep);
+  border: 1px solid var(--line-faint);
+  border-radius: var(--radius-xs);
+  padding: 0.55rem 0.7rem;
+}
+
+.di-meta-lbl {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+  display: block;
+}
+
+.di-meta-val {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--parchment);
+  display: block;
+  margin-top: 0.12rem;
+}
+
+/* Scrollytelling Micro-Comparison (Before vs. With Raccoon) */
+.contrast-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin: 0.85rem 0 1rem;
+}
+
+.contrast-cell {
+  background: var(--bg-deep);
+  border: 1px solid var(--line-faint);
+  border-radius: var(--radius-xs);
+  padding: 0.6rem 0.75rem;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+}
+
+.contrast-cell strong {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 0.2rem;
+}
+
+.contrast-cell.is-trap strong { color: var(--vermilion-bright); }
+.contrast-cell.is-fix strong { color: var(--teal-bright); }
+
+/* ==========================================================================
+   04 · INTERACTIVE END-TO-END SETUP CONFIGURATOR (4-Phase Stepper)
+   ========================================================================== */
+.setup-configurator {
+  margin-top: 2.25rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-md);
+}
+
+.setup-picker-bar {
+  padding: 1.35rem 1.5rem;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--line-subtle);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+
+.picker-group-label {
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-secondary);
+  display: block;
+  margin-bottom: 0.48rem;
+}
+
+.seg-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38rem;
+}
+
+.seg-btn {
+  appearance: none;
+  background: var(--bg-deep);
+  color: var(--ink-secondary);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-xs);
+  padding: 0.36rem 0.62rem;
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+
+.seg-btn:hover {
+  color: var(--ink-primary);
+  border-color: var(--line-strong);
+}
+
+.seg-btn[aria-pressed="true"] {
+  background: var(--parchment);
+  color: var(--parchment-ink);
+  border-color: var(--parchment);
+  font-weight: 600;
+}
+
+.setup-trust-strip {
+  padding: 0.75rem 1.5rem;
+  background: rgba(11, 15, 20, 0.75);
+  border-bottom: 1px solid var(--line-subtle);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+}
+
+.trust-item strong {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--teal-bright);
+  margin-right: 0.35rem;
+}
+
+.e2e-timeline {
+  padding: 1.65rem 1.5rem;
+  display: grid;
+  gap: 1.35rem;
+  position: relative;
+}
+
+.e2e-phase {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+  position: relative;
+}
+
+.e2e-phase:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 20px;
+  top: 40px;
+  bottom: -22px;
+  width: 2px;
+  background: var(--line-subtle);
+}
+
+.e2e-step-badge {
+  width: 42px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line-strong);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--amber-bright);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 2;
+}
+
+.e2e-phase-card {
+  background: var(--bg-deep);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-md);
+  padding: 1.1rem 1.25rem;
+}
+
+.e2e-phase-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.35rem;
+}
+
+.e2e-phase-title {
+  font-family: var(--font-serif);
+  font-size: 1.16rem;
+  margin: 0;
+  color: var(--ink-primary);
+}
+
+.e2e-phase-boundary {
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  padding: 0.12rem 0.45rem;
+  border-radius: var(--radius-xs);
+  background: var(--teal-soft);
+  color: var(--teal-bright);
+  border: 1px solid rgba(62, 166, 147, 0.35);
+}
+
+.e2e-phase-boundary.is-network {
+  background: var(--amber-soft);
+  color: var(--amber-bright);
+  border-color: rgba(230, 157, 53, 0.35);
+}
+
+.e2e-phase-desc {
+  font-size: 0.87rem;
+  color: var(--ink-secondary);
+  margin: 0 0 0.75rem;
+}
+
+.artifact-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.75rem;
+}
+
+.artifact-chip-lbl {
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  color: var(--ink-muted);
+}
+
+.artifact-chip {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  padding: 0.12rem 0.46rem;
+  border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line-faint);
+  color: var(--parchment);
+}
+
+/* ==========================================================================
    OPERATOR WORKFLOW BUILDER & BUILT-IN DOCS HUB (Zero Dead Links!)
    ========================================================================== */
 .builder-grid {
@@ -1849,8 +2393,17 @@ html[data-motion="reduced"] .stage-slide {
   .scrolly-theater,
   .workbench-grid,
   .arch-detail-grid,
-  .builder-grid {
+  .builder-grid,
+  .df-schematic,
+  .deliverable-inspector,
+  .setup-picker-bar {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .df-svg-layer,
+  .df-port-left,
+  .df-port-right {
+    display: none;
   }
 
   .scrolly-stage-col {
@@ -1896,7 +2449,9 @@ html[data-motion="reduced"] .stage-slide {
   .invariant-grid,
   .telemetry-dock,
   .docs-matrix,
-  .receipt-kv-grid {
+  .receipt-kv-grid,
+  .contrast-pair,
+  .di-meta-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
