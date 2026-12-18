@@ -305,6 +305,19 @@
     });
   });
 
+  /* Fallback for browsers without native <dialog closedby="any"> light-dismiss */
+  if (typeof HTMLDialogElement !== "undefined" && !("closedBy" in HTMLDialogElement.prototype)) {
+    document.querySelectorAll('dialog[closedby="any"]').forEach(function (dlg) {
+      let pressedOutside = false;
+      const isOutside = function (ev) {
+        const r = dlg.getBoundingClientRect();
+        return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+      };
+      dlg.addEventListener("pointerdown", function (ev) { pressedOutside = isOutside(ev); });
+      dlg.addEventListener("pointerup", function (ev) { if (pressedOutside && isOutside(ev)) dlg.close(); });
+    });
+  }
+
   /* ========================================================================
      4. Native <dialog> Full-Resolution Plate Lightbox
      ======================================================================== */
@@ -312,7 +325,6 @@
   const dialogImg = document.getElementById("lightbox-img");
   const dialogTitle = document.getElementById("lightbox-title");
   const dialogCaption = document.getElementById("lightbox-caption");
-  const dialogClose = document.getElementById("lightbox-close");
 
   document.querySelectorAll("[data-lightbox-src]").forEach(function (trigger) {
     trigger.addEventListener("click", function () {
@@ -329,15 +341,6 @@
       plateDialog.showModal();
     });
   });
-
-  if (dialogClose && plateDialog) {
-    dialogClose.addEventListener("click", function () {
-      plateDialog.close();
-    });
-    plateDialog.addEventListener("click", function (ev) {
-      if (ev.target === plateDialog) plateDialog.close();
-    });
-  }
 
   /* ========================================================================
      5. Accessible Tablists (Selection Follows Focus + hidden="until-found")
@@ -1107,6 +1110,71 @@
       outputs: ["out-queue", "out-tickets"],
       stages: ["st-1", "st-3", "st-5"],
       sample: "{\n  \"sla_days\": { \"CRITICAL\": 15, \"HIGH\": 30 },\n  \"top\": 5\n}"
+    },
+    "st-1": {
+      kind: "stage",
+      eyebrow: "Engine Stage 01 · Security & Memory Boundary",
+      title: "Nonblocking FD-Bound Intake & Endpoint Scrubbing (inputs.py)",
+      desc: "Opens every JSON and EPSS (.csv / .csv.gz) input via O_NONBLOCK + os.fstat() + S_ISREG, closing stat-to-open TOCTOU windows and refusing FIFOs/devices. Releases raw byte buffers before json.loads() to hold 25k-finding peak RSS at 134 MiB.",
+      audience: "Protects unattended runs against FIFO hangs & symlinks",
+      mode: "O_NONBLOCK + fstat regular-file enforcement",
+      flag: "patchqueue/inputs.py · open_regular_binary()",
+      inputs: ["in-scans", "in-workloads", "in-threats", "in-lineage", "in-policy"],
+      outputs: ["out-brief", "out-handoff", "out-queue", "out-metrics", "out-tickets"],
+      stages: ["st-1"],
+      sample: "# Hardened input & collector boundary:\n# - O_NONBLOCK + stat.S_ISREG(os.fstat(fd).st_mode)\n# - Strict byte-budget ceilings on JSON & gzip streams\n# - Optional AWS collectors scrub AWS_ENDPOINT_URL* overrides"
+    },
+    "st-2": {
+      kind: "stage",
+      eyebrow: "Engine Stage 02 · Identity & Sovereign Scope Join",
+      title: "Immutable Digest & Multi-Arch OCI Scope Join (inventory.py)",
+      desc: "Joins findings to ECS tasks, Kubernetes pods, and EC2 instances strictly by normalized (kind, account, region, immutable_digest)—supporting standard and 4-letter sovereign regions (eusc-de-east-1) and distinguishing observed digests from OCI index inferences.",
+      audience: "Eliminates mutable :latest / :prod tag false positives",
+      mode: "Exact scoped tuple join in memory",
+      flag: "patchqueue/inventory.py · patchqueue/oci.py",
+      inputs: ["in-scans", "in-workloads", "in-lineage"],
+      outputs: ["out-brief", "out-handoff", "out-queue", "out-metrics", "out-tickets"],
+      stages: ["st-2"],
+      sample: "scoped_asset_key = (\n  \"AWS_ECR_CONTAINER_IMAGE\",\n  \"111111111111\",\n  \"eusc-de-east-1\",\n  \"web@sha256:aaaaaaaaaaaaaaaa...\"\n)"
+    },
+    "st-3": {
+      kind: "stage",
+      eyebrow: "Engine Stage 03 · Evidence & Conflict Ladder",
+      title: "Five Package Evidence Tiers & Priority Scoring (triage.py)",
+      desc: "Separates os_database, installed_file, dependency_manifest, dependency_graph, and generic_binary copies. Combines live exposure, KEV, daily EPSS, EC2 runtime observations, and SLA elapsed age—returning VERIFY_FIX when scanner fix claims conflict.",
+      audience: "Determines P0_NOW..P3_PLAN & PATCH / MITIGATE / VERIFY_FIX",
+      mode: "Deterministic pure-function policy evaluation",
+      flag: "patchqueue/triage.py · Policy",
+      inputs: ["in-scans", "in-workloads", "in-threats", "in-lineage", "in-policy"],
+      outputs: ["out-brief", "out-handoff", "out-queue", "out-metrics", "out-tickets"],
+      stages: ["st-3"],
+      sample: "P0_NOW    # Exploited/critical + confirmed live exposure\nP1_NEXT   # KEV unconfirmed, EC2 runtime + EPSS >= 0.10, or SLA\nP2_VERIFY # Material context gap or unknown workload\nP3_PLAN   # Routine non-exposed backlog"
+    },
+    "st-4": {
+      kind: "stage",
+      eyebrow: "Engine Stage 04 · High-Speed Action Grouping",
+      title: "Hashable-Tuple Grouping & Stable 20-Hex Action IDs (layers.py)",
+      desc: "Merges findings into one change only when remediation surface, package target, and verified change_target or SLSA base DiffID prefix match. Uses @dataclass(slots=True) and hashable tuple keys (−39.4% CPU time on 20k findings).",
+      audience: "Cuts ticket noise without conflating distinct manifests",
+      mode: "Canonical SHA-256 20-hex action identity",
+      flag: "patchqueue/triage.py · patchqueue/layers.py",
+      inputs: ["in-scans", "in-workloads", "in-lineage"],
+      outputs: ["out-brief", "out-handoff", "out-queue", "out-metrics", "out-tickets"],
+      stages: ["st-4"],
+      sample: "# 20,000-finding benchmark (diagnose + 5 renders):\n# 13.995s -> 8.479s (-39.4% CPU)\n# Shared /app/requirements.txt groups across workers/shared-build;\n# /plugins/requirements.txt stays a separate action."
+    },
+    "st-5": {
+      kind: "stage",
+      eyebrow: "Engine Stage 05 · Output & Transport Hardening",
+      title: "Atomic 0600 Writers, SQLite Ledgers & 2xx Transport Gate",
+      desc: "Stages private outputs via temp-file + atomic rename under umask 077 while refusing symlinks. Holds urgent unverified routes with exit 2 during ticket planning, and enforces --noproxy '*' + 2xx-only HTTP checks on optional issue writes.",
+      audience: "Prevents local file leaks, redirect spoofing & silent P0 drops",
+      mode: "0600 atomic files + 0600 SQLite observation ledger",
+      flag: "patchqueue/__main__.py · contrib/tickets/providers/api.py",
+      inputs: ["in-scans", "in-policy"],
+      outputs: ["out-brief", "out-handoff", "out-queue", "out-tickets"],
+      stages: ["st-5"],
+      sample: "# atomic_output(): refuses symlinks & non-regular targets (0600)\n# grouped plan: exits 2 if any P0/P1 route is held\n# IssueAPI curl: --noproxy '*' --write-out '\\n%{http_code}' (2xx only)"
     }
   };
 
@@ -1226,9 +1294,12 @@
 
     dfStages.forEach(function (st) {
       const id = st.getAttribute("data-df-stage");
-      const on = activeStages.has(id);
-      st.classList.toggle("is-active-stage", on);
+      const isSel = key === id;
+      const on = isSel || activeStages.has(id);
+      st.classList.toggle("is-selected", isSel);
+      st.classList.toggle("is-active-stage", !isSel && on);
       st.classList.toggle("is-dimmed", !on);
+      st.setAttribute("aria-pressed", isSel ? "true" : "false");
     });
 
     if (diEyebrow) diEyebrow.textContent = item.eyebrow;
@@ -1252,6 +1323,12 @@
   dfOutBtns.forEach(function (btn) {
     btn.addEventListener("click", function () {
       selectDataflowNode(btn.getAttribute("data-df-out"));
+    });
+  });
+
+  dfStages.forEach(function (st) {
+    st.addEventListener("click", function () {
+      selectDataflowNode(st.getAttribute("data-df-stage"));
     });
   });
 
@@ -1519,7 +1596,436 @@
   });
 
   /* ========================================================================
-     9. Smart GitHub Pages Markdown Link Resolver (Air-Gap Offline Safe)
+     10. Interactive CLI Tooling Explorer & 16-Guide Quick-Read Library
+     ======================================================================== */
+  const cliFilterBtns = Array.from(document.querySelectorAll("[data-cli-filter]"));
+  const cliSearchInput = document.getElementById("cli-search-input");
+  const cliCards = Array.from(document.querySelectorAll(".cli-card[data-cli-cat]"));
+  const cliCountEl = document.getElementById("cli-visible-count");
+  let activeCliCat = "all";
+
+  function filterCliCards() {
+    const q = (cliSearchInput ? cliSearchInput.value : "").trim().toLowerCase();
+    let visible = 0;
+    cliCards.forEach(function (card) {
+      const cat = card.getAttribute("data-cli-cat") || "";
+      const hay = (card.textContent || "").toLowerCase();
+      const matchCat = activeCliCat === "all" || cat === activeCliCat;
+      const matchQ = !q || hay.indexOf(q) !== -1;
+      const show = matchCat && matchQ;
+      card.hidden = !show;
+      if (show) visible += 1;
+    });
+    if (cliCountEl) cliCountEl.textContent = visible + " of " + cliCards.length + " commands";
+  }
+
+  cliFilterBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      activeCliCat = btn.getAttribute("data-cli-filter") || "all";
+      cliFilterBtns.forEach(function (b) {
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      filterCliCards();
+    });
+  });
+
+  if (cliSearchInput) {
+    cliSearchInput.addEventListener("input", filterCliCards);
+  }
+
+  /* Complete 16-Guide Documentation Quick-Read Summaries */
+  const DOC_GUIDES = {
+    "README.md": {
+      track: "Start & Contracts",
+      title: "End-to-End CLI Walkthrough",
+      lead: "Hands-on progression using bundled fictional fixtures—from a 5-second demo contrast to binding runtime digests, saving a setup, and writing a team-scoped Markdown handoff.",
+      points: [
+        "Runs entirely offline in a private working directory with zero cloud accounts or tokens.",
+        "Demonstrates how rank #24 in raw CVSS rises to P0 once KEV and public workload evidence join.",
+        "Shows how to correlate human brief cards with queue[].id in adjacent 0600 queue.json files."
+      ],
+      cmd: "umask 077 && mkdir -p private\npatch-raccoon demo\npatch-raccoon local examples/portable.json"
+    },
+    "setup.md": {
+      track: "Start & Contracts",
+      title: "Setup & Least-Privilege Readers",
+      lead: "How to start from local files, save reusable setups without storing credentials, configure SLA policy JSON, and create minimal read-only AWS SSO permission sets.",
+      points: [
+        "Saved setups (private/NAME.json) store scope, paths, and SLA thresholds—never tokens or secrets.",
+        "AWS Inspector collection needs only inspector2:ListFindings on a short-lived member-account reader.",
+        "Destination checks (--check destination) verify project read access without creating issues."
+      ],
+      cmd: "umask 077 && mkdir -p private\npatch-raccoon connect --source file --file examples/inspector.json \\\n  --policy examples/setups/policy.json --destination none --save team\npatch-raccoon run team"
+    },
+    "inputs.md": {
+      track: "Start & Contracts",
+      title: "Local Input Contract, Limits & Python API",
+      lead: "Exact JSON/CSV schemas for Inspector v2, Trivy v2, scanner-neutral patch-raccoon/v1, runtime workloads, KEV, daily EPSS, offline wheel builds, and the Python diagnose() API.",
+      points: [
+        "All inputs are verified as regular files via O_NONBLOCK + fstat with strict byte budgets.",
+        "First-observation timestamps (firstObservedAt) drive SLA elapsed age; missing dates stay unknown.",
+        "Includes offline wheel build instructions (pip wheel --no-deps .) and patchqueue.diagnose() usage."
+      ],
+      cmd: "python3 -c 'import json; from pathlib import Path; from patchqueue import diagnose\nreport = diagnose([json.loads(Path(\"examples/portable.json\").read_text())])\nprint(report[\"summary\"][\"actions_total\"])'"
+    },
+    "outputs.md": {
+      track: "Start & Contracts",
+      title: "Output Contracts & Reading Guide",
+      lead: "Field-by-field reference for First-View Briefs, Queue JSON v3, Summary CSV, Scoped Owner Markdown/CSV, conflicting fix claims (VERIFY_FIX), and allowlisted metrics-jsonl.",
+      points: [
+        "--top caps brief cards and text rows only; full JSON and team handoffs are never truncated.",
+        "Never sum finding counts across work categories: one multi-package CVE can span several changes.",
+        "Conflicting fix observations return VERIFY_FIX with null fixed_version rather than guessing."
+      ],
+      cmd: "umask 077 && mkdir -p private\npatch-raccoon rank --findings examples/inspector.json \\\n  --workloads examples/workloads.json --kev examples/kev.json \\\n  --as-of \"$(cat examples/as-of.txt)\" --format summary-csv --output private/summary.csv"
+    },
+    "workload-inventory.md": {
+      track: "Runtime & Build Evidence",
+      title: "ECS & Kubernetes Workload Inventory",
+      lead: "Capture and convert running ECS DescribeTasks batches or single-namespace Kubernetes Pod lists offline into digest-bound ECR workload observations.",
+      points: [
+        "Matches strictly by registry account, region, repository, and immutable sha256 digest—never tags.",
+        "Reconciles ECS DescribeTasks batches against ListTasks ARNs and records skipped/malformed rows.",
+        "Defaults Kubernetes Pod capture to one approved context and namespace to bound blast radius."
+      ],
+      cmd: "patch-raccoon convert kubernetes \\\n  --observed-at \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \\\n  --cluster prod-eks --output private/workloads.json private/pods.json"
+    },
+    "ecr-image-evidence.md": {
+      track: "Runtime & Build Evidence",
+      title: "ECR Image Evidence, OCI Digest Maps & Retirement",
+      lead: "Attach protected ECR tag facts, bridge multi-architecture OCI index digests to scanned child manifests, and govern reviewed image retirement scopes.",
+      points: [
+        "Flags protected ECR tags (such as keep-prod) carrying active KEV exposures in private reports.",
+        "--digest-map links running OCI index digests to platform manifests as platform-inferred matches.",
+        "Unmatched images are never marked retired unless covered by a bound --retirement-scope allowlist."
+      ],
+      cmd: "umask 077 && mkdir -p private\npatch-raccoon rank --findings examples/inspector.json \\\n  --workloads examples/review-demos/workloads-index.json \\\n  --digest-map examples/review-demos/digest-map.json \\\n  --ecr-image-evidence examples/review-demos/ecr-image-evidence.json \\\n  --as-of \"$(cat examples/as-of.txt)\" --format brief --output private/ecr-brief.txt"
+    },
+    "installed-dependencies.md": {
+      track: "Runtime & Build Evidence",
+      title: "Dependencies, Bundled Binaries & SLSA Base Layers",
+      lead: "Walk CycloneDX/npm dependency graphs up to direct manifest introducers, separate Inspector GENERIC binary copies, and group verified SLSA base-image rebuilds.",
+      points: [
+        "Lists nearest direct_introducers so app owners know which top-level manifest entry to update.",
+        "Routes executable-looking Inspector GENERIC findings to upstream bundled-tool release checks.",
+        "Groups inherited OS layers under REBUILD_BASE only when leading DiffID prefixes match SLSA provenance."
+      ],
+      cmd: "patch-raccoon local examples/trivy-dependencies.json"
+    },
+    "weekly-run.md": {
+      track: "Weekly Ops, AWS & Fleet",
+      title: "Guided Weekly Pilot & Independent Deadline Check",
+      lead: "Run repeatable weekly previews under a single evaluation timestamp, record workload freshness gaps, and verify slot completion with a read-only monitor.",
+      points: [
+        "Keep dev and prod in separate approved account/region pairs; setup names alone do not isolate scope.",
+        "weekly run ranks, compares against the prior baseline, and hashes a receipt without contacting trackers.",
+        "weekly check verifies receipt freshness and SHA-256 integrity independently (exits 3 on missed window)."
+      ],
+      cmd: "patch-raccoon weekly check pilot-dev --within-hours 168"
+    },
+    "collection.md": {
+      track: "Weekly Ops, AWS & Fleet",
+      title: "Verified AWS Inspector Collection & Fleet Rollups",
+      lead: "Paginate complete single-account Inspector captures with expected-count verification, scrub AWS endpoint overrides, and roll up multi-account fleet indexes.",
+      points: [
+        "Requires an independent EXPECTED_TOTAL active package finding count to detect truncated pagination.",
+        "Scrubs AWS_ENDPOINT_URL* overrides and sets AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true.",
+        "fleet index and fleet rollup verify member capture digests across standard and sovereign regions."
+      ],
+      cmd: "patch-raccoon aws\n# Verify multi-account capture index offline:\npatch-raccoon fleet index --help"
+    },
+    "history.md": {
+      track: "Weekly Ops, AWS & Fleet",
+      title: "Scanner Coverage, Snapshot History & Offline CI Gates",
+      lead: "Compare week-over-week queues (--previous), detect unexpected finding drops, interpret Inspector list-coverage rows, and run aggregate-only CI gates.",
+      points: [
+        "--coverage rows expose scan gaps without claiming a fleet-wide denominator or clean bill of health.",
+        "--previous + --expected-finding-drop flags suspicious sudden drops from broken scanner permissions.",
+        "--gate kev-or-critical-live-fix emits aggregate stdout only and exits 1 when urgent policy fails."
+      ],
+      cmd: "patch-raccoon rank --demo --gate kev-or-critical-live-fix"
+    },
+    "resource-tags.md": {
+      track: "Routing, Tickets & Evaluation",
+      title: "Reviewed AWS Resource Tags & Owner Routing",
+      lead: "Collect tag receipts against a SHA-256-reviewed resource roster and classify action ownership deterministically with fail-closed conflict surfacing.",
+      points: [
+        "Requires --resource-tag-scope-sha256 matching the reviewed roster before trusting tag receipts.",
+        "Surfaces tag disagreements across grouped assets instead of picking an arbitrary winner.",
+        "Writes private routing-preview/v1 JSON showing resolved routes, holds, and unclassified reasons."
+      ],
+      cmd: "umask 077 && mkdir -p private\npatch-raccoon route --findings examples/inspector.json \\\n  --workloads examples/workloads.json --kev examples/kev.json \\\n  --as-of \"$(cat examples/as-of.txt)\" \\\n  --routing-policy examples/setups/routing-policy.json --output private/routing.json"
+    },
+    "ticket-planning.md": {
+      track: "Routing, Tickets & Evaluation",
+      title: "Offline Grouped Ticket Planning & Urgent Holds",
+      lead: "Draft bounded, capped issue batches offline from a saved setup and ranked queue while enforcing fail-closed holds on unverified urgent work.",
+      points: [
+        "Any held P0 or P1 action aborts deliverable plan generation with exit 2 (never silently omitted).",
+        "Explicit --verify-base-image drafts review-only base-image verification tasks without claiming lineage.",
+        "--preview-only produces a non-deliverable local review draft when inspecting held routes."
+      ],
+      cmd: "patch-raccoon plan --help"
+    },
+    "ticket-delivery.md": {
+      track: "Routing, Tickets & Evaluation",
+      title: "Approved Ticket Delivery (GitHub, GitLab & Jira)",
+      lead: "Two-step cryptographic plan approval, reference-only outbound privacy defaults, 0600 SQLite idempotency ledgers, and 2xx-only proxy-bypassing HTTPS transport.",
+      points: [
+        "Defaults to visibility=confidential;detail=reference-only—no raw paths, accounts, or hostnames sent.",
+        "Persists intent receipts in a 0600 SQLite ledger before submission to prevent duplicate issue spam.",
+        "Jira and GitLab transports enforce --noproxy '*' and 2xx-only verification (3xx redirects rejected)."
+      ],
+      cmd: "patch-raccoon deliver --help"
+    },
+    "pilot.md": {
+      track: "Routing, Tickets & Evaluation",
+      title: "Two-Week Field Pilot Runbook",
+      lead: "Protocol for evaluating Patch Raccoon privately on one real service domain alongside your existing severity baseline without publishing operational data.",
+      points: [
+        "Compares real operator decisions against raw severity top-N lists using private local scorecards.",
+        "Keeps all operational timings, exports, and owner identities strictly inside the operator's boundary.",
+        "Includes offline steps to reproduce the synthetic 27-finding rank-#24 comparison."
+      ],
+      cmd: "patch-raccoon rank --demo --format metrics-jsonl"
+    },
+    "reader-trial.md": {
+      track: "Routing, Tickets & Evaluation",
+      title: "First-Time Reader Trial Protocol",
+      lead: "Structured human-factors checklist testing whether an unaided engineer can answer what to change, where, how soon, and how to verify closure from a brief or CSV.",
+      points: [
+        "Tests mixed-priority shared actions, competing unmatched archive images, and no-fix mitigations.",
+        "Verifies readers distinguish container deployment from package execution without reading developer JSON.",
+        "Freezes exact tested commit SHAs and keeps human trial scorecards private."
+      ],
+      cmd: "python3 -S -m unittest discover -s tests -p test_reader_trial.py -v"
+    },
+    "../SECURITY.md": {
+      track: "Routing, Tickets & Evaluation",
+      title: "Security Policy & Hardening Guarantees",
+      lead: "Summary of air-gapped engine boundaries, O_NONBLOCK FD verification, 0600 atomic files/SQLite ledgers, AWS endpoint scrubbing, and private vulnerability reporting.",
+      points: [
+        "Ranking engine makes zero network calls and has zero third-party Python runtime dependencies.",
+        "Refuses FIFOs, device files, and symlinked output or SQLite ledger paths.",
+        "Report security vulnerabilities privately via GitHub Security Advisories using synthetic examples only."
+      ],
+      cmd: "python3 -S -m unittest discover -s tests -p test_security_and_cleanup.py -v"
+    }
+  };
+
+  const docTrackBtns = Array.from(document.querySelectorAll("[data-doc-track]"));
+  const docCards = Array.from(document.querySelectorAll(".doc-card[data-doc-cat]"));
+  const docReaderDialog = document.getElementById("doc-reader-dialog");
+  const drKicker = document.getElementById("dr-kicker");
+  const drTitle = document.getElementById("dr-title");
+  const drLead = document.getElementById("dr-lead");
+  const drList = document.getElementById("dr-points");
+  const drCmd = document.getElementById("dr-cmd");
+  const drCopy = document.getElementById("dr-copy-btn");
+  const drFullLink = document.getElementById("dr-full-link");
+
+  docTrackBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const tr = btn.getAttribute("data-doc-track") || "all";
+      docTrackBtns.forEach(function (b) {
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      docCards.forEach(function (card) {
+        const cat = card.getAttribute("data-doc-cat") || "";
+        card.hidden = !(tr === "all" || cat === tr);
+      });
+    });
+  });
+
+  function resolveDocHref(relKey) {
+    if (/\.github\.io$/i.test(window.location.hostname)) {
+      const owner = window.location.hostname.replace(/\.github\.io$/i, "");
+      const segs = window.location.pathname.split("/").filter(Boolean);
+      const repo = segs[0] || "patch-raccoon";
+      const base = "https://github.com/" + owner + "/" + repo;
+      if (relKey.indexOf("../") === 0) {
+        return base + "/blob/main/" + relKey.slice(3);
+      }
+      return base + "/blob/main/docs/" + relKey;
+    }
+    return relKey;
+  }
+
+  function openDocQuickRead(guideKey) {
+    const g = DOC_GUIDES[guideKey];
+    if (!g || !docReaderDialog || typeof docReaderDialog.showModal !== "function") return;
+    if (drKicker) drKicker.textContent = g.track + " · " + guideKey.replace("../", "");
+    if (drTitle) drTitle.textContent = g.title;
+    if (drLead) drLead.textContent = g.lead;
+    if (drList) {
+      drList.innerHTML = "";
+      g.points.forEach(function (pt) {
+        const li = document.createElement("li");
+        li.textContent = pt;
+        drList.appendChild(li);
+      });
+    }
+    if (drCmd) drCmd.textContent = g.cmd;
+    if (drCopy) drCopy.setAttribute("data-copy", g.cmd);
+    if (drFullLink) drFullLink.setAttribute("href", resolveDocHref(guideKey));
+    docReaderDialog.showModal();
+  }
+
+  document.querySelectorAll("[data-open-guide]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      openDocQuickRead(btn.getAttribute("data-open-guide") || "");
+    });
+  });
+
+  /* ========================================================================
+     11. Global '/' & Cmd/Ctrl+K Quick-Jump & Reference Palette
+     ======================================================================== */
+  const searchDialog = document.getElementById("quick-search-dialog");
+  const openSearchBtn = document.getElementById("open-search-palette-btn");
+  const paletteInput = document.getElementById("palette-search-input");
+  const paletteList = document.getElementById("palette-results-list");
+
+  const PALETTE_INDEX = [
+    { title: "01 · Input → Output Dataflow & Security Blueprint", sub: "Trace all 5 inputs, 5 hardened engine stages & 5 deliverables", kind: "Section", target: "#dataflow" },
+    { title: "02 · Visual Walkthrough: 4 Evidence Planes", sub: "Pinned multi-plane parallax plates & Without/With contrast", kind: "Section", target: "#evidence-planes" },
+    { title: "03 · Live Triage Simulator & Output Workbench", sub: "Toggle KEV, workloads & routing gate; view Brief, MD & JSONL", kind: "Section", target: "#workbench" },
+    { title: "04 · End-to-End Setup Configurator", sub: "Tailored 4-phase POSIX setup for File/AWS/GCP × ECS/K8s × Tracker", kind: "Section", target: "#setup-guide" },
+    { title: "05 · CLI Command Explorer & 16-Guide Docs Hub", sub: "Filter all 18 CLI subcommands, 10 output formats & 16 manuals", kind: "Section", target: "#tooling-and-docs" }
+  ];
+
+  cliCards.forEach(function (card) {
+    const nameEl = card.querySelector(".cli-cmd-name");
+    const sumEl = card.querySelector(".cli-summary");
+    if (nameEl) {
+      PALETTE_INDEX.push({
+        title: nameEl.textContent || "",
+        sub: sumEl ? (sumEl.textContent || "").trim() : "",
+        kind: "CLI Command",
+        target: "#tooling-and-docs",
+        cliQuery: (nameEl.textContent || "").replace("patch-raccoon ", "").trim()
+      });
+    }
+  });
+
+  Object.keys(DOC_GUIDES).forEach(function (gKey) {
+    const g = DOC_GUIDES[gKey];
+    PALETTE_INDEX.push({
+      title: g.title,
+      sub: g.lead,
+      kind: "Guide Quick-Read",
+      guideKey: gKey
+    });
+  });
+
+  let paletteMatches = [];
+  let paletteIdx = 0;
+
+  function activatePaletteItem(item) {
+    if (!item) return;
+    if (searchDialog && searchDialog.open) searchDialog.close();
+    if (item.guideKey) {
+      openDocQuickRead(item.guideKey);
+      return;
+    }
+    if (item.cliQuery && cliSearchInput) {
+      const cliTab = document.getElementById("hub-tab-cli");
+      if (cliTab) cliTab.click();
+      activeCliCat = "all";
+      cliFilterBtns.forEach(function (b) {
+        b.setAttribute("aria-pressed", b.getAttribute("data-cli-filter") === "all" ? "true" : "false");
+      });
+      cliSearchInput.value = item.cliQuery;
+      filterCliCards();
+    }
+    if (item.target) {
+      const el = document.querySelector(item.target);
+      if (el) el.scrollIntoView({ behavior: motionEnabled ? "smooth" : "auto", block: "start" });
+    }
+  }
+
+  function renderPaletteResults() {
+    if (!paletteList) return;
+    const q = (paletteInput ? paletteInput.value : "").trim().toLowerCase();
+    paletteMatches = PALETTE_INDEX.filter(function (it) {
+      if (!q) return true;
+      return (it.title + " " + it.sub + " " + it.kind).toLowerCase().indexOf(q) !== -1;
+    }).slice(0, 14);
+    paletteIdx = 0;
+
+    paletteList.innerHTML = "";
+    paletteMatches.forEach(function (it, i) {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "palette-item-btn" + (i === 0 ? " is-highlighted" : "");
+      const left = document.createElement("span");
+      const t = document.createElement("span");
+      t.className = "palette-item-title";
+      t.textContent = it.title;
+      const s = document.createElement("span");
+      s.className = "palette-item-sub";
+      s.textContent = it.sub.length > 88 ? it.sub.slice(0, 88) + "…" : it.sub;
+      left.appendChild(t);
+      left.appendChild(s);
+
+      const kind = document.createElement("span");
+      kind.className = "palette-item-kind";
+      kind.textContent = it.kind;
+
+      btn.appendChild(left);
+      btn.appendChild(kind);
+      btn.addEventListener("click", function () { activatePaletteItem(it); });
+      li.appendChild(btn);
+      paletteList.appendChild(li);
+    });
+  }
+
+  function openSearchPalette() {
+    if (!searchDialog || typeof searchDialog.showModal !== "function") return;
+    if (paletteInput) paletteInput.value = "";
+    renderPaletteResults();
+    searchDialog.showModal();
+    if (paletteInput) paletteInput.focus();
+  }
+
+  if (openSearchBtn) {
+    openSearchBtn.addEventListener("click", openSearchPalette);
+  }
+
+  if (paletteInput) {
+    paletteInput.addEventListener("input", renderPaletteResults);
+    paletteInput.addEventListener("keydown", function (ev) {
+      if (!paletteMatches.length) return;
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        ev.preventDefault();
+        paletteIdx = ev.key === "ArrowDown"
+          ? (paletteIdx + 1) % paletteMatches.length
+          : (paletteIdx - 1 + paletteMatches.length) % paletteMatches.length;
+        const btns = Array.from(paletteList.querySelectorAll(".palette-item-btn"));
+        btns.forEach(function (b, i) { b.classList.toggle("is-highlighted", i === paletteIdx); });
+        if (btns[paletteIdx]) btns[paletteIdx].scrollIntoView({ block: "nearest" });
+      } else if (ev.key === "Enter") {
+        ev.preventDefault();
+        activatePaletteItem(paletteMatches[paletteIdx]);
+      }
+    });
+  }
+
+  document.addEventListener("keydown", function (ev) {
+    const tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : "";
+    const inInput = tag === "input" || tag === "textarea" || (ev.target && ev.target.isContentEditable);
+    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") {
+      ev.preventDefault();
+      openSearchPalette();
+    } else if (!inInput && !ev.metaKey && !ev.ctrlKey && !ev.altKey && ev.key === "/") {
+      if (document.querySelector("dialog[open]")) return;
+      ev.preventDefault();
+      openSearchPalette();
+    }
+  });
+
+  /* ========================================================================
+     12. Smart GitHub Pages Markdown Link Resolver (Air-Gap Offline Safe)
      When opened locally via file://, relative .md links resolve locally.
      When hosted on *.github.io/<repo>/, upgrade .md references to rendered
      GitHub repository views so zero links ever 404 or dump raw unstyled text.

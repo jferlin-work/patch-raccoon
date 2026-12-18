@@ -31,14 +31,18 @@
       </a>
 
       <nav class="primary-nav" aria-label="Primary sections">
-        <a class="nav-link" href="#dataflow">01 · Dataflow &amp; Outputs</a>
+        <a class="nav-link" href="#dataflow">01 · Dataflow &amp; Security</a>
         <a class="nav-link" href="#evidence-planes">02 · Visual Walkthrough</a>
         <a class="nav-link" href="#workbench">03 · Live Simulator</a>
         <a class="nav-link" href="#setup-guide">04 · End-to-End Setup</a>
-        <a class="nav-link" href="#architecture">05 · Security &amp; Docs</a>
+        <a class="nav-link" href="#tooling-and-docs">05 · CLI &amp; 16 Guides</a>
       </nav>
 
       <div class="topbar-actions">
+        <button id="open-search-palette-btn" class="control-pill" type="button" aria-label="Search commands, sections, and guides">
+          <span>Search</span>
+          <span class="kbd-hint">/</span>
+        </button>
         <button id="toggle-parallax-motion" class="control-pill" type="button">
           <span class="status-dot" aria-hidden="true"></span>
           <span id="motion-btn-label">Parallax: On</span>
@@ -78,6 +82,31 @@
               data-copy="python3 -m venv .venv && . .venv/bin/activate && python -m pip install . && patch-raccoon demo"
             >Copy</button>
           </div>
+
+          <details class="hero-demo-drawer">
+            <summary>
+              <span>Preview verbatim <code>patch-raccoon demo</code> output (0 network calls)</span>
+              <span class="receipt-expand-hint">Show ▾</span>
+            </summary>
+            <pre class="hero-demo-pre">Work to review: changes | distinct scanner findings
+  Observed image patches: 4 | 4
+  Host patches: 2 | 3
+  No-fix mitigations: 2 | 1
+  Unknown-workload image patches: 20 | 20
+Largest grouped patch candidate: queue #7, 2 findings across 2 assets (observed).
+
+Act now (P0) | demo-lib (reported 1.2.3)
+  Next step: Review the update to 1.2.4.
+  Where: web-prod (us-east-1 / web@sha256:aaaaaaaaaaaa) [deployment observed]
+  Verify: Find the build that supplies this copy and rescan its replacement platform digest.
+  Action ID: d4e0c171dc05e71acf09
+
+Act now (P0) | no-patch-lib (reported 1.2.3)
+  Next step: Check whether temporary protection is available.
+  Advisory: CVE-2099-9000023  [ranked #24 in raw CVSS sort]
+  Where: web-prod (us-east-1 / web@sha256:aaaaaaaaaaaa) [deployment observed]
+  Action ID: a9f7a75d6a7f73ef1836</pre>
+          </details>
 
           <div class="hero-cta-row">
             <a id="cta-jump-dataflow" class="btn-primary" href="#dataflow">See Input → Output Dataflow</a>
@@ -184,18 +213,21 @@
          ==================================================================== -->
     <section id="dataflow" class="section-block">
       <div class="shell">
-        <p class="section-eyebrow">01 · How Data Moves Through Patch Raccoon</p>
-        <h2 class="section-title">From local snapshots in to owner-ready deliverables out</h2>
+        <p class="section-eyebrow">01 · Dataflow, Deliverables &amp; Security Boundaries</p>
+        <h2 class="section-title">From local snapshots in to hardened, owner-ready deliverables out</h2>
         <p class="section-lead">
           You only need <strong>one scanner export</strong> to start; every other input is optional enrichment.
-          Click any <strong>Input</strong> on the left or <strong>Deliverable</strong> on the right to trace how the
-          offline engine processes it and preview what it creates.
+          Click any <strong>Input</strong>, <strong>Engine Stage</strong>, or <strong>Deliverable</strong> below to
+          trace its live signal path, security boundary, and sample output.
         </p>
 
         <div class="dataflow-board">
           <div class="df-board-topbar">
-            <span>DATAFLOW SCHEMATIC · ALL RANKING &amp; GROUPING RUNS IN LOCAL MEMORY</span>
-            <span class="df-hint">Click any input or deliverable card to trace its signal path</span>
+            <span class="df-legend">
+              <span class="df-legend-item"><span class="legend-swatch is-teal" aria-hidden="true"></span>Active input feed</span>
+              <span class="df-legend-item"><span class="legend-swatch is-amber" aria-hidden="true"></span>Generated output</span>
+            </span>
+            <span class="df-hint">Click any of the 15 input, engine, or deliverable nodes to inspect</span>
           </div>
 
           <div id="df-schematic" class="df-schematic">
@@ -267,25 +299,35 @@
                   <span>Python 3.11+</span>
                 </div>
                 <ol class="df-stage-list">
-                  <li class="df-stage-item is-active-stage" data-df-stage="st-1">
-                    <span><span class="df-stage-num">01</span>FD-Safe Intake &amp; Parse</span>
-                    <span class="df-stage-mod">inputs.py</span>
+                  <li>
+                    <button class="df-stage-btn is-active-stage" type="button" data-df-stage="st-1" aria-pressed="false">
+                      <span><span class="df-stage-num">01</span>FD-Safe Intake &amp; Parse</span>
+                      <span class="df-stage-mod">inputs.py</span>
+                    </button>
                   </li>
-                  <li class="df-stage-item is-active-stage" data-df-stage="st-2">
-                    <span><span class="df-stage-num">02</span>Immutable Digest Join</span>
-                    <span class="df-stage-mod">inventory.py</span>
+                  <li>
+                    <button class="df-stage-btn is-active-stage" type="button" data-df-stage="st-2" aria-pressed="false">
+                      <span><span class="df-stage-num">02</span>Immutable Digest Join</span>
+                      <span class="df-stage-mod">inventory.py</span>
+                    </button>
                   </li>
-                  <li class="df-stage-item is-active-stage" data-df-stage="st-3">
-                    <span><span class="df-stage-num">03</span>5-Tier Evidence &amp; Priority</span>
-                    <span class="df-stage-mod">triage.py</span>
+                  <li>
+                    <button class="df-stage-btn is-active-stage" type="button" data-df-stage="st-3" aria-pressed="false">
+                      <span><span class="df-stage-num">03</span>5-Tier Evidence &amp; Priority</span>
+                      <span class="df-stage-mod">triage.py</span>
+                    </button>
                   </li>
-                  <li class="df-stage-item is-active-stage" data-df-stage="st-4">
-                    <span><span class="df-stage-num">04</span>Shared Target Grouping</span>
-                    <span class="df-stage-mod">layers.py</span>
+                  <li>
+                    <button class="df-stage-btn is-active-stage" type="button" data-df-stage="st-4" aria-pressed="false">
+                      <span><span class="df-stage-num">04</span>Shared Target Grouping</span>
+                      <span class="df-stage-mod">layers.py</span>
+                    </button>
                   </li>
-                  <li class="df-stage-item is-active-stage" data-df-stage="st-5">
-                    <span><span class="df-stage-num">05</span>0600 Writer &amp; Urgent Gate</span>
-                    <span class="df-stage-mod">output/</span>
+                  <li>
+                    <button class="df-stage-btn is-active-stage" type="button" data-df-stage="st-5" aria-pressed="false">
+                      <span><span class="df-stage-num">05</span>0600 Writer &amp; Urgent Gate</span>
+                      <span class="df-stage-mod">output/</span>
+                    </button>
                   </li>
                 </ol>
               </div>
@@ -1106,226 +1148,589 @@ patch-raccoon route --findings examples/inspector.json \
     </section>
 
     <!-- ====================================================================
-         05 · SECURITY HARDENING EXPLORER & DOCUMENTATION HUB
+         05 · INTERACTIVE CLI TOOLING EXPLORER & 16-GUIDE DOCUMENTATION LIBRARY
          ==================================================================== -->
-    <section id="architecture" class="section-block" style="border-bottom: 0;">
+    <section id="tooling-and-docs" class="section-block" style="border-bottom: 0;">
       <div class="shell">
-        <p class="section-eyebrow">05 · Defense-in-Depth &amp; Reference Guides</p>
-        <h2 class="section-title">Hardened boundaries across every file, environment, and transport stage</h2>
+        <p class="section-eyebrow">05 · CLI Tooling &amp; Complete Reference Library</p>
+        <h2 class="section-title">Every CLI subcommand, output format, exit code, and operator manual</h2>
         <p class="section-lead">
-          Inspect the security guarantees enforced across the codebase below, or jump directly into
-          any operator reference manual.
+          Filter or search across all 18 <code>patch-raccoon</code> commands and 10 output formats—or open
+          any of the 16 official manuals in the built-in Quick-Read drawer without leaving the page.
+          Press <kbd class="kbd-hint">/</kbd> anywhere for instant search.
         </p>
 
-        <div class="arch-explorer">
-          <div class="arch-stage-strip" role="tablist" aria-label="Pipeline security stages">
-            <button id="arch-tab-1" class="arch-node-btn" role="tab" type="button" aria-selected="true" tabindex="0" data-panel-target="arch-panel-1">
-              <span class="arch-node-step">Stage 01</span>
-              <span class="arch-node-name">FD-Bound Intake</span>
+        <div class="reference-hub-card">
+          <div class="tablist-scroller" role="tablist" aria-label="Tooling and documentation views">
+            <button id="hub-tab-cli" class="tab-btn" role="tab" type="button" aria-selected="true" tabindex="0" data-panel-target="hub-panel-cli">
+              CLI Command &amp; Format Explorer (18 Commands · 10 Formats)
             </button>
-            <button id="arch-tab-2" class="arch-node-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="arch-panel-2">
-              <span class="arch-node-step">Stage 02</span>
-              <span class="arch-node-name">Scoped Digest Join</span>
-            </button>
-            <button id="arch-tab-3" class="arch-node-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="arch-panel-3">
-              <span class="arch-node-step">Stage 03</span>
-              <span class="arch-node-name">5 Evidence Tiers</span>
-            </button>
-            <button id="arch-tab-4" class="arch-node-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="arch-panel-4">
-              <span class="arch-node-step">Stage 04</span>
-              <span class="arch-node-name">Deterministic Grouping</span>
-            </button>
-            <button id="arch-tab-5" class="arch-node-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="arch-panel-5">
-              <span class="arch-node-step">Stage 05</span>
-              <span class="arch-node-name">0600 Vault &amp; Transport</span>
+            <button id="hub-tab-docs" class="tab-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="hub-panel-docs">
+              Complete Documentation Library (All 16 Guides)
             </button>
           </div>
 
           <div class="tabpanel-stack">
-            <div id="arch-panel-1" role="tabpanel" aria-labelledby="arch-tab-1" tabindex="0">
-              <div class="arch-detail-grid">
-                <div>
-                  <h3 class="arch-detail-title">Nonblocking file-descriptor intake &amp; AWS endpoint scrubbing</h3>
-                  <p class="arch-detail-copy">
-                    Every JSON snapshot and EPSS CSV/gzip feed is opened via <code>open_regular_binary()</code>
-                    using <code>O_NONBLOCK</code> + <code>os.fstat()</code> + <code>stat.S_ISREG</code>, eliminating
-                    <code>stat()</code>-to-<code>open()</code> TOCTOU windows and refusing named pipes (FIFOs) or
-                    device files that could hang unattended pipelines.
-                  </p>
-                  <ul class="hardening-list">
-                    <li>Enforces strict byte-size ceilings before parsing JSON or decompressing <code>.csv.gz</code> streams.</li>
-                    <li>Optional AWS CLI collectors scrub <code>AWS_ENDPOINT_URL*</code> overrides and enforce <code>AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true</code>.</li>
-                    <li>Releases raw byte buffers prior to <code>json.loads()</code> to keep 25k-finding peak RSS at <code>134 MiB</code>.</li>
-                  </ul>
+            <!-- TAB 1: INTERACTIVE CLI COMMAND & OUTPUT FORMAT EXPLORER -->
+            <div id="hub-panel-cli" role="tabpanel" aria-labelledby="hub-tab-cli" tabindex="0">
+              <div class="tabpanel-inner">
+                <div class="filter-toolbar">
+                  <div class="seg-pills" role="group" aria-label="Filter CLI commands by category">
+                    <button class="seg-btn" type="button" data-cli-filter="all" aria-pressed="true">All Commands</button>
+                    <button class="seg-btn" type="button" data-cli-filter="triage" aria-pressed="false">Triage &amp; Reports</button>
+                    <button class="seg-btn" type="button" data-cli-filter="convert" aria-pressed="false">Offline Converters</button>
+                    <button class="seg-btn" type="button" data-cli-filter="ops" aria-pressed="false">Setups, AWS &amp; Fleet</button>
+                    <button class="seg-btn" type="button" data-cli-filter="tickets" aria-pressed="false">Routing &amp; Tickets</button>
+                  </div>
+                  <div class="search-input-wrap">
+                    <input
+                      id="cli-search-input"
+                      class="search-input"
+                      type="search"
+                      aria-label="Filter CLI commands"
+                      placeholder="Filter commands, flags, or exit codes…"
+                    >
+                  </div>
                 </div>
-                <div class="cmd-box" style="margin-top: 0;">
-                  <div class="cmd-head"><span>patchqueue/inputs.py · Boundary Contract</span></div>
-                  <pre class="cmd-pre"><code># 1. Open FD with O_NONBLOCK
-# 2. Verify stat.S_ISREG(os.fstat(fd).st_mode)
-# 3. Enforce max_bytes ceiling on the open FD
-# 4. Scrub AWS_ENDPOINT_URL* in optional collectors</code></pre>
+
+                <div class="panel-kicker-row" style="margin-bottom: 0.9rem;">
+                  <span>Installed Entrypoint: <code>patch-raccoon</code> (or <code>python3 -m contrib.cli</code>)</span>
+                  <span id="cli-visible-count">18 of 18 commands</span>
+                </div>
+
+                <div class="cli-grid">
+                  <!-- TRIAGE -->
+                  <article class="cli-card" data-cli-cat="triage">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon demo</span>
+                        <span class="pill pill-p2">100% Offline</span>
+                      </div>
+                      <p class="cli-summary">Run the bundled 27-finding synthetic fixture in-memory (<code>--top 2</code>), demonstrating how KEV + public deployment rescues rank #24 above 19 dormant archive Criticals.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Exit: 0 ok</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon demo">Copy</button>
+                    </div>
+                  </article>
+
+                  <article class="cli-card" data-cli-cat="triage">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon local FILE</span>
+                        <span class="pill pill-p2">100% Offline</span>
+                      </div>
+                      <p class="cli-summary">Turn any local Inspector v2, Trivy v2, or portable v1 JSON file into a timestamped owner-only (<code>0600</code>) brief under <code>private/run-…/brief.txt</code>.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Optional: --workloads · --package-graph</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon local examples/portable.json">Copy</button>
+                    </div>
+                  </article>
+
+                  <article class="cli-card" data-cli-cat="triage">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon rank</span>
+                        <span class="pill pill-p2">100% Offline</span>
+                      </div>
+                      <p class="cli-summary">Full air-gapped ranking engine supporting 10 output formats, <code>--handoff-owner</code> / <code>--handoff-target</code> filtering, <code>--previous</code> trend diffs, and <code>--gate</code> CI policy checks.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Exit: 0 ok · 1 gate blocked · 2 input error</span>
+                      <button class="copy-btn" type="button" data-copy="umask 077 && mkdir -p private && patch-raccoon rank --findings examples/inspector.json --workloads examples/workloads.json --kev examples/kev.json --as-of &quot;$(cat examples/as-of.txt)&quot; --format brief --output private/brief.txt">Copy</button>
+                    </div>
+                  </article>
+
+                  <article class="cli-card" data-cli-cat="triage">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon --version</span>
+                        <span class="pill pill-p2">100% Offline</span>
+                      </div>
+                      <p class="cli-summary">Print the installed Patch Raccoon package version (<code>--version</code>, <code>-V</code>, or <code>version</code>) without loading collectors or issue clients.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Aliases: -V · version</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon --version">Copy</button>
+                    </div>
+                  </article>
+
+                  <!-- CONVERTERS -->
+                  <article class="cli-card" data-cli-cat="convert">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon convert ecs</span>
+                        <span class="pill pill-p2">100% Offline</span>
+                      </div>
+                      <p class="cli-summary">Convert local ECS <code>DescribeTasks</code> batches (and optional <code>--listed-tasks</code> ARN list) into digest-bound ECR workload observations with skip receipts.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Flags: --observed-at · --listed-tasks · --output</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon convert ecs --help">Copy</button>
+                    </div>
+                  </article>
+
+                  <article class="cli-card" data-cli-cat="convert">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon convert kubernetes</span>
+                        <span class="pill pill-p2">100% Offline</span>
+                      </div>
+                      <p class="cli-summary">Convert a single-namespace Kubernetes or EKS Pod list JSON into private digest-bound ECR workload inventory labeled by <code>--cluster</code>.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Flags: --observed-at · --cluster · --output</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon convert kubernetes --help">Copy</button>
+                    </div>
+                  </article>
+
+                  <article class="cli-card" data-cli-cat="convert">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon convert gcp</span>
+                        <span class="pill pill-p2">100% Offline</span>
+                      </div>
+                      <p class="cli-summary">Convert scoped GCP Artifact Analysis v1 occurrences into <code>patch-raccoon/v1</code> portable JSON while preserving disputed vs. confirmed fix claims.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Flags: --image · --output-name</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon convert gcp --help">Copy</button>
+                    </div>
+                  </article>
+
+                  <article class="cli-card" data-cli-cat="convert">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon convert npm</span>
+                        <span class="pill pill-p2">100% Offline</span>
+                      </div>
+                      <p class="cli-summary">Build a hash-verified <code>--package-graph</code> receipt from npm lockfile / SBOM build artifacts to trace transitive vulnerabilities to direct dependencies.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Feeds: rank --package-graph</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon convert npm --help">Copy</button>
+                    </div>
+                  </article>
+
+                  <article class="cli-card" data-cli-cat="convert">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon convert lineage</span>
+                        <span class="pill pill-p2">100% Offline</span>
+                      </div>
+                      <p class="cli-summary">Convert verified SLSA / OCI build provenance into an immutable <code>--base-lineage</code> DiffID prefix map for shared <code>REBUILD_BASE</code> grouping.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Feeds: rank --base-lineage</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon convert lineage --help">Copy</button>
+                    </div>
+                  </article>
+
+                  <!-- SETUPS, AWS & FLEET -->
+                  <article class="cli-card" data-cli-cat="ops">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon connect</span>
+                        <span class="pill pill-p2">100% Offline</span>
+                      </div>
+                      <p class="cli-summary">Save a reusable team setup (<code>private/NAME.json</code>) pairing one source, SLA policy, and optional destinations without storing credentials or auto-sync permissions.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Modes: --save · --preview · --check</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon connect --help">Copy</button>
+                    </div>
+                  </article>
+
+                  <article class="cli-card" data-cli-cat="ops">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon run NAME</span>
+                        <span class="pill pill-p2">Offline Default</span>
+                      </div>
+                      <p class="cli-summary">Execute a saved setup in private preview mode (writing <code>brief.txt</code>, <code>queue.json</code>, and local ticket drafts). Never collects or syncs unless explicitly flagged.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Writes: private/run-…/ (0700)</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon run --help">Copy</button>
+                    </div>
+                  </article>
+
+                  <article class="cli-card" data-cli-cat="ops">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon weekly run|check</span>
+                        <span class="pill pill-p2">Offline / Read-Only</span>
+                      </div>
+                      <p class="cli-summary"><code>weekly run</code> evaluates guided inventory, tags, and routing at one timestamp; <code>weekly check</code> independently verifies receipt freshness and SHA-256 hashes (<code>exit 3</code> if stale).</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Exit: 0 fresh · 3 missed/stale</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon weekly --help">Copy</button>
+                    </div>
+                  </article>
+
+                  <article class="cli-card" data-cli-cat="ops">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon aws / collect [tags]</span>
+                        <span class="pill pill-p1">Read-Only CLI</span>
+                      </div>
+                      <p class="cli-summary"><code>aws</code> prints an offline collection plan; <code>collect</code> &amp; <code>collect tags</code> paginate AWS CLI v2 with <code>AWS_ENDPOINT_URL*</code> scrubbed and expected-count verification.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>IAM: inspector2:ListFindings</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon aws">Copy</button>
+                    </div>
+                  </article>
+
+                  <article class="cli-card" data-cli-cat="ops">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon fleet index|rollup</span>
+                        <span class="pill pill-p2">100% Offline</span>
+                      </div>
+                      <p class="cli-summary">Verify multi-account Inspector capture indexes and roll up verified member captures across standard and sovereign AWS regions offline.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Subcommands: index · rollup</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon fleet --help">Copy</button>
+                    </div>
+                  </article>
+
+                  <!-- ROUTING & TICKETS -->
+                  <article class="cli-card" data-cli-cat="tickets">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon route</span>
+                        <span class="pill pill-p2">100% Offline</span>
+                      </div>
+                      <p class="cli-summary">Classify actions against a local <code>--routing-policy</code> and optional SHA-256-verified resource tags into a private <code>0600</code> <code>routing-preview/v1</code> JSON receipt.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Requires: --routing-policy · --output</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon route --help">Copy</button>
+                    </div>
+                  </article>
+
+                  <article class="cli-card" data-cli-cat="tickets">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon plan</span>
+                        <span class="pill pill-p2">100% Offline</span>
+                      </div>
+                      <p class="cli-summary">Draft capped, grouped tickets offline (<code>private/ticket-review-NAME.json</code>). Fails closed with <code>exit 2</code> if any urgent P0/P1 action is held unless <code>--verify-base-image</code> is set.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Exit: 0 clean · 2 urgent route held</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon plan --help">Copy</button>
+                    </div>
+                  </article>
+
+                  <article class="cli-card" data-cli-cat="tickets">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon deliver</span>
+                        <span class="pill pill-p0">Approved Write</span>
+                      </div>
+                      <p class="cli-summary"><code>prepare</code>, <code>apply</code>, <code>reconcile</code>, or export <code>receipts</code> for an approved grouped plan (<code>--sha256</code>). Enforces <code>0600</code> SQLite ledgers, <code>--noproxy "*"</code>, and <code>2xx</code>-only status checks.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Requires: --approval · --sha256</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon deliver --help">Copy</button>
+                    </div>
+                  </article>
+
+                  <article class="cli-card" data-cli-cat="tickets">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon tickets</span>
+                        <span class="pill pill-p1">Preview / --apply</span>
+                      </div>
+                      <p class="cli-summary">Preview per-action issue observations from a saved run directory offline; sends updates only when <code>--only TARGET --apply</code> is explicitly passed.</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Default: reference-only confidentiality</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon tickets --help">Copy</button>
+                    </div>
+                  </article>
+                </div>
+
+                <!-- 10 Output Formats & Exit-Code Reference Table -->
+                <div class="formats-table-wrap">
+                  <table class="formats-table">
+                    <thead>
+                      <tr>
+                        <th><code>rank --format</code></th>
+                        <th>Boundary</th>
+                        <th>Primary Consumer &amp; What It Contains</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><code>brief</code></td>
+                        <td><code>0600 --output</code></td>
+                        <td>First-view operator triage: work counts, inventory uncertainty, largest grouped patches, and top P0/P1 cards.</td>
+                      </tr>
+                      <tr>
+                        <td><code>json</code> <em>(default)</em></td>
+                        <td>Private consumer</td>
+                        <td>Full schema v3 ledger: policy, feed freshness, baseline comparison, ordered <code>queue[]</code>, and <code>evidence[]</code> rows.</td>
+                      </tr>
+                      <tr>
+                        <td><code>markdown</code></td>
+                        <td><code>0600 --output</code></td>
+                        <td>Readable team dossier; supports <code>--handoff-owner</code> or <code>--handoff-target</code> zero-leak single-team filtering.</td>
+                      </tr>
+                      <tr>
+                        <td><code>csv</code> / <code>csv-detail</code></td>
+                        <td><code>0600 --output</code></td>
+                        <td>Action-per-row or asset-expanded spreadsheet handoffs with formula-injection protection and owner filtering.</td>
+                      </tr>
+                      <tr>
+                        <td><code>summary-csv</code></td>
+                        <td><code>0600 --output</code></td>
+                        <td>Structured <code>work</code>, <code>work_closing</code>, <code>scope</code>, and <code>observed_patch</code> rollups (kept separate from action CSVs).</td>
+                      </tr>
+                      <tr>
+                        <td><code>text</code></td>
+                        <td><code>0600 --output</code></td>
+                        <td>Compact developer inspection view with evidence kind, reason codes, verification steps, and 20-hex Action IDs.</td>
+                      </tr>
+                      <tr>
+                        <td><code>metrics-jsonl</code></td>
+                        <td>Allowlisted stdout</td>
+                        <td>Single-line <code>patch-raccoon.metrics.v1</code> aggregate counts—contains zero hostnames, paths, accounts, or CVEs.</td>
+                      </tr>
+                      <tr>
+                        <td><code>snapshot-json</code></td>
+                        <td><code>0600 --output</code></td>
+                        <td>Comparable snapshot receipt recording findings-per-change and unmatched-image share across weekly runs.</td>
+                      </tr>
+                      <tr>
+                        <td><code>routing-json</code></td>
+                        <td><code>0600 --output</code></td>
+                        <td><code>patch-raccoon/routing-preview/v1</code> route classification, rule matches, tag conflicts, and urgent hold reasons.</td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </div>
 
-            <div id="arch-panel-2" role="tabpanel" aria-labelledby="arch-tab-2" hidden="until-found">
-              <div class="arch-detail-grid">
-                <div>
-                  <h3 class="arch-detail-title">Account, sovereign-region, and immutable digest scoping</h3>
-                  <p class="arch-detail-copy">
-                    Assets join across Inspector, Trivy, ECS, and Kubernetes strictly by normalized
-                    <code>(kind, account, region, immutable_id)</code> tuples—never mutable container tags or
-                    short hostnames that collide across environments.
-                  </p>
-                  <ul class="hardening-list">
-                    <li>Validates standard and 4-letter sovereign AWS regions (such as <code>eusc-de-east-1</code>) uniformly across ranking and fleet rollups.</li>
-                    <li>Distinguishes direct runtime container digest matches from <code>--digest-map</code> multi-arch OCI index inferences.</li>
-                    <li>Preserves workload inventory capture age and coverage gaps inside weekly preview health receipts.</li>
-                  </ul>
+            <!-- TAB 2: COMPLETE 16-GUIDE DOCUMENTATION LIBRARY -->
+            <div id="hub-panel-docs" role="tabpanel" aria-labelledby="hub-tab-docs" hidden="until-found">
+              <div class="tabpanel-inner">
+                <div class="filter-toolbar">
+                  <div class="seg-pills" role="group" aria-label="Filter documentation guides by track">
+                    <button class="seg-btn" type="button" data-doc-track="all" aria-pressed="true">All 16 Guides</button>
+                    <button class="seg-btn" type="button" data-doc-track="start" aria-pressed="false">Start &amp; Contracts (4)</button>
+                    <button class="seg-btn" type="button" data-doc-track="evidence" aria-pressed="false">Runtime &amp; Lineage (3)</button>
+                    <button class="seg-btn" type="button" data-doc-track="ops" aria-pressed="false">Weekly Ops &amp; Fleet (3)</button>
+                    <button class="seg-btn" type="button" data-doc-track="governance" aria-pressed="false">Routing, Tickets &amp; Trials (6)</button>
+                  </div>
                 </div>
-                <div class="cmd-box" style="margin-top: 0;">
-                  <div class="cmd-head"><span>patchqueue/inventory.py · Identity Join</span></div>
-                  <pre class="cmd-pre"><code>scoped_asset_key = (
-  "AWS_ECR_CONTAINER_IMAGE",
-  "111111111111",
-  "us-east-1",
-  "web@sha256:aaaaaaaaaaaaaaaa..."
-)</code></pre>
-                </div>
-              </div>
-            </div>
 
-            <div id="arch-panel-3" role="tabpanel" aria-labelledby="arch-tab-3" hidden="until-found">
-              <div class="arch-detail-grid">
-                <div>
-                  <h3 class="arch-detail-title">Five explicit package evidence kinds—zero silent assumptions</h3>
-                  <p class="arch-detail-copy">
-                    Patch Raccoon separates what the scanner actually saw on disk from how the package must be
-                    remediated, preventing OS dpkg/apk findings, language lockfiles, and copied standalone binaries
-                    from being conflated.
-                  </p>
-                  <ul class="hardening-list">
-                    <li><code>os_database</code> &amp; <code>installed_file</code> — distinguishes OS package managers from loose library paths.</li>
-                    <li><code>dependency_manifest</code> &amp; <code>dependency_graph</code> — traces transitive vulnerabilities to their direct manifest introducer.</li>
-                    <li><code>generic_binary</code> — routes Inspector <code>GENERIC</code> executable copies to upstream tool release checks.</li>
-                  </ul>
-                </div>
-                <div class="cmd-box" style="margin-top: 0;">
-                  <div class="cmd-head"><span>patchqueue/triage.py · Priority Ladder</span></div>
-                  <pre class="cmd-pre"><code>P0_NOW    # Exploited/critical + live exposure
-P1_NEXT   # KEV unconfirmed, runtime+EPSS, SLA
-P2_VERIFY # Context gap or unconfirmed workload
-P3_PLAN   # Routine non-exposed backlog</code></pre>
-                </div>
-              </div>
-            </div>
+                <div class="docs-matrix" aria-label="Complete operator documentation library">
+                  <!-- START & CONTRACTS (4) -->
+                  <article class="doc-card" data-doc-cat="start">
+                    <div>
+                      <span class="doc-card-tag">Start &amp; Contracts</span>
+                      <h3 class="doc-card-title">End-to-End CLI Walkthrough</h3>
+                      <p class="doc-card-desc">Hands-on progression from the 27-finding demo contrast to binding runtime digests, saving a setup, and exporting a team handoff.</p>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="README.md">Quick Read</button>
+                      <a class="doc-full-link" href="README.md">docs/README.md ↗</a>
+                    </div>
+                  </article>
 
-            <div id="arch-panel-4" role="tabpanel" aria-labelledby="arch-tab-4" hidden="until-found">
-              <div class="arch-detail-grid">
-                <div>
-                  <h3 class="arch-detail-title">Hashable-tuple grouping &amp; stable 20-hex Action IDs</h3>
-                  <p class="arch-detail-copy">
-                    Findings merge into a single proposed change only when they share the exact remediation
-                    surface, package target, and verified change owner (such as <code>workers/shared-build</code>
-                    or a verified SLSA base-image layer prefix).
-                  </p>
-                  <ul class="hardening-list">
-                    <li>Groups via hashable Python tuples before serializing canonical JSON + SHA-256 once per action group (−39.4% CPU on 20k findings).</li>
-                    <li>Keeps distinct manifest paths (<code>/app/requirements.txt</code> vs. <code>/plugins/requirements.txt</code>) separate even on the same container.</li>
-                    <li>Tracks distinct scanner findings separately from proposed change counts so multi-package CVEs are never double-counted.</li>
-                  </ul>
-                </div>
-                <div class="cmd-box" style="margin-top: 0;">
-                  <div class="cmd-head"><span>Deterministic Action Receipt</span></div>
-                  <pre class="cmd-pre"><code>Action ID: d4e0c171dc05e71acf09
-Type:      PATCH | MITIGATE | VERIFY_FIX
-Slots:     @dataclass(slots=True) models</code></pre>
-                </div>
-              </div>
-            </div>
+                  <article class="doc-card" data-doc-cat="start">
+                    <div>
+                      <span class="doc-card-tag">Start &amp; Contracts</span>
+                      <h3 class="doc-card-title">Setup &amp; Least-Privilege Readers</h3>
+                      <p class="doc-card-desc">Supported local file formats, saved setups (<code>connect</code>), SLA policy JSON, and minimal AWS SSO <code>inspector2:ListFindings</code> roles.</p>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="setup.md">Quick Read</button>
+                      <a class="doc-full-link" href="setup.md">docs/setup.md ↗</a>
+                    </div>
+                  </article>
 
-            <div id="arch-panel-5" role="tabpanel" aria-labelledby="arch-tab-5" hidden="until-found">
-              <div class="arch-detail-grid">
-                <div>
-                  <h3 class="arch-detail-title">Atomic 0600 outputs, SQLite ledgers, and 2xx-only ticket transport</h3>
-                  <p class="arch-detail-copy">
-                    Private briefs, owner Markdown, CSVs, and SQLite ticket-observation ledgers refuse symlinks
-                    and write under <code>umask(0o077)</code> (`0600`). External ticket delivery never runs unless
-                    an operator supplies a matching cryptographic plan approval digest.
-                  </p>
-                  <ul class="hardening-list">
-                    <li><code>atomic_output()</code> rejects symlink targets and non-regular destinations before atomic rename.</li>
-                    <li>Held urgent (<code>P0</code>/<code>P1</code>) routes fail closed with <code>exit 2</code> during grouped ticket planning.</li>
-                    <li>Optional Jira Cloud and GitHub transports pass <code>--noproxy "*"</code> and verify HTTP <code>2xx</code> status codes so <code>3xx</code> redirects are never recorded as ticket receipts.</li>
-                  </ul>
-                </div>
-                <div class="cmd-box" style="margin-top: 0;">
-                  <div class="cmd-head"><span>contrib/tickets/providers/api.py</span></div>
-                  <pre class="cmd-pre"><code># curl --silent --show-error --noproxy "*"
-#      --write-out "\n%{http_code}"
-# Accepts 200..299 only; 3xx redirects rejected
-# SQLite ledgers &amp; locks created mode 0600</code></pre>
+                  <article class="doc-card" data-doc-cat="start">
+                    <div>
+                      <span class="doc-card-tag">Start &amp; Contracts</span>
+                      <h3 class="doc-card-title">Local Input Contract &amp; Python API</h3>
+                      <p class="doc-card-desc">Exact JSON/CSV schemas for Inspector, Trivy, <code>patch-raccoon/v1</code>, workloads, KEV/EPSS, offline wheel builds, and <code>patchqueue.diagnose()</code>.</p>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="inputs.md">Quick Read</button>
+                      <a class="doc-full-link" href="inputs.md">docs/inputs.md ↗</a>
+                    </div>
+                  </article>
+
+                  <article class="doc-card" data-doc-cat="start">
+                    <div>
+                      <span class="doc-card-tag">Start &amp; Contracts</span>
+                      <h3 class="doc-card-title">Output Contracts &amp; Reading Guide</h3>
+                      <p class="doc-card-desc">Field-by-field guide to Briefs, Queue JSON v3, Summary CSV, conflicting fix claims (<code>VERIFY_FIX</code>), and allowlisted <code>metrics-jsonl</code>.</p>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="outputs.md">Quick Read</button>
+                      <a class="doc-full-link" href="outputs.md">docs/outputs.md ↗</a>
+                    </div>
+                  </article>
+
+                  <!-- RUNTIME & LINEAGE (3) -->
+                  <article class="doc-card" data-doc-cat="evidence">
+                    <div>
+                      <span class="doc-card-tag">Runtime &amp; Lineage</span>
+                      <h3 class="doc-card-title">ECS &amp; Kubernetes Workload Inventory</h3>
+                      <p class="doc-card-desc">Capture and convert running ECS <code>DescribeTasks</code> and single-namespace Kubernetes Pods into digest-bound ECR workload proof.</p>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="workload-inventory.md">Quick Read</button>
+                      <a class="doc-full-link" href="workload-inventory.md">docs/workload-inventory.md ↗</a>
+                    </div>
+                  </article>
+
+                  <article class="doc-card" data-doc-cat="evidence">
+                    <div>
+                      <span class="doc-card-tag">Runtime &amp; Lineage</span>
+                      <h3 class="doc-card-title">ECR Evidence, OCI Index Maps &amp; Retirement</h3>
+                      <p class="doc-card-desc">Protected ECR tag KEV alerts, multi-platform <code>--digest-map</code> child manifest resolution, and reviewed <code>--retirement-scope</code> allowlists.</p>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="ecr-image-evidence.md">Quick Read</button>
+                      <a class="doc-full-link" href="ecr-image-evidence.md">docs/ecr-image-evidence.md ↗</a>
+                    </div>
+                  </article>
+
+                  <article class="doc-card" data-doc-cat="evidence">
+                    <div>
+                      <span class="doc-card-tag">Runtime &amp; Lineage</span>
+                      <h3 class="doc-card-title">Dependencies, Binaries &amp; SLSA Base Layers</h3>
+                      <p class="doc-card-desc">Trace transitive packages up to <code>direct_introducers</code>, separate bundled <code>GENERIC</code> binaries, and group SLSA base-image rebuilds.</p>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="installed-dependencies.md">Quick Read</button>
+                      <a class="doc-full-link" href="installed-dependencies.md">docs/installed-dependencies.md ↗</a>
+                    </div>
+                  </article>
+
+                  <!-- WEEKLY OPS & FLEET (3) -->
+                  <article class="doc-card" data-doc-cat="ops">
+                    <div>
+                      <span class="doc-card-tag">Weekly Ops &amp; Fleet</span>
+                      <h3 class="doc-card-title">Guided Weekly Pilot &amp; Deadline Check</h3>
+                      <p class="doc-card-desc">Run repeatable weekly previews under one evaluation clock, record freshness gaps, and verify SHA-256 receipts via <code>weekly check</code>.</p>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="weekly-run.md">Quick Read</button>
+                      <a class="doc-full-link" href="weekly-run.md">docs/weekly-run.md ↗</a>
+                    </div>
+                  </article>
+
+                  <article class="doc-card" data-doc-cat="ops">
+                    <div>
+                      <span class="doc-card-tag">Weekly Ops &amp; Fleet</span>
+                      <h3 class="doc-card-title">Verified AWS Collection &amp; Fleet Rollups</h3>
+                      <p class="doc-card-desc">Paginate complete Inspector captures with <code>EXPECTED_TOTAL</code> count verification and roll up multi-account <code>fleet index|rollup</code> summaries.</p>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="collection.md">Quick Read</button>
+                      <a class="doc-full-link" href="collection.md">docs/collection.md ↗</a>
+                    </div>
+                  </article>
+
+                  <article class="doc-card" data-doc-cat="ops">
+                    <div>
+                      <span class="doc-card-tag">Weekly Ops &amp; Fleet</span>
+                      <h3 class="doc-card-title">Coverage, Snapshot History &amp; CI Gates</h3>
+                      <p class="doc-card-desc">Week-over-week <code>--previous</code> queue comparisons, unexpected finding-drop guards, <code>list-coverage</code> caveats, and <code>--gate</code> CI policy checks.</p>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="history.md">Quick Read</button>
+                      <a class="doc-full-link" href="history.md">docs/history.md ↗</a>
+                    </div>
+                  </article>
+
+                  <!-- ROUTING, TICKETS & TRIALS (6) -->
+                  <article class="doc-card" data-doc-cat="governance">
+                    <div>
+                      <span class="doc-card-tag">Routing &amp; Governance</span>
+                      <h3 class="doc-card-title">Reviewed AWS Tags &amp; Owner Routing</h3>
+                      <p class="doc-card-desc">Bind tag receipts to a SHA-256-reviewed roster, surface tag conflicts across grouped assets, and classify owner routes offline.</p>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="resource-tags.md">Quick Read</button>
+                      <a class="doc-full-link" href="resource-tags.md">docs/resource-tags.md ↗</a>
+                    </div>
+                  </article>
+
+                  <article class="doc-card" data-doc-cat="governance">
+                    <div>
+                      <span class="doc-card-tag">Routing &amp; Governance</span>
+                      <h3 class="doc-card-title">Grouped Ticket Planning &amp; Urgent Holds</h3>
+                      <p class="doc-card-desc">Draft capped issue batches offline while failing closed (<code>exit 2</code>) on held P0/P1 routes or opting into <code>--verify-base-image</code> reviews.</p>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="ticket-planning.md">Quick Read</button>
+                      <a class="doc-full-link" href="ticket-planning.md">docs/ticket-planning.md ↗</a>
+                    </div>
+                  </article>
+
+                  <article class="doc-card" data-doc-cat="governance">
+                    <div>
+                      <span class="doc-card-tag">Routing &amp; Governance</span>
+                      <h3 class="doc-card-title">Approved Ticket Delivery (GitHub, GitLab, Jira)</h3>
+                      <p class="doc-card-desc">Cryptographic plan approval, <code>reference-only</code> privacy defaults, <code>0600</code> SQLite observation ledgers, and <code>2xx</code>-only proxy-free HTTPS transport.</p>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="ticket-delivery.md">Quick Read</button>
+                      <a class="doc-full-link" href="ticket-delivery.md">docs/ticket-delivery.md ↗</a>
+                    </div>
+                  </article>
+
+                  <article class="doc-card" data-doc-cat="governance">
+                    <div>
+                      <span class="doc-card-tag">Evaluation</span>
+                      <h3 class="doc-card-title">Two-Week Field Pilot Runbook</h3>
+                      <p class="doc-card-desc">Evaluate Patch Raccoon privately on one real service domain against your severity baseline while keeping operational metrics internal.</p>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="pilot.md">Quick Read</button>
+                      <a class="doc-full-link" href="pilot.md">docs/pilot.md ↗</a>
+                    </div>
+                  </article>
+
+                  <article class="doc-card" data-doc-cat="governance">
+                    <div>
+                      <span class="doc-card-tag">Evaluation</span>
+                      <h3 class="doc-card-title">First-Time Reader Trial Protocol</h3>
+                      <p class="doc-card-desc">Human-factors protocol testing whether an unaided engineer identifies the right package, workload, urgency, and verification proof.</p>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="reader-trial.md">Quick Read</button>
+                      <a class="doc-full-link" href="reader-trial.md">docs/reader-trial.md ↗</a>
+                    </div>
+                  </article>
+
+                  <article class="doc-card" data-doc-cat="governance">
+                    <div>
+                      <span class="doc-card-tag">Trust Boundary</span>
+                      <h3 class="doc-card-title">Security Policy &amp; Hardening Guarantees</h3>
+                      <p class="doc-card-desc">Nonblocking FD verification, symlink refusal, <code>0600</code> files &amp; SQLite ledgers, AWS endpoint scrubbing, and private vulnerability reporting.</p>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="../SECURITY.md">Quick Read</button>
+                      <a class="doc-full-link" href="../SECURITY.md">SECURITY.md ↗</a>
+                    </div>
+                  </article>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-
-        <!-- Direct Documentation Reference Matrix -->
-        <div class="docs-matrix" aria-label="Operator documentation guides">
-          <a class="doc-card" href="README.md">
-            <div>
-              <span class="doc-card-tag">Core Guide</span>
-              <h3 class="doc-card-title">End-to-End CLI Walkthrough</h3>
-              <p class="doc-card-desc">Step-by-step operator progression from your first local scan export to a verified owner handoff.</p>
-            </div>
-            <span class="doc-card-path"><span>docs/README.md</span><span>→</span></span>
-          </a>
-
-          <a class="doc-card" href="setup.md">
-            <div>
-              <span class="doc-card-tag">Onboarding &amp; IAM</span>
-              <h3 class="doc-card-title">Setup &amp; Least-Privilege Readers</h3>
-              <p class="doc-card-desc">Saved setups, SLA policy JSON, short-lived AWS SSO reader policies, and offline wheel installs.</p>
-            </div>
-            <span class="doc-card-path"><span>docs/setup.md</span><span>→</span></span>
-          </a>
-
-          <a class="doc-card" href="workload-inventory.md">
-            <div>
-              <span class="doc-card-tag">Runtime Proof</span>
-              <h3 class="doc-card-title">ECS &amp; Kubernetes Inventory</h3>
-              <p class="doc-card-desc">Capture and convert running ECS task and Kubernetes Pod digests offline with scope reconciliation.</p>
-            </div>
-            <span class="doc-card-path"><span>docs/workload-inventory.md</span><span>→</span></span>
-          </a>
-
-          <a class="doc-card" href="installed-dependencies.md">
-            <div>
-              <span class="doc-card-tag">Graphs &amp; SLSA</span>
-              <h3 class="doc-card-title">Dependencies &amp; Base Lineage</h3>
-              <p class="doc-card-desc">Tracing transitive introducers, bundled binary copies, and verified SLSA base-image DiffID prefixes.</p>
-            </div>
-            <span class="doc-card-path"><span>docs/installed-dependencies.md</span><span>→</span></span>
-          </a>
-
-          <a class="doc-card" href="weekly-run.md">
-            <div>
-              <span class="doc-card-tag">Repeatable Ops</span>
-              <h3 class="doc-card-title">Guided Weekly Pilot &amp; Receipts</h3>
-              <p class="doc-card-desc">Run repeatable weekly previews under one timestamp, track freshness gaps, and verify SHA-256 receipts.</p>
-            </div>
-            <span class="doc-card-path"><span>docs/weekly-run.md</span><span>→</span></span>
-          </a>
-
-          <a class="doc-card" href="../SECURITY.md">
-            <div>
-              <span class="doc-card-tag">Trust Boundary</span>
-              <h3 class="doc-card-title">Security &amp; Hardening Guarantees</h3>
-              <p class="doc-card-desc">Nonblocking FD checks, symlink refusal, 0600 SQLite ledgers, AWS endpoint scrubbing, and 2xx ticket gates.</p>
-            </div>
-            <span class="doc-card-path"><span>SECURITY.md</span><span>→</span></span>
-          </a>
         </div>
       </div>
     </section>
@@ -1339,25 +1744,73 @@ Slots:     @dataclass(slots=True) models</code></pre>
       </div>
       <nav class="footer-links" aria-label="Footer documentation links">
         <a href="../README.md">Repository</a>
+        <a href="README.md">CLI Walkthrough</a>
         <a href="inputs.md">Input Contract</a>
         <a href="outputs.md">Output Contract</a>
-        <a href="ticket-planning.md">Ticket Planning</a>
         <a href="ticket-delivery.md">Ticket Delivery</a>
         <a href="../SECURITY.md">Security</a>
       </nav>
     </div>
   </footer>
 
-  <!-- Native Top-Layer Lightbox Dialog for Full-Resolution Technical Plates -->
-  <dialog id="plate-lightbox" class="plate-dialog" aria-labelledby="lightbox-title">
+  <!-- 1. Native Top-Layer Lightbox Dialog for Full-Resolution Technical Plates -->
+  <dialog id="plate-lightbox" class="plate-dialog" closedby="any" aria-labelledby="lightbox-title">
     <div class="dialog-head">
-      <span id="lightbox-title">Technical Plate</span>
-      <button id="lightbox-close" class="expand-plate-btn" type="button">Close ✕</button>
+      <h1 id="lightbox-title" class="dialog-h1">Technical Plate</h1>
+      <form method="dialog">
+        <button class="expand-plate-btn" type="submit" autofocus>Close ✕</button>
+      </form>
     </div>
     <figure class="dialog-body">
       <img id="lightbox-img" src="assets/triage-hero-layers.webp" width="1280" height="720" alt="Full-resolution technical plate">
       <figcaption id="lightbox-caption" class="dialog-caption"></figcaption>
     </figure>
+  </dialog>
+
+  <!-- 2. Built-In Offline/Online Quick-Read Documentation Manual Sheet -->
+  <dialog id="doc-reader-dialog" class="doc-reader-dialog" closedby="any" aria-labelledby="dr-title">
+    <div class="dialog-head">
+      <h1 id="dr-title" class="dialog-h1">Operator Guide</h1>
+      <form method="dialog">
+        <button class="expand-plate-btn" type="submit" autofocus>Close ✕</button>
+      </form>
+    </div>
+    <div class="doc-reader-content">
+      <p id="dr-kicker" class="doc-reader-kicker"></p>
+      <p id="dr-lead" class="doc-reader-lead"></p>
+      <h2 class="doc-reader-subhead">Key Contracts &amp; Guardrails</h2>
+      <ul id="dr-points" class="hardening-list"></ul>
+      <h2 class="doc-reader-subhead">Canonical CLI Example</h2>
+      <div class="cmd-box" style="margin-top: 0;">
+        <div class="cmd-head">
+          <span>POSIX Shell</span>
+          <button id="dr-copy-btn" class="copy-btn" type="button" data-copy="">Copy</button>
+        </div>
+        <pre class="cmd-pre"><code id="dr-cmd"></code></pre>
+      </div>
+    </div>
+    <div class="doc-reader-footer">
+      <span style="font-size: 0.78rem; color: var(--ink-muted);">Click outside or press Esc to return to your scroll position.</span>
+      <a id="dr-full-link" class="btn-secondary" href="README.md" style="padding: 0.42rem 0.85rem; font-size: 0.8rem;">Open Full Guide Source ↗</a>
+    </div>
+  </dialog>
+
+  <!-- 3. Global '/' & Cmd/Ctrl+K Quick-Jump & Reference Palette -->
+  <dialog id="quick-search-dialog" class="search-palette-dialog" closedby="any" aria-label="Search sections, CLI commands, and guides">
+    <div class="palette-input-bar">
+      <span class="kbd-hint" aria-hidden="true">⌕</span>
+      <input
+        id="palette-search-input"
+        class="palette-input"
+        type="search"
+        placeholder="Jump to any section, CLI command, flag, or documentation guide…"
+        autocomplete="off"
+      >
+      <form method="dialog">
+        <button class="expand-plate-btn" type="submit">Esc</button>
+      </form>
+    </div>
+    <ul id="palette-results-list" class="palette-results"></ul>
   </dialog>
 </body>
 </html>
