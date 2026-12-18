@@ -2,7 +2,7 @@
 
 Install `patch-raccoon` using the [README](../README.md#try-it) and start in the checkout so the example files are at the paths shown.
 All commands on this page use fictional inputs, write locally or print to the terminal,
-and need no credentials. Use a private working directory even for practice. For an interactive dataflow schematic, live triage simulator, and customizable 4-step setup configurator, visit the **[interactive web guide](https://jferlin-work.github.io/patch-raccoon/)** or open **[walkthrough.html](walkthrough.html)** offline in any local browser.
+and need no credentials. Use a private working directory even for practice. For an interactive dataflow schematic, live triage simulator, and customizable 4-step setup configurator, visit the **[interactive web guide](https://jferlin-work.github.io/patch-raccoon/)** or open **[index.html](index.html)** offline in any local browser.
 
 ```mermaid
 flowchart LR

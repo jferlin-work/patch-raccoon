@@ -6,13 +6,13 @@ from contextlib import redirect_stderr
 import os
 from pathlib import Path
 
-from .collect_inspector import CollectionError, collect_selected
 from .private_files import staged_run
-from patchqueue.__main__ import error_detail, main as rank
 from patchqueue.inputs import ACCOUNT_ID, AWS_REGION, InputError
 
 
 def write_brief(source, output, workloads):
+    from patchqueue.__main__ import main as rank
+
     command = [*source, *(["--workloads", str(workloads)] if workloads is not None else []),
                "--format", "brief", "--output", str(output)]
     # Native validation can name the source finding. Keep onboarding errors safe for terminal logs.
@@ -56,6 +56,7 @@ def main(argv=None, *, prog=None):
         mode.add_argument("--package-graph", type=Path, help="optional private image dependency graph receipts")
     args = parser.parse_args(argv)
     if args.source is None:
+        from patchqueue.__main__ import main as rank
         return rank(["--demo", "--top", "2"])
     if args.source == "aws":
         if not args.run:
@@ -79,6 +80,7 @@ def main(argv=None, *, prog=None):
         parser.error("workload inventory file missing. Supply a local JSON file or omit --workloads.")
 
     # Stage both the verified capture and the brief. A failed rank must leave neither published.
+    from .collect_inspector import CollectionError, collect_selected
     try:
         with staged_run() as (run, destination):
             if args.source == "aws":
@@ -92,9 +94,11 @@ def main(argv=None, *, prog=None):
             if rc:
                 raise InputError("Could not finish the report.")
     except CollectionError as exc:
+        from patchqueue.__main__ import error_detail
         print(f"Collection failed. {error_detail(exc)}", file=sys.stderr)
         return 2
     except InputError as exc:
+        from patchqueue.__main__ import error_detail
         print(error_detail(exc), file=sys.stderr)
         return 2
     except OSError:

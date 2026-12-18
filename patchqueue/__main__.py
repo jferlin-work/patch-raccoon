@@ -13,7 +13,6 @@ from .age import parse_sla
 from .gate import PRESET, run_gate
 from .inputs import InputError, number, time
 from .output import render, terminal
-from .routing import preview as routing_preview
 
 
 def error_detail(value):
@@ -234,6 +233,7 @@ def main(argv=None, *, prog=None, routing=False):
             print("patchqueue: finding freshness warning: " + ", ".join(warnings), file=sys.stderr)
         if args.output:
             if format_ == "routing-json":
+                from .routing import preview as routing_preview
                 patch_plan = routing_preview(report, args.routing_policy, args.resource_tags_dir,
                                              expected_scope_sha256=args.resource_tag_scope_sha256)
                 atomic_output(args.output, patch_plan, "json")

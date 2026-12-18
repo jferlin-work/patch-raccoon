@@ -85,19 +85,23 @@ class DocsAndExamplesTests(unittest.TestCase):
         index_page = ROOT / "docs" / "index.html"
         self.assertTrue(walkthrough.is_file(), "docs/walkthrough.html must exist")
         self.assertTrue(index_page.is_file(), "docs/index.html must exist")
-        html = walkthrough.read_text(encoding="utf-8")
-        self.assertEqual(html, index_page.read_text(encoding="utf-8"), "docs/index.html and docs/walkthrough.html must stay in sync")
+        index_html = index_page.read_text(encoding="utf-8")
+        walkthrough_html = walkthrough.read_text(encoding="utf-8")
+        self.assertLess(len(walkthrough_html.splitlines()), 40, "docs/walkthrough.html should stay a compact redirect stub")
+        self.assertIn('href="index.html"', walkthrough_html)
+        self.assertIn('window.location.replace("index.html" + window.location.search + window.location.hash)', walkthrough_html)
         # Ensure zero external script, stylesheet, image, or font requests for offline air-gapped viewing.
-        external_assets = re.findall(r'(?:src|href)\s*=\s*["\'](https?://[^"\']+)["\']', html, flags=re.I)
-        self.assertEqual(external_assets, [], f"walkthrough.html must remain 100% offline, found: {external_assets}")
+        for page_name, html in (("docs/index.html", index_html), ("docs/walkthrough.html", walkthrough_html)):
+            external_assets = re.findall(r'(?:src|href)\s*=\s*["\'](https?://[^"\']+)["\']', html, flags=re.I)
+            self.assertEqual(external_assets, [], f"{page_name} must remain 100% offline, found: {external_assets}")
         for asset_rel in ("assets/site.css", "assets/site.js"):
-            asset_path = (walkthrough.parent / asset_rel).resolve()
+            asset_path = (index_page.parent / asset_rel).resolve()
             self.assertTrue(asset_path.is_file(), f"Missing local asset {asset_rel}")
             self.assertGreater(asset_path.stat().st_size, 512)
-        local_imgs = re.findall(r'<img[^>]+src=["\']([^"\']+)["\']', html, flags=re.I)
+        local_imgs = re.findall(r'<img[^>]+src=["\']([^"\']+)["\']', index_html, flags=re.I)
         self.assertGreaterEqual(len(local_imgs), 4)
         for img_rel in local_imgs:
-            img_path = (walkthrough.parent / img_rel).resolve()
+            img_path = (index_page.parent / img_rel).resolve()
             self.assertTrue(img_path.is_file(), f"Missing walkthrough image {img_rel}")
             self.assertGreater(img_path.stat().st_size, 1024)
 
@@ -177,6 +181,68 @@ class DocsAndExamplesTests(unittest.TestCase):
             self.assertEqual(top_action["priority"], "P0_NOW")
             self.assertEqual(top_action["evidence"][0]["workload"], "web-prod-index")
             self.assertEqual(top_action["evidence"][0]["image_identity_basis"], "platform_child")
+
+
+    def test_portal_snippets_and_contract_terms_match_engine(self):
+        forbidden = (
+            "CycloneDX",
+            "installed_file",
+            "dependency_manifest",
+            "dependency_graph",
+            "generic_binary",
+            "P1_SOON",
+            "patch-raccoon/queue/v3",
+            'report["summary"]',
+            "private/runs/",
+        )
+        for path in (
+            ROOT / "README.md",
+            ROOT / "contrib" / "cli.py",
+            ROOT / "docs" / "index.html",
+            ROOT / "docs" / "assets" / "site.js",
+        ):
+            text = path.read_text(encoding="utf-8")
+            for term in forbidden:
+                with self.subTest(path=str(path.relative_to(ROOT)), term=term):
+                    self.assertNotIn(term, text)
+
+        site_js = (ROOT / "docs" / "assets" / "site.js").read_text(encoding="utf-8")
+        self.assertIn(";security_level_id=10021", site_js)
+        self.assertIn("private/group-approval-weekly-review.json", site_js)
+        self.assertIn("--approval weekly-review", site_js)
+
+        from contrib.gcp_occurrences import IMAGE as GCP_IMAGE_RE
+        self.assertIn("convert gcp raw-gcp-occurrences.json", site_js)
+        match = re.search(r"--image (us-docker\.pkg\.dev/[^ \n\"\\]+)", site_js)
+        self.assertIsNotNone(match)
+        self.assertIsNotNone(GCP_IMAGE_RE.fullmatch(match.group(1)))
+
+        report = diagnose(str(EXAMPLES / "portable.json"))
+        self.assertGreaterEqual(len(report["queue"]), 1)
+
+        as_of = (EXAMPLES / "as-of.txt").read_text(encoding="utf-8").strip()
+        with TemporaryDirectory() as tmp:
+            brief = Path(tmp) / "sim-brief.txt"
+            routing = Path(tmp) / "sim-routing.json"
+            common = [
+                "--findings", str(EXAMPLES / "inspector.json"),
+                "--findings", str(EXAMPLES / "portable.json"),
+                "--as-of", as_of,
+                "--workloads", str(EXAMPLES / "workloads.json"),
+                "--kev", str(EXAMPLES / "kev.json"),
+                "--epss", str(EXAMPLES / "epss.csv"),
+                "--ecr-image-evidence", str(EXAMPLES / "review-demos" / "ecr-image-evidence.json"),
+            ]
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(cli_main(["rank", *common, "--format", "brief", "--output", str(brief)]), 0)
+                self.assertEqual(
+                    cli_main(["route", *common,
+                              "--routing-policy", str(EXAMPLES / "setups" / "routing-policy.json"),
+                              "--output", str(routing)]),
+                    0,
+                )
+            self.assertTrue(brief.read_text(encoding="utf-8").strip())
+            self.assertTrue(json.loads(routing.read_text(encoding="utf-8")))
 
 
 if __name__ == "__main__":

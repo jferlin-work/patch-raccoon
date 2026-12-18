@@ -542,7 +542,7 @@ patch-raccoon rank --findings examples/inspector.json \
                 </div>
                 <div class="contrast-cell is-fix">
                   <strong>With Raccoon</strong>
-                  Traces CycloneDX/Trivy trees up to the direct manifest introducer and matches leading DiffID prefixes against SLSA provenance for shared <code>REBUILD_BASE</code> actions.
+                  Traces package-graph / Trivy dependency trees up to the direct manifest introducer and matches leading DiffID prefixes against SLSA provenance for shared <code>REBUILD_BASE</code> actions.
                 </div>
               </div>
               <ul class="evidence-ledger">
@@ -827,7 +827,7 @@ patch-raccoon route --findings examples/inspector.json \
                         </summary>
                         <div class="receipt-kv-grid">
                           <div class="receipt-kv"><span>Advisory &amp; Threat</span><strong>CVE-2099-9000020 (CISA KEV)</strong></div>
-                          <div class="receipt-kv"><span>Package Evidence</span><strong>installed_file (/usr/lib/demo-lib)</strong></div>
+                          <div class="receipt-kv"><span>Package Evidence</span><strong>unknown (/usr/lib/demo-lib)</strong></div>
                           <div class="receipt-kv"><span>Routing Verdict</span><strong>review_required (likely_base_image)</strong></div>
                           <div class="receipt-kv"><span>Verification Contract</span><strong>Rescan replacement digest + verify runtime inventory</strong></div>
                         </div>
@@ -922,7 +922,7 @@ patch-raccoon route --findings examples/inspector.json \
                           <span class="receipt-expand-hint">Inspect Receipt ▾</span>
                         </summary>
                         <div class="receipt-kv-grid">
-                          <div class="receipt-kv"><span>Package Evidence</span><strong>dependency_manifest (/app/requirements.txt)</strong></div>
+                          <div class="receipt-kv"><span>Package Evidence</span><strong>declared_manifest (/app/requirements.txt)</strong></div>
                           <div class="receipt-kv"><span>Boundary Discipline</span><strong>/plugins/requirements.txt kept as separate action</strong></div>
                           <div class="receipt-kv"><span>Owner Route</span><strong>workers (inventory change_target match)</strong></div>
                           <div class="receipt-kv"><span>Verification Contract</span><strong>Bump shared manifest once; verify both replacement digests</strong></div>
@@ -1305,7 +1305,7 @@ patch-raccoon route --findings examples/inspector.json \
                         <span class="cli-cmd-name">patch-raccoon convert npm</span>
                         <span class="pill pill-p2">100% Offline</span>
                       </div>
-                      <p class="cli-summary">Build a hash-verified <code>--package-graph</code> receipt from npm lockfile / SBOM build artifacts to trace transitive vulnerabilities to direct dependencies.</p>
+                      <p class="cli-summary">Build a hash-verified <code>--package-graph</code> receipt from installed <code>npm query</code> JSON inside the image to trace transitive vulnerabilities to direct dependencies.</p>
                     </div>
                     <div class="cli-meta-row">
                       <span>Feeds: rank --package-graph</span>

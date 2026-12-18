@@ -44,7 +44,7 @@ Offline evidence converters (no cloud or registry network calls):
   ecs                 Convert ECS ListTasks/DescribeTasks JSON into digest workload inventory
   kubernetes          Convert single-namespace Pod list JSON into digest workload inventory
   gcp                 Convert GCP Artifact Analysis v1 occurrences into portable v1 JSON
-  npm                 Convert npm lockfile / SBOM receipts into a verified package graph
+  npm                 Convert installed npm query JSON into a verified package graph
   lineage             Convert SLSA / OCI build provenance into a verified base-lineage map
 
 Use patch-raccoon convert SUBCOMMAND --help for options.
