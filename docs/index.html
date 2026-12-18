@@ -1155,8 +1155,8 @@ patch-raccoon route --findings examples/inspector.json \
         <p class="section-eyebrow">05 · CLI Tooling &amp; Complete Reference Library</p>
         <h2 class="section-title">Every CLI subcommand, output format, exit code, and operator manual</h2>
         <p class="section-lead">
-          Filter or search across all 18 <code>patch-raccoon</code> commands and 10 output formats—or open
-          any of the 16 official manuals in the built-in Quick-Read drawer without leaving the page.
+          Filter or search across all 18 <code>patch-raccoon</code> commands and 10 output formats, open
+          any operator manual in the Quick-Read drawer, or review our improvement decision matrix and recent release notes.
           Press <kbd class="kbd-hint">/</kbd> anywhere for instant search.
         </p>
 
@@ -1167,6 +1167,9 @@ patch-raccoon route --findings examples/inspector.json \
             </button>
             <button id="hub-tab-docs" class="tab-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="hub-panel-docs">
               Complete Documentation Library (All 16 Guides)
+            </button>
+            <button id="hub-tab-decisions" class="tab-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="hub-panel-decisions">
+              Decision Matrix &amp; Changelog
             </button>
           </div>
 
@@ -1730,6 +1733,96 @@ patch-raccoon route --findings examples/inspector.json \
                 </div>
               </div>
             </div>
+
+            <!-- TAB 3: IMPROVEMENT DECISION MATRIX & CONCISE CHANGELOG -->
+            <div id="hub-panel-decisions" role="tabpanel" aria-labelledby="hub-tab-decisions" hidden="until-found">
+              <div class="tabpanel-inner">
+                <div class="panel-kicker-row" style="margin-bottom: 0.9rem;">
+                  <span>How we evaluate improvements: accuracy, clear boundaries, and measured speedups over extra flags</span>
+                  <span>One focused PR + synthetic test + short changelog note</span>
+                </div>
+
+                <div class="formats-table-wrap" style="margin-top: 0;">
+                  <table class="formats-table">
+                    <thead>
+                      <tr>
+                        <th>Focus</th>
+                        <th>Bar to Ship</th>
+                        <th>What We Avoid</th>
+                        <th>Proof Required</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><strong>Offline core</strong></td>
+                        <td>Stdlib-only engine (<code>python3 -S</code>), local files in and <code>0600</code> files out.</td>
+                        <td>Runtime dependencies, implicit network calls, or telemetry.</td>
+                        <td>Offline unit suite &amp; wheel check</td>
+                      </tr>
+                      <tr>
+                        <td><strong>Evidence &amp; safety</strong></td>
+                        <td>Fail closed on missing counts, symlinks/FIFOs, or held <code>P0</code>/<code>P1</code> routes.</td>
+                        <td>Auto-closing findings, guessing fixes/owners, or silent fallbacks.</td>
+                        <td>Synthetic counterexample test</td>
+                      </tr>
+                      <tr>
+                        <td><strong>Speed &amp; startup</strong></td>
+                        <td>Measurable CPU, startup, or RSS gain (lazy CLI imports, bounded passes).</td>
+                        <td>Cross-run hidden caches or abstraction without a measurement.</td>
+                        <td>Before/after timing or memory check</td>
+                      </tr>
+                      <tr>
+                        <td><strong>Docs &amp; examples</strong></td>
+                        <td>Runnable against <code>examples/</code>, exact schema/flag names, single HTML source (<code>docs/index.html</code>).</td>
+                        <td>Duplicate pages, external CDNs, private data, or aspirational flags.</td>
+                        <td><code>test_docs_and_examples.py</code></td>
+                      </tr>
+                      <tr>
+                        <td><strong>Scope &amp; compatibility</strong></td>
+                        <td>Cleaner, faster, or clearer ways to run existing workflows; preserve release shims.</td>
+                        <td>Feature storms, unrequested CLI flags, or speculative adapters.</td>
+                        <td>Concise <code>CHANGELOG.md</code> bullet &amp; <code>offline-tests</code> CI</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div class="docs-matrix" style="margin-top: 1.25rem;" aria-label="Changelog and contributor decision guides">
+                  <article class="doc-card">
+                    <div>
+                      <span class="doc-card-tag">Unreleased Highlights</span>
+                      <h3 class="doc-card-title">Recent Improvements (Post-0.6.0)</h3>
+                      <ul class="hardening-list" style="margin-top: 0.55rem;">
+                        <li><strong>Lazy CLI &amp; API startup:</strong> Cut <code>--version</code> (~59%) and <code>connect --help</code> (~40%) latency while keeping AWS and tracker clients unloaded offline.</li>
+                        <li><strong>Ranking speed &amp; RSS:</strong> Cut 20k-finding <code>diagnose()</code> + <code>render()</code> CPU by ~39% and 25k-finding peak RSS by 11.7 MiB; removed dead adapter helpers.</li>
+                        <li><strong>Boundary hardening:</strong> Added <code>O_NONBLOCK</code> + <code>fstat</code> input verification, symlink refusal on outputs and <code>0600</code> SQLite ledgers, and <code>AWS_ENDPOINT_URL*</code> scrubbing.</li>
+                        <li><strong>Contract &amp; single-source docs:</strong> Aligned snippets with queue v3 / real <code>evidence_kind</code> / <code>route</code> &amp; <code>deliver</code> flags and deduplicated <code>docs/walkthrough.html</code> into an offline redirect.</li>
+                      </ul>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="../CHANGELOG.md">Quick Read</button>
+                      <a class="doc-full-link" href="../CHANGELOG.md">CHANGELOG.md ↗</a>
+                    </div>
+                  </article>
+
+                  <article class="doc-card">
+                    <div>
+                      <span class="doc-card-tag">Contributor Workflow</span>
+                      <h3 class="doc-card-title">Commit &amp; Update Discipline</h3>
+                      <ul class="hardening-list" style="margin-top: 0.55rem;">
+                        <li><strong>Commit subjects:</strong> Short imperative summary stating what changed (<code>Improve …</code>, <code>Harden …</code>, <code>Fix …</code>).</li>
+                        <li><strong>Changelog bullets:</strong> One short factual line per user-visible fix, boundary hardening, or measured speedup—no filler.</li>
+                        <li><strong>PR notes &amp; merge bar:</strong> Scope, offline test command results, any concrete measurement or limitation, and passing <code>offline-tests</code> CI on current <code>main</code>.</li>
+                      </ul>
+                    </div>
+                    <div class="doc-card-actions">
+                      <button class="doc-quick-btn" type="button" data-open-guide="../CONTRIBUTING.md">Quick Read</button>
+                      <a class="doc-full-link" href="../CONTRIBUTING.md#decision-matrix">CONTRIBUTING.md ↗</a>
+                    </div>
+                  </article>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -1748,6 +1841,8 @@ patch-raccoon route --findings examples/inspector.json \
         <a href="inputs.md">Input Contract</a>
         <a href="outputs.md">Output Contract</a>
         <a href="ticket-delivery.md">Ticket Delivery</a>
+        <a href="../CONTRIBUTING.md#decision-matrix">Decision Matrix</a>
+        <a href="../CHANGELOG.md">Changelog</a>
         <a href="../SECURITY.md">Security</a>
       </nav>
     </div>

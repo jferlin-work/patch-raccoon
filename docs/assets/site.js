@@ -1830,6 +1830,28 @@
         "Report security vulnerabilities privately via GitHub Security Advisories using synthetic examples only."
       ],
       cmd: "python3 -S -m unittest discover -s tests -p test_security_and_cleanup.py -v"
+    },
+    "../CONTRIBUTING.md": {
+      track: "Decision Matrix & Workflow",
+      title: "Improvement Decision Matrix & Contributing Guide",
+      lead: "How we evaluate improvements—prioritizing offline core guarantees, fail-closed evidence, measured speedups, and runnable single-source docs over extra flags.",
+      points: [
+        "Every change ships in one focused PR with synthetic tests, offline verification, and a concise changelog note.",
+        "Requires measurable timing/RSS gains for performance work and synthetic counterexamples for behavior changes.",
+        "Uses short imperative commit subjects and factual one-line changelog bullets."
+      ],
+      cmd: "python3 -S -m unittest discover -s tests -v\npython3 -S -m patchqueue --demo --format metrics-jsonl"
+    },
+    "../CHANGELOG.md": {
+      track: "Decision Matrix & Workflow",
+      title: "Changelog & Measured Improvements",
+      lead: "Concise record of user-visible improvements, boundary hardening, startup/ranking speedups, and contract updates across releases.",
+      points: [
+        "Lazy CLI/API imports cut --version (~59%) and connect --help (~40%) startup latency while isolating AWS and tracker clients.",
+        "20k-finding diagnose() + render() CPU cut by ~39% and 25k-finding peak RSS reduced by 11.7 MiB.",
+        "O_NONBLOCK + fstat input checks, 0600 atomic outputs/SQLite ledgers, and single-source offline walkthrough."
+      ],
+      cmd: "patch-raccoon --version"
     }
   };
 
@@ -1910,7 +1932,8 @@
     { title: "02 · Visual Walkthrough: 4 Evidence Planes", sub: "Pinned multi-plane parallax plates & Without/With contrast", kind: "Section", target: "#evidence-planes" },
     { title: "03 · Live Triage Simulator & Output Workbench", sub: "Toggle KEV, workloads & routing gate; view Brief, MD & JSONL", kind: "Section", target: "#workbench" },
     { title: "04 · End-to-End Setup Configurator", sub: "Tailored 4-phase POSIX setup for File/AWS/GCP × ECS/K8s × Tracker", kind: "Section", target: "#setup-guide" },
-    { title: "05 · CLI Command Explorer & 16-Guide Docs Hub", sub: "Filter all 18 CLI subcommands, 10 output formats & 16 manuals", kind: "Section", target: "#tooling-and-docs" }
+    { title: "05 · CLI Command Explorer & 16-Guide Docs Hub", sub: "Filter all 18 CLI subcommands, 10 output formats & 16 manuals", kind: "Section", target: "#tooling-and-docs" },
+    { title: "Decision Matrix & Changelog", sub: "How we evaluate improvements, commit discipline & recent measured updates", kind: "Section", target: "#tooling-and-docs", hubTab: "hub-tab-decisions" }
   ];
 
   cliCards.forEach(function (card) {
@@ -1946,6 +1969,10 @@
     if (item.guideKey) {
       openDocQuickRead(item.guideKey);
       return;
+    }
+    if (item.hubTab) {
+      const tab = document.getElementById(item.hubTab);
+      if (tab) tab.click();
     }
     if (item.cliQuery && cliSearchInput) {
       const cliTab = document.getElementById("hub-tab-cli");

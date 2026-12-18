@@ -2,9 +2,12 @@
 
 ## Unreleased
 
-- Add an offline, zero-CDN interactive visual walkthrough ([`docs/index.html`](docs/index.html), with [`docs/walkthrough.html`](docs/walkthrough.html) preserved as an offline hash-preserving redirect), add architecture and workflow diagrams across `README.md` and `docs/`, bundle runnable synthetic policy, routing, ECR protection, and OCI digest-map examples under `examples/`, and update operator recipes for installed-wheel CLI/API compatibility.
-- Harden input, output, collector, and ticket-state boundaries (nonblocking FD-bound regular-file checks, symlink rejection on atomic outputs and SQLite ledgers, owner-only `0600` ledger creation, AWS CLI endpoint-override scrubbing, and unified Jira Cloud redirect/proxy protection), cut 20k-finding `diagnose()` + multi-format `render()` CPU time by ~39% and 25k-finding replay peak RSS by 11.7 MiB, unify sovereign AWS region validation in fleet rollups, and package subdirectory synthetic examples in wheels.
-- Defer heavy engine, AWS, output, routing, and issue-tracker client imports on CLI startup (moving shared GCP Artifact Registry regex patterns into `patchqueue.inputs`), align documentation and interactive setup/simulator snippets with the v3 queue schema, real `evidence_kind` values, `route`/`deliver` CLI flags, and Python 3.11–3.15 compatibility metadata, and remove unused `build_copy_architectures` from `patchqueue.adapters`.
+- **Lazy CLI & API startup:** Defer engine, output, routing, AWS, and issue-tracker imports across `patchqueue` and `contrib` entrypoints (moving shared GCP image patterns into `patchqueue.inputs`), cutting `patch-raccoon --version` (~59%) and `connect --help` (~40%) startup latency.
+- **Ranking speed & peak memory:** Cut 20k-finding `diagnose()` + multi-format `render()` CPU time by ~39% and 25k-finding replay peak RSS by 11.7 MiB, and remove unused `build_copy_architectures` from `patchqueue.adapters`.
+- **File, state & transport hardening:** Verify inputs on non-blocking file descriptors (`O_NONBLOCK` + `fstat`), reject symlinks on atomic outputs and `0600` SQLite ledgers, scrub `AWS_ENDPOINT_URL*` overrides in collectors, align Jira Cloud redirect/proxy checks, and unify sovereign AWS region validation in fleet rollups.
+- **Contract & copy-paste accuracy:** Align interactive setup/simulator snippets, CLI help, and `pyproject.toml` (Python 3.11–3.15) with the v3 queue schema, real `evidence_kind` values, `route`/`deliver` flags, and installed `npm query` package graphs.
+- **Single-source offline walkthrough & examples:** Ship the zero-CDN interactive guide at [`docs/index.html`](docs/index.html) (with [`docs/walkthrough.html`](docs/walkthrough.html) as an offline hash-preserving redirect), add architecture/workflow diagrams across `README.md` and `docs/`, and bundle runnable policy, routing, ECR protection, and OCI digest-map examples under `examples/`.
+- **Decision matrix & contributor workflow:** Document how improvements are evaluated and recorded in [`CONTRIBUTING.md`](CONTRIBUTING.md#decision-matrix) and the interactive reference hub.
 
 ## 0.6.0
 

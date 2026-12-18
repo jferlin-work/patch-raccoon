@@ -113,3 +113,4 @@ Check for `Owner: shop`, the target and action ID from `after.txt`, and `CVE-209
 | Which package or build changes? | [Dependencies and base layers](installed-dependencies.md) · [Image identity and retention](ecr-image-evidence.md) |
 | Who should see this? | [Tags and routing](resource-tags.md) · [Plan privately](ticket-planning.md) · [Separate, approved delivery](ticket-delivery.md) |
 | Did the queue help? | [Compare actual decisions](pilot.md) · [First-reader trial](reader-trial.md) |
+| What changed & how do we evaluate updates? | [Changelog](../CHANGELOG.md) · [Decision matrix & contributing](../CONTRIBUTING.md#decision-matrix) |

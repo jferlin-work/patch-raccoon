@@ -210,6 +210,18 @@ class DocsAndExamplesTests(unittest.TestCase):
         self.assertIn(";security_level_id=10021", site_js)
         self.assertIn("private/group-approval-weekly-review.json", site_js)
         self.assertIn("--approval weekly-review", site_js)
+        self.assertIn('"../CONTRIBUTING.md"', site_js)
+        self.assertIn('"../CHANGELOG.md"', site_js)
+
+        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        index_html = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("## Decision matrix", contributing)
+        self.assertIn("### Commit and update notes", contributing)
+        self.assertIn("**Lazy CLI & API startup:**", changelog)
+        self.assertIn('id="hub-panel-decisions"', index_html)
+        self.assertIn("../CONTRIBUTING.md#decision-matrix", index_html)
+        self.assertIn("../CHANGELOG.md", index_html)
 
         from contrib.gcp_occurrences import IMAGE as GCP_IMAGE_RE
         self.assertIn("convert gcp raw-gcp-occurrences.json", site_js)
