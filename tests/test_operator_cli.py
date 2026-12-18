@@ -51,13 +51,44 @@ class OperatorTests(unittest.TestCase):
         self.assertFalse(self.private.exists())
 
     def test_demo_and_flag_only_compatibility_without_loading_clients(self):
-        result = subprocess.run([sys.executable, "-BS", "-c", """
+        checks = [
+            """
+import sys
+from contrib.cli import main
+assert main(["--version"]) == 0
+assert not ({"patchqueue.triage", "patchqueue.adapters", "patchqueue.routing"} & set(sys.modules))
+""",
+            """
+import sys
+from contrib.cli import main
+try:
+    main(["connect", "--help"])
+except SystemExit as exc:
+    assert exc.code == 0
+else:
+    raise AssertionError("connect --help did not exit cleanly")
+assert not ({
+    "patchqueue.triage",
+    "patchqueue.adapters",
+    "patchqueue.output",
+    "patchqueue.routing",
+    "contrib.collect_inspector",
+    "contrib.gcp_occurrences",
+    "contrib.tickets.providers.api",
+} & set(sys.modules))
+""",
+            """
 import sys
 from contrib.cli import main
 assert main(["rank", "--demo", "--top", "2"]) == 0
 assert {name for name in sys.modules if name.startswith("contrib.")} == {"contrib.cli"}
-"""], cwd=ROOT, capture_output=True, text=True, timeout=15)
-        self.assertEqual(result.returncode, 0, result.stderr)
+assert "patchqueue.routing" not in sys.modules
+""",
+        ]
+        for snippet in checks:
+            result = subprocess.run([sys.executable, "-BS", "-c", snippet], cwd=ROOT,
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, self.invoke("demo")[0])
         self.assertEqual(result.stdout, self.invoke("--demo", "--top", "2")[0])
         self.assertIn("blocked", self.invoke("rank", "--demo", "--gate", "kev-or-critical-live-fix", code=1)[0])

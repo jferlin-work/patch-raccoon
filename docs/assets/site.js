@@ -883,16 +883,34 @@
     ];
     if (hasW) cmdParts.push("  --workloads examples/workloads.json \\");
     if (hasT) cmdParts.push("  --kev examples/kev.json --epss examples/epss.csv \\");
+    if (hasR) cmdParts.push("  --ecr-image-evidence examples/review-demos/ecr-image-evidence.json \\");
+    cmdParts.push("  --format brief --output private/sim-brief.txt");
     if (hasR) {
+      cmdParts.push("patch-raccoon route \\");
+      cmdParts.push("  --findings examples/inspector.json --findings examples/portable.json \\");
+      cmdParts.push("  --as-of \"$(cat examples/as-of.txt)\" \\");
+      if (hasW) cmdParts.push("  --workloads examples/workloads.json \\");
+      if (hasT) cmdParts.push("  --kev examples/kev.json --epss examples/epss.csv \\");
       cmdParts.push("  --ecr-image-evidence examples/review-demos/ecr-image-evidence.json \\");
       cmdParts.push("  --routing-policy examples/setups/routing-policy.json \\");
+      cmdParts.push("  --output private/sim-routing.json");
     }
-    cmdParts.push("  --format brief --output private/sim-brief.txt");
 
     if (elCmdCode) elCmdCode.textContent = cmdParts.join("\n");
     if (elCopySim) {
-      const oneLine = cmdParts.map(function (l) { return l.replace(/\s*\\$/, "").trim(); }).join(" ").replace("mkdir -p private patch-raccoon", "mkdir -p private && patch-raccoon");
-      elCopySim.setAttribute("data-copy", oneLine);
+      const cmds = [];
+      let cur = "";
+      cmdParts.forEach(function (l) {
+        const cont = /\s\\$/.test(l);
+        const text = l.replace(/\s*\\$/, "").trim();
+        cur = cur ? (cur + " " + text) : text;
+        if (!cont) {
+          cmds.push(cur);
+          cur = "";
+        }
+      });
+      if (cur) cmds.push(cur);
+      elCopySim.setAttribute("data-copy", cmds.join(" && "));
     }
   }
 
@@ -990,18 +1008,19 @@
       inputs: ["in-scans", "in-workloads", "in-threats", "in-lineage", "in-policy"],
       stages: ["st-1", "st-2", "st-3", "st-4", "st-5"],
       sample: JSON.stringify({
-        schema: "patch-raccoon/queue/v3",
-        as_of: "2026-12-09T20:00:00+00:00",
-        findings_ranked: 27,
-        actions_total: 28,
-        top_action: {
-          id: "d4e0c171dc05e71acf09",
-          priority: "P0_NOW",
-          type: "PATCH",
-          package: "demo-lib",
-          target_version: "1.2.4",
-          evidence_kind: "installed_file"
-        }
+        schema_version: 3,
+        action_counts: { P0_NOW: 3, P1_NEXT: 3, P2_VERIFY: 22 },
+        run_metrics: { distinct_findings: 27, distinct_changes: 28 },
+        queue: [
+          {
+            id: "d4e0c171dc05e71acf09",
+            priority: "P0_NOW",
+            action: "PATCH",
+            package: "demo-lib",
+            fixed_version: "1.2.4",
+            evidence_kind: "unknown"
+          }
+        ]
       }, null, 2)
     },
     "out-metrics": {
@@ -1091,7 +1110,7 @@
       title: "OCI Index Digest Map, Package Graph & SLSA Base Lineage",
       desc: "Bridges multi-platform OCI index digests to scanned child manifests, walks transitive dependencies up to direct manifest introducers, and groups verified shared base-image rebuilds.",
       audience: "Prevents misrouted app vs. base-image tickets",
-      mode: "Local JSON sidecars from build / SBOM provenance",
+      mode: "Local JSON sidecars from npm query / SLSA provenance",
       flag: "--digest-map · --package-graph · --base-lineage",
       inputs: ["in-lineage"],
       outputs: ["out-brief", "out-handoff", "out-queue", "out-tickets"],
@@ -1141,7 +1160,7 @@
       kind: "stage",
       eyebrow: "Engine Stage 03 · Evidence & Conflict Ladder",
       title: "Five Package Evidence Tiers & Priority Scoring (triage.py)",
-      desc: "Separates os_database, installed_file, dependency_manifest, dependency_graph, and generic_binary copies. Combines live exposure, KEV, daily EPSS, EC2 runtime observations, and SLA elapsed age—returning VERIFY_FIX when scanner fix claims conflict.",
+      desc: "Separates os_database, installed, declared_manifest, binary, and unknown copies. Combines live exposure, KEV, daily EPSS, EC2 runtime observations, and SLA elapsed age—returning VERIFY_FIX when scanner fix claims conflict.",
       audience: "Determines P0_NOW..P3_PLAN & PATCH / MITIGATE / VERIFY_FIX",
       mode: "Deterministic pure-function policy evaluation",
       flag: "patchqueue/triage.py · Policy",
@@ -1411,8 +1430,9 @@
       p2Chips.push("private/capture-01/ (verified pages)");
     } else {
       p2Lines.push("# Convert local GCP Artifact Analysis v1 occurrences offline (no credentials needed):");
-      p2Lines.push("patch-raccoon convert gcp --image us-docker.pkg.dev/proj/repo/web@sha256:... \\");
-      p2Lines.push("  --output-name gcp-findings raw-gcp-occurrences.json");
+      p2Lines.push("patch-raccoon convert gcp raw-gcp-occurrences.json \\");
+      p2Lines.push("  --image us-docker.pkg.dev/sample-project/demo-repo/web@sha256:0000000000000000000000000000000000000000000000000000000000000000 \\");
+      p2Lines.push("  --output-name gcp-findings");
       findingsFlag = "--file private/gcp-findings.json";
       p2Chips.push("private/gcp-findings.json (0600)");
     }
@@ -1448,7 +1468,6 @@
     if (rt !== "none") {
       connectParts.push("  --workloads private/workloads.json");
     }
-    connectParts.push("  --kev private/kev.json --epss private/epss.csv.gz");
     connectParts.push("  --policy examples/setups/policy.json");
 
     if (dst === "local") {
@@ -1456,7 +1475,7 @@
     } else if (dst === "github") {
       connectParts.push("  --target github:sample-org/security-review --save team-pilot");
     } else if (dst === "jira") {
-      connectParts.push("  --target 'jira:sample-team.atlassian.net/SEC/10001' --save team-pilot");
+      connectParts.push("  --target 'jira:sample-team.atlassian.net/SEC/10001;security_level_id=10021' --save team-pilot");
     } else {
       connectParts.push("  --target gitlab:sample-group/security/review --save team-pilot");
     }
@@ -1469,7 +1488,7 @@
       p3Lines.push("patch-raccoon run team-pilot");
     }
     const p3Cmd = p3Lines.join("\n");
-    const p3Chips = ["private/team-pilot.json (0600)", "private/runs/<timestamp>/brief.txt", "private/runs/<timestamp>/queue.json"];
+    const p3Chips = ["private/team-pilot.json (0600)", "private/run-<timestamp>/brief.txt", "private/run-<timestamp>/queue.json"];
 
     /* Phase 4: Weekly Verification & Optional Gated Ticket Delivery */
     const p4Lines = [];
@@ -1488,23 +1507,24 @@
         " --format metrics-jsonl >> private/weekly-metrics.jsonl");
       p4Chips.push("private/web-handoff.md (0600)", "private/weekly-metrics.jsonl");
     } else {
-      const targetSpec = dst === "github"
+      const targetName = dst === "github"
         ? "github:sample-org/security-review"
-        : (dst === "jira" ? "jira:sample-team.atlassian.net/SEC/10001" : "gitlab:sample-group/security/review");
+        : (dst === "jira" ? "jira:sample-team.atlassian.net/SEC" : "gitlab:sample-group/security/review");
       p4Boundary = "Offline Plan → Explicit Approved Write";
       p4IsNet = true;
       p4Lines.push("# 1. Build fail-closed grouped ticket plan offline (exits 2 if any P0/P1 route is held):");
-      p4Lines.push("patch-raccoon plan team-pilot --only '" + targetSpec + "' \\");
+      p4Lines.push("patch-raccoon plan team-pilot --only '" + targetName + "' \\");
       p4Lines.push("  --queue \"$RUN_DIR/queue.json\" --minimum-priority P1 --cap 10 --out weekly-review");
       p4Lines.push("");
       p4Lines.push("# 2. Inspect private/ticket-review-weekly-review.json, prepare approval, then apply (2xx-only, no proxy):");
-      p4Lines.push("patch-raccoon deliver prepare team-pilot --only '" + targetSpec + "' \\");
-      p4Lines.push("  --plan private/ticket-review-weekly-review.json --approval private/approval.json \\");
+      p4Lines.push("patch-raccoon deliver prepare team-pilot --only '" + targetName + "' \\");
+      p4Lines.push("  --plan private/ticket-review-weekly-review.json --approval weekly-review \\");
+      p4Lines.push("  --project-id \"$VERIFIED_PROJECT_ID\" --issue \"$REVIEWED_ISSUE_ID\" \\");
       p4Lines.push("  --sha256 \"$REVIEWED_PLAN_SHA256\"");
-      p4Lines.push("patch-raccoon deliver apply team-pilot --only '" + targetSpec + "' \\");
-      p4Lines.push("  --plan private/ticket-review-weekly-review.json --approval private/approval.json \\");
-      p4Lines.push("  --sha256 \"$REVIEWED_PLAN_SHA256\"");
-      p4Chips.push("private/ticket-review-weekly-review.json", "private/approval.json", "0600 SQLite observation ledger");
+      p4Lines.push("patch-raccoon deliver apply team-pilot --only '" + targetName + "' \\");
+      p4Lines.push("  --plan private/ticket-review-weekly-review.json --approval weekly-review \\");
+      p4Lines.push("  --sha256 \"$REVIEWED_APPROVAL_SHA256\"");
+      p4Chips.push("private/ticket-review-weekly-review.json", "private/group-approval-weekly-review.json", "0600 SQLite observation ledger");
     }
     const p4Cmd = p4Lines.join("\n");
 
@@ -1666,7 +1686,7 @@
         "First-observation timestamps (firstObservedAt) drive SLA elapsed age; missing dates stay unknown.",
         "Includes offline wheel build instructions (pip wheel --no-deps .) and patchqueue.diagnose() usage."
       ],
-      cmd: "python3 -c 'import json; from pathlib import Path; from patchqueue import diagnose\nreport = diagnose([json.loads(Path(\"examples/portable.json\").read_text())])\nprint(report[\"summary\"][\"actions_total\"])'"
+      cmd: "python3 -c 'from patchqueue import diagnose\nreport = diagnose(\"examples/portable.json\")\nprint(len(report[\"queue\"]))'"
     },
     "outputs.md": {
       track: "Start & Contracts",
@@ -1704,7 +1724,7 @@
     "installed-dependencies.md": {
       track: "Runtime & Build Evidence",
       title: "Dependencies, Bundled Binaries & SLSA Base Layers",
-      lead: "Walk CycloneDX/npm dependency graphs up to direct manifest introducers, separate Inspector GENERIC binary copies, and group verified SLSA base-image rebuilds.",
+      lead: "Walk installed npm package graphs up to direct manifest introducers, separate Inspector GENERIC binary copies, and group verified SLSA base-image rebuilds.",
       points: [
         "Lists nearest direct_introducers so app owners know which top-level manifest entry to update.",
         "Routes executable-looking Inspector GENERIC findings to upstream bundled-tool release checks.",

@@ -12,16 +12,14 @@ import subprocess
 import sys
 from urllib.parse import quote
 
-from patchqueue import Capture, Policy, diagnose
-from patchqueue.age import parse_sla
-from patchqueue.inputs import AWS_REGION, read_json, regular_file
-from patchqueue.output import render
-from .collect_inspector import CollectionError, collect_selected, single_account_filters
-from .gcp_occurrences import IMAGE_PATTERN
+from patchqueue.inputs import (
+    AWS_REGION,
+    GCP_IMAGE_PATTERN,
+    read_json,
+    regular_file,
+    single_account_inspector_filters,
+)
 from .private_files import private_directory, save_new, staged_run
-from .tickets.privacy import DETAILS, VISIBILITIES
-from .tickets.providers.api import IssueAPI
-from .tickets.providers.transport import DeliveryError, HOST
 
 FORMAT = "patch-raccoon/connections/v1"
 SOURCES = {"file": ("file",), "aws": ("profile", "region", "account"), "gcp": ("image",)}
@@ -33,7 +31,7 @@ PATTERNS = {
     "profile": r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}",
     "region": AWS_REGION.pattern,
     "account": r"[0-9]{12}",
-    "image": IMAGE_PATTERN,
+    "image": GCP_IMAGE_PATTERN,
     "repo": rf"{SEGMENT}(?:/{SEGMENT})+",
     "site": r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.atlassian\.net",
     "key": r"[A-Z][A-Z0-9]{1,9}",
@@ -76,6 +74,7 @@ def endpoint(data, kinds):
     if kind in {"github", "gitlab", "jira"}:
         optional.update(("visibility", "detail"))
         visibility, detail = data.get("visibility", "confidential"), data.get("detail", "reference-only")
+        from .tickets.privacy import DETAILS, VISIBILITIES
         if (not isinstance(visibility, str) or visibility not in VISIBILITIES
                 or not isinstance(detail, str) or detail not in DETAILS):
             raise SetupError("Choose a supported ticket visibility and evidence level.")
@@ -112,6 +111,7 @@ def endpoint(data, kinds):
 
 
 def issue_host(value):
+    from .tickets.providers.transport import HOST
     if not isinstance(value, str) or len(value) > 253 or not HOST.fullmatch(value) or TOKEN.search(value):
         raise SetupError("Supply a lowercase HTTPS destination hostname without protocol, ports or paths.")
     return value
@@ -196,11 +196,14 @@ def validate(config):
             raise SetupError("coverage must be a nonempty array of local JSON paths.")
         for item in entries:
             field("file", item)
-    make_policy(config)
+    if "policy" in config:
+        make_policy(config)
     return config
 
 
 def make_policy(config):
+    from patchqueue import Policy
+
     settings = config.get("policy", {})
     if not isinstance(settings, dict) or set(settings) - {
         "sla_days", "top", "high_epss", "max_context_age_hours", "max_runtime_age_hours", "max_epss_age_days"
@@ -280,6 +283,7 @@ def configure(args):
         args.sla = input("Optional SLA (severity=days, comma-separated; Return for none): ").strip() or None
     if args.sla is not None:
         try:
+            from patchqueue.age import parse_sla
             config["policy"] = {"sla_days": parse_sla(args.sla)}
         except ValueError:
             raise SetupError("Use severity=days pairs with a whole, nonnegative day limit per severity.") from None
@@ -417,6 +421,8 @@ def plan(config, name, policy_path, command):
 
 
 def local_report(config, capture):
+    from patchqueue import Capture, diagnose
+
     source = config["source"]
     if source["type"] == "gcp":
         raise SetupError("GCP is export-only. Convert the scoped occurrences, then select the local file source.")
@@ -429,12 +435,14 @@ def local_report(config, capture):
     if capture:
         scope = report["finding_snapshot"]
         if (scope["expected_total"] is None or scope["region"] != source["region"]
-                or scope["filter_criteria"] != single_account_filters(source["account"])):
+                or scope["filter_criteria"] != single_account_inspector_filters(source["account"])):
             raise SetupError("Capture does not match the configured account, region, filters and count requirement.")
     return report
 
 
 def ticket_draft(report, configured, out):
+    from patchqueue.output import render
+
     print("# Private ticket preview\n", file=out)
     for dest in configured:
         print("Destination: " + target_name(dest), file=out)
@@ -462,6 +470,7 @@ def run_saved(argv, *, prog="python3 start.py run"):
     delivery.add_argument("--sync-tickets", action="store_true", help="opt in to delivery to all configured trackers")
     delivery.add_argument("--sync-to", action="append", metavar="TARGET", help="opt in only for named targets; repeatable")
     args = parser.parse_args(argv)
+    from .collect_inspector import CollectionError, collect_selected
     try:
         config = load_config(args.name)
         if "guided" in config:
@@ -478,6 +487,7 @@ def run_saved(argv, *, prog="python3 start.py run"):
             raise SetupError("--capture and --collect require an AWS source.")
         if source["type"] == "gcp":
             raise SetupError("GCP is export-only. Reopen this setup with connect --config for your export command.")
+        from patchqueue.output import render
         with staged_run() as (run, destination):
             capture = args.capture
             if args.collect:
@@ -511,6 +521,7 @@ def run_saved(argv, *, prog="python3 start.py run"):
 
 def check_destination(dest):
     if dest["type"] == "jira" or "host" in dest:
+        from .tickets.providers.api import DeliveryError, IssueAPI
         try:
             api = IssueAPI(dest)
             api.check_configured()

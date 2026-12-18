@@ -301,19 +301,6 @@ def inspector_runtime(kind, package, finding, image, now, max_age):
     }
 
 
-def build_copy_architectures(asset, image, resource, finding, raw):
-    # Ranking accepts some historical, normalized identifiers. A cross-source join also
-    # needs unmodified image and package labels and agreement with every reported architecture.
-    if asset.kind != ECR or not usable(raw.get("filePath")):
-        return None
-    identifiers = (finding.get("awsAccountId"), resource.get("region", asset.region), resource.get("id"),
-                   image.get("repositoryName"), image.get("imageHash"), raw.get("name"), raw.get("version"),
-                   raw.get("packageManager"))
-    architectures = tuple(v for v in (image.get("architecture"), raw.get("arch")) if v is not None)
-    if all(usable(v) for v in (*identifiers, *architectures)):
-        return architectures
-    return None
-
 
 def inspector_records(exports, diagnostics, now, max_age, retirement=None, suppressed=None, *, prior_pairs=0):
     pairs = prior_pairs

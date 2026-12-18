@@ -4,7 +4,7 @@ Which package should we change, where does it run, and how will we know the fix 
 
 ![Patch Raccoon offline evidence planes filtering raw scanner alerts into two verified action cards](docs/assets/triage-hero-layers.webp)
 
-**[Interactive Site, Dataflow Blueprint & Setup Configurator](https://jferlin-work.github.io/patch-raccoon/)** ([offline HTML](docs/walkthrough.html)) · **[End-to-End CLI Walkthrough](docs/README.md)** · **[Security & Trust Boundary](SECURITY.md)**
+**[Interactive Site, Dataflow Blueprint & Setup Configurator](https://jferlin-work.github.io/patch-raccoon/)** ([offline HTML](docs/index.html)) · **[End-to-End CLI Walkthrough](docs/README.md)** · **[Security & Trust Boundary](SECURITY.md)**
 
 ## Try it
 
@@ -86,7 +86,7 @@ flowchart LR
 | Layer | Supported formats & guarantees |
 |---|---|
 | **Primary findings** *(pick 1+)* | AWS Inspector `ListFindings` JSON or verified page capture directory · Trivy SchemaVersion 2 JSON · GCP Artifact Analysis v1 occurrences (via `patch-raccoon convert gcp`) · Scanner-neutral [`patch-raccoon/v1` JSON](docs/inputs.md#scanner-neutral-json) |
-| **Optional local context** | ECS `DescribeTasks` & Kubernetes Pod digest inventories (`convert ecs\|kubernetes`) · Multi-arch OCI `--digest-map` · Local CISA KEV JSON & daily FIRST EPSS (`.csv` / `.csv.gz`) · CycloneDX / npm `--package-graph` · SLSA `--base-lineage` · Reviewed AWS resource tags & `--retirement-scope` |
+| **Optional local context** | ECS `DescribeTasks` & Kubernetes Pod digest inventories (`convert ecs\|kubernetes`) · Multi-arch OCI `--digest-map` · Local CISA KEV JSON & daily FIRST EPSS (`.csv` / `.csv.gz`) · `npm query` `--package-graph` · SLSA `--base-lineage` · Reviewed AWS resource tags & `--retirement-scope` |
 | **Owner-only (`0600`) outputs** | First-view `brief` · Full `json` queue (v3) & `snapshot-json` trend baselines · Team-filtered `markdown`, `csv`, `csv-detail`, and `summary-csv` (`--handoff-owner` / `--handoff-target`) · Privacy-safe allowlisted `metrics-jsonl` · Opt-in offline CI `--gate` |
 | **Optional gated workflows** | Private `route` classification · Fail-closed grouped ticket `plan` (`exit 2` on held urgent `P0`/`P1` routes) · SHA-256-approved `deliver` / `tickets --apply` for **GitHub Issues**, **GitLab**, and **Jira Cloud / Server** backed by a `0600` SQLite ledger |
 
