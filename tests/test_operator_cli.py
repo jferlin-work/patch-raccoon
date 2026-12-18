@@ -36,11 +36,18 @@ class OperatorTests(unittest.TestCase):
             suffix = init.parent.relative_to(ROOT / "contrib").parts
             self.assertIn(".".join(("patchqueue.ops", *suffix)), packages["packages"])
         for command in ("demo", "rank", "local", "connect", "run", "aws", "collect", "collect tags", "route",
-                        "weekly run", "weekly check", "plan", "deliver", "tickets", "convert ecs", "convert kubernetes",
-                        "convert gcp", "convert npm", "convert lineage", "fleet index", "fleet rollup"):
+                        "weekly run", "weekly check", "plan", "deliver", "tickets", "convert", "convert ecs",
+                        "convert kubernetes", "convert gcp", "convert npm", "convert lineage", "fleet",
+                        "fleet index", "fleet rollup"):
             with self.subTest(command=command):
                 usage, _ = self.invoke(*command.split(), "--help")
                 self.assertIn("patch-raccoon " + command, usage)
+        self.assertIn("Offline evidence converters", self.invoke("convert", "--help")[0])
+        self.assertIn("Offline multi-account Inspector capture tools", self.invoke("fleet", "--help")[0])
+        for version_arg in ("--version", "-V", "version"):
+            with self.subTest(version_arg=version_arg):
+                out, _ = self.invoke(version_arg)
+                self.assertRegex(out.strip(), r"^\d+\.\d+\.\d+$")
         self.assertFalse(self.private.exists())
 
     def test_demo_and_flag_only_compatibility_without_loading_clients(self):

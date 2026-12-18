@@ -37,6 +37,27 @@ GROUPS = {
                 "npm": "npm_package_graph", "lineage": "build_lineage"},
     "fleet": {"index": "capture_index", "rollup": "fleet_rollup"},
 }
+GROUP_HELP = {
+    "convert": """usage: patch-raccoon convert {ecs|kubernetes|gcp|npm|lineage} [options]
+
+Offline evidence converters (no cloud or registry network calls):
+  ecs                 Convert ECS ListTasks/DescribeTasks JSON into digest workload inventory
+  kubernetes          Convert single-namespace Pod list JSON into digest workload inventory
+  gcp                 Convert GCP Artifact Analysis v1 occurrences into portable v1 JSON
+  npm                 Convert npm lockfile / SBOM receipts into a verified package graph
+  lineage             Convert SLSA / OCI build provenance into a verified base-lineage map
+
+Use patch-raccoon convert SUBCOMMAND --help for options.
+""",
+    "fleet": """usage: patch-raccoon fleet {index|rollup} [options]
+
+Offline multi-account Inspector capture tools:
+  index               Verify a local multi-account capture index and member digests
+  rollup              Roll up verified account captures into a private fleet summary
+
+Use patch-raccoon fleet SUBCOMMAND --help for options.
+""",
+}
 COMMANDS = {"collect": "collect_inspector", "weekly": "weekly", "plan": "tickets.plan",
             "deliver": "tickets.apply", "tickets": "tickets.observations"}
 
@@ -46,6 +67,10 @@ def main(argv=None):
     if not args or args[0] in ("-h", "--help"):
         print(HELP, end="", file=sys.stdout if args else sys.stderr)
         return 0 if args else 2
+    if args in (["--version"], ["-V"], ["version"]):
+        from patchqueue import __version__
+        print(__version__)
+        return 0
     command, rest = args[0], args[1:]
     if command.startswith("-") or command in ("demo", "rank", "route"):
         from patchqueue.__main__ import main as rank
@@ -68,8 +93,12 @@ def main(argv=None):
         group = GROUPS[command]
         if not rest or rest[0] not in group:
             help_requested = rest[:1] in (["--help"], ["-h"])
-            print(f"usage: {prog} {{{'|'.join(group)}}} [options]",
-                  file=sys.stdout if help_requested else sys.stderr)
+            text = GROUP_HELP.get(command) if help_requested else None
+            if text:
+                print(text, end="", file=sys.stdout)
+            else:
+                print(f"usage: {prog} {{{'|'.join(group)}}} [options]",
+                      file=sys.stdout if help_requested else sys.stderr)
             return 0 if help_requested else 2
         module, prog, rest = group[rest[0]], f"{prog} {rest[0]}", rest[1:]
     elif command == "collect" and rest[:1] == ["tags"]:
