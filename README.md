@@ -112,4 +112,4 @@ patch-raccoon collect / fleet       # Optional read-only AWS CLI v2 capture & mu
 | **Run weekly & across accounts** | [Guided weekly pilot & deadline check](docs/weekly-run.md) · [Verified AWS Inspector collection & fleet rollups](docs/collection.md) · [Coverage, snapshot history & CI gates](docs/history.md) |
 | **Route, hand off & evaluate** | [Reviewed AWS tags & owner routing](docs/resource-tags.md) · [Grouped ticket planning](docs/ticket-planning.md) · [Approved ticket delivery](docs/ticket-delivery.md) · [Field pilot runbook](docs/pilot.md) · [First-reader trial protocol](docs/reader-trial.md) |
 
-[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
+[Contributing](CONTRIBUTING.md) · [Decision matrix](CONTRIBUTING.md#decision-matrix) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
