@@ -263,6 +263,8 @@ class TicketTests(unittest.TestCase):
         state = self.private / "ticket-state"
         state.mkdir(mode=0o700)
         lock = state / (hashlib.sha256(GITHUB.encode()).hexdigest() + ".lock")
+        lock.touch(mode=0o600)
+        lock.chmod(0o600)
         guard = sqlite3.connect(lock)
         try:
             guard.execute("BEGIN IMMEDIATE")

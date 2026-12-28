@@ -16,7 +16,13 @@ from unittest.mock import MagicMock, patch
 from contrib import collect_inspector, collect_resource_tags, starter
 from contrib.cli import main as ops_main
 from contrib.fleet_rollup import context_scopes
-from contrib.tickets.observations import digest, ledger, pin_enterprise_locator, pin_github_locator
+from contrib.tickets.observations import (
+    check_prior_github_ledger,
+    digest,
+    ledger,
+    pin_enterprise_locator,
+    pin_github_locator,
+)
 from contrib.tickets.providers.api import DeliveryError, IssueAPI
 from patchqueue import Policy, diagnose
 from patchqueue.__main__ import atomic_output, main as cli_main
@@ -240,6 +246,62 @@ class SecurityAndCleanupTests(unittest.TestCase):
                 with ledger(other_dest):
                     pass
             self.assertEqual(outside.read_text(encoding="utf-8"), "do-not-touch\n")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file mode checks")
+    def test_ticket_state_and_prior_ledger_reject_group_or_world_modes(self):
+        dest = {"type": "github", "repo": "sample-org/perm-check"}
+        gitlab_dest = {"type": "gitlab", "repo": "sample-group/perm-check"}
+        stem = digest(f"github:{dest['repo']}".casefold())
+        other_stem = digest("github:sample-org/other-prior")
+        with chdir(self.root):
+            with ledger(dest):
+                pass
+            state_dir = self.root / "private" / "ticket-state"
+            lock_path = state_dir / (stem + ".lock")
+            db_path = state_dir / (stem + ".sqlite3")
+            gh_index = state_dir / "github-locators.sqlite3"
+            ent_index = state_dir / "enterprise-locators.sqlite3"
+            prior_db = state_dir / (other_stem + ".sqlite3")
+            prior_db.touch(mode=0o600)
+            gh_api = MagicMock(dest=dest, project_id="101")
+            gl_api = MagicMock(dest=gitlab_dest, project_id="202")
+            pin_github_locator(gh_api)
+            pin_enterprise_locator(gl_api)
+
+            # Positive: 0o600 files are accepted across all ticket state entrypoints.
+            for target_path in (lock_path, db_path, gh_index, ent_index, prior_db):
+                target_path.chmod(0o600)
+            with ledger(dest):
+                pass
+            pin_github_locator(gh_api)
+            pin_enterprise_locator(gl_api)
+            check_prior_github_ledger(state_dir, f"github:{dest['repo']}".casefold(), "101")
+
+            def _enter_ledger():
+                with ledger(dest):
+                    pass
+
+            # Negative: pre-existing 0o644 / 0o660 files fail closed with DeliveryError.
+            for bad_mode in (0o644, 0o660):
+                for target_path, action in (
+                    (lock_path, _enter_ledger),
+                    (db_path, _enter_ledger),
+                    (gh_index, lambda: pin_github_locator(gh_api)),
+                    (ent_index, lambda: pin_enterprise_locator(gl_api)),
+                    (
+                        prior_db,
+                        lambda: check_prior_github_ledger(
+                            state_dir, f"github:{dest['repo']}".casefold(), "101"
+                        ),
+                    ),
+                ):
+                    target_path.chmod(bad_mode)
+                    try:
+                        with self.subTest(file=target_path.name, mode=oct(bad_mode)):
+                            with self.assertRaises(DeliveryError):
+                                action()
+                    finally:
+                        target_path.chmod(0o600)
 
     def test_starter_sanitizes_control_characters_and_terminal_matches_json_escaping(self):
         for sample in (

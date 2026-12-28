@@ -316,7 +316,8 @@ class WeeklyTests(unittest.TestCase):
 
     def test_overlap_never_starts_collection(self):
         state = weekly.state_directory("demo", create=True)
-        with closing(sqlite3.connect(state / "writer.lock")) as other:
+        lock_path = weekly._ensure_private_state_file(state / "writer.lock", create=True)
+        with closing(sqlite3.connect(lock_path)) as other:
             other.execute("BEGIN IMMEDIATE")
             busy = self.cli("run", "--bootstrap", "--collect", "--expect-total", "1", rc=2)
         self.assertEqual(busy["failure"], "lock")
@@ -442,3 +443,33 @@ class WeeklyTests(unittest.TestCase):
                                     capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(json.loads(result.stdout)["exit_code"], 0)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file mode checks")
+    def test_weekly_rejects_loose_mode_state_files(self):
+        self.first()
+        state = weekly.state_directory("demo")
+        lock_path = state / "writer.lock"
+        db_path = state / "history.sqlite3"
+        self.assertEqual(lock_path.stat().st_mode & 0o077, 0)
+        self.assertEqual(db_path.stat().st_mode & 0o077, 0)
+
+        cap = self.capture(1)
+        for bad_mode in (0o644, 0o660):
+            lock_path.chmod(bad_mode)
+            try:
+                res = self.cli("run", "--capture", cap, rc=2)
+                self.assertEqual(res["failure"], "storage")
+                self.assertEqual(self.check(3)["check"], "invalid")
+            finally:
+                lock_path.chmod(0o600)
+
+            db_path.chmod(bad_mode)
+            try:
+                res = self.cli("run", "--capture", cap, rc=2)
+                self.assertEqual(res["failure"], "storage")
+                self.assertEqual(self.check(3)["check"], "invalid")
+            finally:
+                db_path.chmod(0o600)
+
+        # Positive: once restored to 0o600, check succeeds again.
+        self.assertEqual(self.check()["check"], "ok")

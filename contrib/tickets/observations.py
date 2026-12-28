@@ -114,7 +114,9 @@ def _ensure_private_db(path):
         raise DeliveryError("Ticket state requires owner-only local regular files.") from None
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or (os.name == "posix" and info.st_uid != os.geteuid()):
+        if not stat.S_ISREG(info.st_mode) or (
+            os.name == "posix" and (info.st_uid != os.geteuid() or (info.st_mode & 0o077))
+        ):
             raise DeliveryError("Ticket state requires owner-only local regular files.")
     finally:
         os.close(fd)
@@ -157,9 +159,25 @@ def check_prior_github_ledger(root, locator, project_id, kind="github", origin=N
                   and path.name != present]
     if len(candidates) > 128:
         raise DeliveryError("Too many prior ticket ledgers to reconcile automatically.")
+    ro_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
     for path in candidates:
-        if path.is_symlink() or not path.is_file():
-            raise DeliveryError("A prior ticket ledger is not a verified regular file.")
+        try:
+            fd = os.open(path, ro_flags)
+        except OSError:
+            raise DeliveryError("A prior ticket ledger is not a verified regular file.") from None
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or (
+                os.name == "posix" and (info.st_uid != os.geteuid() or (info.st_mode & 0o077))
+            ):
+                raise DeliveryError("A prior ticket ledger is not a verified owner-only regular file.")
+        finally:
+            os.close(fd)
         with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=0)) as old:
             has_provider = old.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='provider_identity'").fetchone()
             if has_provider:
