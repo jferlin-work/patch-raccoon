@@ -1429,6 +1429,15 @@ html[data-motion="reduced"] .stage-slide {
   grid-area: 1 / 1;
 }
 
+.tabpanel-stack > [role="tabpanel"]:not([hidden]) {
+  position: relative;
+  z-index: 1;
+}
+
+.tabpanel-stack > [role="tabpanel"][hidden] {
+  pointer-events: none;
+}
+
 .tabpanel-inner {
   padding: 1.15rem 1.25rem;
 }

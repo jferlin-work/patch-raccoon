@@ -256,6 +256,22 @@ class DocsAndExamplesTests(unittest.TestCase):
             self.assertTrue(brief.read_text(encoding="utf-8").strip())
             self.assertTrue(json.loads(routing.read_text(encoding="utf-8")))
 
+    def test_tabpanel_stack_css_disables_hidden_pointer_events(self):
+        css = (ROOT / "docs" / "assets" / "site.css").read_text(encoding="utf-8")
+        active_block = re.search(
+            r'\.tabpanel-stack\s*>\s*\[role="tabpanel"\]:not\(\[hidden\]\)\s*\{([^}]*)\}',
+            css,
+        )
+        hidden_block = re.search(
+            r'\.tabpanel-stack\s*>\s*\[role="tabpanel"\]\[hidden\]\s*\{([^}]*)\}',
+            css,
+        )
+        self.assertIsNotNone(active_block)
+        self.assertIsNotNone(hidden_block)
+        self.assertRegex(active_block.group(1), r"position\s*:\s*relative")
+        self.assertRegex(active_block.group(1), r"z-index\s*:\s*1")
+        self.assertRegex(hidden_block.group(1), r"pointer-events\s*:\s*none")
+
 
 if __name__ == "__main__":
     unittest.main()
