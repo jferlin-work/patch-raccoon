@@ -403,9 +403,13 @@ class GroupApplyTests(unittest.TestCase):
         state = self.private / "ticket-state"
         state.mkdir(mode=0o700)
         old_name = sha256(b"github:sample-org/old-name").hexdigest() + ".sqlite3"
-        with closing(sqlite3.connect(state / old_name)) as legacy, legacy:
+        old_path = state / old_name
+        old_path.touch(mode=0o600)
+        old_path.chmod(0o600)
+        with closing(sqlite3.connect(old_path)) as legacy, legacy:
             legacy.execute("CREATE TABLE project (id TEXT PRIMARY KEY)")
             legacy.execute("INSERT INTO project VALUES ('101')")
+        old_path.chmod(0o600)
         self.prepare()
         denied = self.call("apply", expected=2)
         self.assertIn("older ledger uses this immutable project ID", denied.stderr)
@@ -417,11 +421,14 @@ class GroupApplyTests(unittest.TestCase):
         state.mkdir(mode=0o700)
         for provider in ("gitlab", "jira"):
             path = state / (sha256((provider + ":other").encode()).hexdigest() + ".sqlite3")
+            path.touch(mode=0o600)
+            path.chmod(0o600)
             with closing(sqlite3.connect(path)) as prior, prior:
                 prior.execute("CREATE TABLE project (id TEXT PRIMARY KEY)")
                 prior.execute("INSERT INTO project VALUES ('101')")
                 prior.execute("CREATE TABLE provider_identity (kind TEXT PRIMARY KEY)")
                 prior.execute("INSERT INTO provider_identity VALUES (?)", (provider,))
+            path.chmod(0o600)
         self.prepare()
         self.assertEqual(json.loads(self.call("apply").stdout), {"created": 1})
         self.assertEqual(len(self.posts()), 1)

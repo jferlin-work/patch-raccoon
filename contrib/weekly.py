@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 from uuid import uuid4
 
 from patchqueue import Capture, diagnose
@@ -25,6 +26,24 @@ from .tickets.providers.api import DeliveryError
 FORMAT = "patch-raccoon/weekly-preview/v1"
 ERRORS = (OSError, sqlite3.Error, ValueError, TypeError, KeyError, OverflowError, RecursionError,
           CollectionError, DeliveryError)
+
+
+def _ensure_private_state_file(path, *, create=False):
+    flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    if create:
+        flags |= os.O_RDWR | os.O_CREAT
+    else:
+        flags |= os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or (
+            os.name == "posix" and (info.st_uid != os.geteuid() or (info.st_mode & 0o077))
+        ):
+            raise ValueError("Weekly state requires owner-only local regular files.")
+    finally:
+        os.close(fd)
+    return path
 
 
 def now():
@@ -53,7 +72,13 @@ def state_directory(name, create=False):
         raise ValueError
     for child in ("writer.lock", "history.sqlite3"):
         path = state / child
-        if path.is_symlink() or (path.exists() and not path.is_file()):
+        try:
+            child_info = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(child_info.st_mode) or not stat.S_ISREG(child_info.st_mode):
+            raise ValueError
+        if os.name == "posix" and (child_info.st_uid != os.geteuid() or (child_info.st_mode & 0o077)):
             raise ValueError
     return state
 
@@ -330,11 +355,13 @@ def execute(args):
     previous_mask = os.umask(0o077)
     try:
         state = state_directory(args.name, create=True)
-        with closing(sqlite3.connect(state / "writer.lock", timeout=0)) as guard:
+        lock_path = _ensure_private_state_file(state / "writer.lock", create=True)
+        with closing(sqlite3.connect(lock_path, timeout=0)) as guard:
             health["stage"] = "lock"
             guard.execute("BEGIN IMMEDIATE")
             health["stage"] = "storage"
-            with closing(sqlite3.connect(state / "history.sqlite3")) as db:
+            db_path = _ensure_private_state_file(state / "history.sqlite3", create=True)
+            with closing(sqlite3.connect(db_path)) as db:
                 run_locked(args, db, health)
     except ERRORS:
         reason = "lock" if health["stage"] == "lock" else "storage"
@@ -369,7 +396,9 @@ def check(args):
     """An independent deadline check: never fall back to an earlier success."""
     try:
         path = state_directory(args.name) / "history.sqlite3"
-        if not path.is_file():
+        try:
+            _ensure_private_state_file(path, create=False)
+        except FileNotFoundError:
             return {"check": "missing", "exit_code": 3}
         slot = fingerprint([args.name, args.scheduled_at]) if args.scheduled_at else None
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
