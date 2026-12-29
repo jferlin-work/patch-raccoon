@@ -494,12 +494,13 @@ class WeeklyTests(unittest.TestCase):
             finally:
                 target_path.chmod(0o600)
 
-        fifo_path = self.root / "direct.fifo"
-        os.mkfifo(fifo_path, 0o600)
-        for create in (False, True):
-            with self.subTest(fifo_create=create):
-                with self.assertRaises(ValueError):
-                    weekly._ensure_private_state_file(fifo_path, create=create)
+        if hasattr(os, "mkfifo"):
+            fifo_path = self.root / "direct.fifo"
+            os.mkfifo(fifo_path, 0o600)
+            for create in (False, True):
+                with self.subTest(fifo_create=create):
+                    with self.assertRaises(ValueError):
+                        weekly._ensure_private_state_file(fifo_path, create=create)
 
         # Verify O_NONBLOCK is passed for create=True as well.
         seen_flags = []
@@ -513,12 +514,47 @@ class WeeklyTests(unittest.TestCase):
             weekly._ensure_private_state_file(target_path, create=True)
         self.assertEqual(len(seen_flags), 1)
         self.assertTrue(seen_flags[0] & os.O_NONBLOCK)
+        self.assertTrue(seen_flags[0] & os.O_NOFOLLOW)
 
-        # Fallback symlink rejection when O_NOFOLLOW is unavailable (0).
+        # Missing regular file with create=False raises FileNotFoundError for weekly.check().
+        missing_state = self.root / "absent.state"
+        with self.assertRaises(FileNotFoundError):
+            weekly._ensure_private_state_file(missing_state, create=False)
+
+        # Unconditional symlink rejection (live and dangling) under both real O_NOFOLLOW and O_NOFOLLOW=0.
         sym_path = self.root / "direct.link"
         sym_path.symlink_to(target_path)
-        with patch.object(os, "O_NOFOLLOW", 0):
-            with self.assertRaises(ValueError):
-                weekly._ensure_private_state_file(sym_path, create=False)
-            with self.assertRaises(ValueError):
-                weekly._ensure_private_state_file(sym_path, create=True)
+        dangling_target = self.root / "never_created.state"
+        dangling_link = self.root / "dangling.link"
+        dangling_link.symlink_to(dangling_target)
+
+        def _forbid_link_open(path, flags, mode=0o777, *args, **kwargs):
+            if Path(path) in (sym_path, dangling_link):
+                raise AssertionError("os.open must not run on symlink")
+            return real_open(path, flags, mode, *args, **kwargs)
+
+        for link in (sym_path, dangling_link):
+            for create in (False, True):
+                for nofollow_zero in (False, True):
+                    with self.subTest(link=link.name, create=create, nofollow_zero=nofollow_zero):
+                        with patch("contrib.weekly.os.open", side_effect=_forbid_link_open):
+                            if nofollow_zero:
+                                with patch.object(os, "O_NOFOLLOW", 0):
+                                    with self.assertRaises(ValueError):
+                                        weekly._ensure_private_state_file(link, create=create)
+                            else:
+                                with self.assertRaises(ValueError):
+                                    weekly._ensure_private_state_file(link, create=create)
+        self.assertFalse(dangling_target.exists())
+
+        # Existing state directory missing history.sqlite3 reports check=="missing".
+        self.first()
+        state = weekly.state_directory("demo")
+        (state / "history.sqlite3").unlink()
+        self.assertEqual(self.check(3)["check"], "missing")
+
+        # PermissionError from Path.is_symlink maps cleanly in both check() and run().
+        cap = self.capture(1)
+        with patch.object(Path, "is_symlink", side_effect=PermissionError("EACCES")):
+            self.assertEqual(self.check(3)["check"], "invalid")
+            self.assertEqual(self.cli("run", "--capture", cap, rc=2)["failure"], "storage")

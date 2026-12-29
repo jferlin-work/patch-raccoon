@@ -105,8 +105,6 @@ def receipt_lines(dest, marker, version, receipt):
 
 
 def _ensure_private_db(path):
-    if path.is_symlink():
-        raise DeliveryError("Ticket state requires owner-only local regular files.")
     flags = (
         os.O_RDWR
         | os.O_CREAT
@@ -115,6 +113,8 @@ def _ensure_private_db(path):
         | getattr(os, "O_NOFOLLOW", 0)
     )
     try:
+        if path.is_symlink():
+            raise DeliveryError("Ticket state requires owner-only local regular files.")
         fd = os.open(path, flags, 0o600)
     except OSError:
         raise DeliveryError("Ticket state requires owner-only local regular files.") from None
@@ -173,7 +173,7 @@ def check_prior_github_ledger(root, locator, project_id, kind="github", origin=N
     )
     for path in candidates:
         try:
-            if not getattr(os, "O_NOFOLLOW", 0) and path.is_symlink():
+            if path.is_symlink():
                 raise DeliveryError("A prior ticket ledger is not a verified owner-only regular file.")
             fd = os.open(path, ro_flags)
         except OSError:
