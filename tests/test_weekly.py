@@ -471,5 +471,54 @@ class WeeklyTests(unittest.TestCase):
             finally:
                 db_path.chmod(0o600)
 
-        # Positive: once restored to 0o600, check succeeds again.
+        # Positive: once restored to 0o600, both check and run succeed again.
         self.assertEqual(self.check()["check"], "ok")
+        self.assertEqual(self.cli("run", "--capture", cap)["exit_code"], 0)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file mode checks")
+    def test_ensure_private_state_file_direct_checks(self):
+        target_path = self.root / "direct.state"
+        created = weekly._ensure_private_state_file(target_path, create=True)
+        self.assertEqual(created, target_path)
+        self.assertEqual(target_path.stat().st_mode & 0o077, 0)
+        self.assertEqual(weekly._ensure_private_state_file(target_path, create=False), target_path)
+        self.assertEqual(weekly._ensure_private_state_file(target_path, create=True), target_path)
+
+        for bad_mode in (0o644, 0o660):
+            target_path.chmod(bad_mode)
+            try:
+                for create in (False, True):
+                    with self.subTest(mode=oct(bad_mode), create=create):
+                        with self.assertRaises(ValueError):
+                            weekly._ensure_private_state_file(target_path, create=create)
+            finally:
+                target_path.chmod(0o600)
+
+        fifo_path = self.root / "direct.fifo"
+        os.mkfifo(fifo_path, 0o600)
+        for create in (False, True):
+            with self.subTest(fifo_create=create):
+                with self.assertRaises(ValueError):
+                    weekly._ensure_private_state_file(fifo_path, create=create)
+
+        # Verify O_NONBLOCK is passed for create=True as well.
+        seen_flags = []
+        real_open = os.open
+
+        def _spy_open(path, flags, mode=0o777, *args, **kwargs):
+            seen_flags.append(flags)
+            return real_open(path, flags, mode, *args, **kwargs)
+
+        with patch("contrib.weekly.os.open", side_effect=_spy_open):
+            weekly._ensure_private_state_file(target_path, create=True)
+        self.assertEqual(len(seen_flags), 1)
+        self.assertTrue(seen_flags[0] & os.O_NONBLOCK)
+
+        # Fallback symlink rejection when O_NOFOLLOW is unavailable (0).
+        sym_path = self.root / "direct.link"
+        sym_path.symlink_to(target_path)
+        with patch.object(os, "O_NOFOLLOW", 0):
+            with self.assertRaises(ValueError):
+                weekly._ensure_private_state_file(sym_path, create=False)
+            with self.assertRaises(ValueError):
+                weekly._ensure_private_state_file(sym_path, create=True)

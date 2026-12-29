@@ -29,11 +29,17 @@ ERRORS = (OSError, sqlite3.Error, ValueError, TypeError, KeyError, OverflowError
 
 
 def _ensure_private_state_file(path, *, create=False):
-    flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    if not getattr(os, "O_NOFOLLOW", 0) and path.is_symlink():
+        raise ValueError("Weekly state requires owner-only local regular files.")
+    flags = (
+        getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
     if create:
         flags |= os.O_RDWR | os.O_CREAT
     else:
-        flags |= os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+        flags |= os.O_RDONLY
     fd = os.open(path, flags, 0o600)
     try:
         info = os.fstat(fd)
