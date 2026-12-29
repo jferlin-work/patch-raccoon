@@ -172,9 +172,9 @@ def check_prior_github_ledger(root, locator, project_id, kind="github", origin=N
         | getattr(os, "O_NOFOLLOW", 0)
     )
     for path in candidates:
-        if not getattr(os, "O_NOFOLLOW", 0) and path.is_symlink():
-            raise DeliveryError("A prior ticket ledger is not a verified owner-only regular file.")
         try:
+            if not getattr(os, "O_NOFOLLOW", 0) and path.is_symlink():
+                raise DeliveryError("A prior ticket ledger is not a verified owner-only regular file.")
             fd = os.open(path, ro_flags)
         except OSError:
             raise DeliveryError("A prior ticket ledger is not a verified owner-only regular file.") from None

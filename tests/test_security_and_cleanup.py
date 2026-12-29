@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 from subprocess import CompletedProcess
 import tempfile
 import tomllib
@@ -327,8 +328,10 @@ class SecurityAndCleanupTests(unittest.TestCase):
             sym_db = state_dir / (sym_stem + ".sqlite3")
             sym_db.symlink_to(prior_db)
             expected_msg = "A prior ticket ledger is not a verified owner-only regular file."
+            expected_re = f"^{re.escape(expected_msg)}$"
+
             def _forbid_sym_open(path, flags, mode=0o777, *args, **kwargs):
-                if path == sym_db:
+                if Path(path) == sym_db:
                     raise AssertionError("os.open must not run on symlink without O_NOFOLLOW")
                 return real_open(path, flags, mode, *args, **kwargs)
 
@@ -337,11 +340,11 @@ class SecurityAndCleanupTests(unittest.TestCase):
                     "contrib.tickets.observations.os.open",
                     side_effect=_forbid_sym_open,
                 ):
-                    with self.assertRaisesRegex(DeliveryError, f"^{expected_msg}$"):
+                    with self.assertRaisesRegex(DeliveryError, expected_re):
                         check_prior_github_ledger(
                             state_dir, f"github:{dest['repo']}".casefold(), "101"
                         )
-                with self.assertRaisesRegex(DeliveryError, f"^{expected_msg}$"):
+                with self.assertRaisesRegex(DeliveryError, expected_re):
                     check_prior_github_ledger(
                         state_dir, f"github:{dest['repo']}".casefold(), "101"
                     )
@@ -349,7 +352,7 @@ class SecurityAndCleanupTests(unittest.TestCase):
                 sym_db.unlink()
 
             with patch("contrib.tickets.observations.os.open", side_effect=OSError("EACCES")):
-                with self.assertRaisesRegex(DeliveryError, f"^{expected_msg}$"):
+                with self.assertRaisesRegex(DeliveryError, expected_re):
                     check_prior_github_ledger(
                         state_dir, f"github:{dest['repo']}".casefold(), "101"
                     )
