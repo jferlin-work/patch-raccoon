@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 from subprocess import CompletedProcess
 import tempfile
 import tomllib
@@ -17,6 +18,7 @@ from contrib import collect_inspector, collect_resource_tags, starter
 from contrib.cli import main as ops_main
 from contrib.fleet_rollup import context_scopes
 from contrib.tickets.observations import (
+    _ensure_private_db,
     check_prior_github_ledger,
     digest,
     ledger,
@@ -302,6 +304,58 @@ class SecurityAndCleanupTests(unittest.TestCase):
                                 action()
                     finally:
                         target_path.chmod(0o600)
+
+            # _ensure_private_db opens with O_NONBLOCK and rejects a FIFO without blocking.
+            fifo_path = state_dir / "state.fifo"
+            os.mkfifo(fifo_path, 0o600)
+            with self.assertRaises(DeliveryError):
+                _ensure_private_db(fifo_path)
+
+            seen_flags = []
+            real_open = os.open
+
+            def _spy_open(path, flags, mode=0o777, *args, **kwargs):
+                seen_flags.append(flags)
+                return real_open(path, flags, mode, *args, **kwargs)
+
+            with patch("contrib.tickets.observations.os.open", side_effect=_spy_open):
+                _ensure_private_db(db_path)
+            self.assertEqual(len(seen_flags), 1)
+            self.assertTrue(seen_flags[0] & os.O_NONBLOCK)
+
+            # check_prior_github_ledger rejects symlinks even when O_NOFOLLOW is 0, and aligns OSError message.
+            sym_stem = digest("github:sample-org/symlink-prior")
+            sym_db = state_dir / (sym_stem + ".sqlite3")
+            sym_db.symlink_to(prior_db)
+            expected_msg = "A prior ticket ledger is not a verified owner-only regular file."
+            expected_re = f"^{re.escape(expected_msg)}$"
+
+            def _forbid_sym_open(path, flags, mode=0o777, *args, **kwargs):
+                if Path(path) == sym_db:
+                    raise AssertionError("os.open must not run on symlink without O_NOFOLLOW")
+                return real_open(path, flags, mode, *args, **kwargs)
+
+            try:
+                with patch.object(os, "O_NOFOLLOW", 0), patch(
+                    "contrib.tickets.observations.os.open",
+                    side_effect=_forbid_sym_open,
+                ):
+                    with self.assertRaisesRegex(DeliveryError, expected_re):
+                        check_prior_github_ledger(
+                            state_dir, f"github:{dest['repo']}".casefold(), "101"
+                        )
+                with self.assertRaisesRegex(DeliveryError, expected_re):
+                    check_prior_github_ledger(
+                        state_dir, f"github:{dest['repo']}".casefold(), "101"
+                    )
+            finally:
+                sym_db.unlink()
+
+            with patch("contrib.tickets.observations.os.open", side_effect=OSError("EACCES")):
+                with self.assertRaisesRegex(DeliveryError, expected_re):
+                    check_prior_github_ledger(
+                        state_dir, f"github:{dest['repo']}".casefold(), "101"
+                    )
 
     def test_starter_sanitizes_control_characters_and_terminal_matches_json_escaping(self):
         for sample in (
