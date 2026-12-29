@@ -514,6 +514,12 @@ class WeeklyTests(unittest.TestCase):
             weekly._ensure_private_state_file(target_path, create=True)
         self.assertEqual(len(seen_flags), 1)
         self.assertTrue(seen_flags[0] & os.O_NONBLOCK)
+        self.assertTrue(seen_flags[0] & os.O_NOFOLLOW)
+
+        # Missing regular file with create=False raises FileNotFoundError for weekly.check().
+        missing_state = self.root / "absent.state"
+        with self.assertRaises(FileNotFoundError):
+            weekly._ensure_private_state_file(missing_state, create=False)
 
         # Unconditional symlink rejection (live and dangling) under both real O_NOFOLLOW and O_NOFOLLOW=0.
         sym_path = self.root / "direct.link"
@@ -540,3 +546,15 @@ class WeeklyTests(unittest.TestCase):
                                 with self.assertRaises(ValueError):
                                     weekly._ensure_private_state_file(link, create=create)
         self.assertFalse(dangling_target.exists())
+
+        # Existing state directory missing history.sqlite3 reports check=="missing".
+        self.first()
+        state = weekly.state_directory("demo")
+        (state / "history.sqlite3").unlink()
+        self.assertEqual(self.check(3)["check"], "missing")
+
+        # PermissionError from Path.is_symlink maps cleanly in both check() and run().
+        cap = self.capture(1)
+        with patch.object(Path, "is_symlink", side_effect=PermissionError("EACCES")):
+            self.assertEqual(self.check(3)["check"], "invalid")
+            self.assertEqual(self.cli("run", "--capture", cap, rc=2)["failure"], "storage")

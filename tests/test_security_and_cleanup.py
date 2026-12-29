@@ -323,57 +323,96 @@ class SecurityAndCleanupTests(unittest.TestCase):
                 _ensure_private_db(db_path)
             self.assertEqual(len(seen_flags), 1)
             self.assertTrue(seen_flags[0] & os.O_NONBLOCK)
+            self.assertTrue(seen_flags[0] & os.O_NOFOLLOW)
 
-            # _ensure_private_db rejects dangling symlinks without creating targets and maps is_symlink OSError.
+            # _ensure_private_db rejects live and dangling symlinks before os.open and maps OSError.
+            db_err_re = f"^{re.escape('Ticket state requires owner-only local regular files.')}$"
+            live_db_link = state_dir / "live_link.sqlite3"
+            live_db_link.symlink_to(db_path)
             dangling_target = state_dir / "never_created.sqlite3"
             dangling_link = state_dir / "dangling.sqlite3"
             dangling_link.symlink_to(dangling_target)
-            try:
-                with self.assertRaisesRegex(
-                    DeliveryError, f"^{re.escape('Ticket state requires owner-only local regular files.')}$"
-                ):
-                    _ensure_private_db(dangling_link)
-                self.assertFalse(dangling_target.exists())
-            finally:
-                dangling_link.unlink()
 
-            with patch.object(Path, "is_symlink", side_effect=PermissionError("EACCES")):
-                with self.assertRaisesRegex(
-                    DeliveryError, f"^{re.escape('Ticket state requires owner-only local regular files.')}$"
-                ):
-                    _ensure_private_db(db_path)
-
-            # check_prior_github_ledger rejects symlinks unconditionally, and maps is_symlink/os.open OSError.
-            sym_stem = digest("github:sample-org/symlink-prior")
-            sym_db = state_dir / (sym_stem + ".sqlite3")
-            sym_db.symlink_to(prior_db)
-            expected_msg = "A prior ticket ledger is not a verified owner-only regular file."
-            expected_re = f"^{re.escape(expected_msg)}$"
-
-            def _forbid_sym_open(path, flags, mode=0o777, *args, **kwargs):
-                if Path(path) == sym_db:
+            def _forbid_db_link_open(path, flags, mode=0o777, *args, **kwargs):
+                if Path(path) in (live_db_link, dangling_link):
                     raise AssertionError("os.open must not run on symlink")
                 return real_open(path, flags, mode, *args, **kwargs)
 
             try:
-                with patch.object(os, "O_NOFOLLOW", 0), patch(
-                    "contrib.tickets.observations.os.open",
-                    side_effect=_forbid_sym_open,
-                ):
-                    with self.assertRaisesRegex(DeliveryError, expected_re):
-                        check_prior_github_ledger(
-                            state_dir, f"github:{dest['repo']}".casefold(), "101"
-                        )
-                with patch(
-                    "contrib.tickets.observations.os.open",
-                    side_effect=_forbid_sym_open,
-                ):
-                    with self.assertRaisesRegex(DeliveryError, expected_re):
-                        check_prior_github_ledger(
-                            state_dir, f"github:{dest['repo']}".casefold(), "101"
-                        )
+                for link in (live_db_link, dangling_link):
+                    for nofollow_zero in (False, True):
+                        with self.subTest(db_link=link.name, nofollow_zero=nofollow_zero):
+                            with patch("contrib.tickets.observations.os.open", side_effect=_forbid_db_link_open):
+                                if nofollow_zero:
+                                    with patch.object(os, "O_NOFOLLOW", 0):
+                                        with self.assertRaisesRegex(DeliveryError, db_err_re):
+                                            _ensure_private_db(link)
+                                else:
+                                    with self.assertRaisesRegex(DeliveryError, db_err_re):
+                                        _ensure_private_db(link)
+                self.assertFalse(dangling_target.exists())
+            finally:
+                live_db_link.unlink()
+                dangling_link.unlink()
+
+            with patch("contrib.tickets.observations.os.open", side_effect=OSError("EACCES")):
+                with self.assertRaisesRegex(DeliveryError, db_err_re):
+                    _ensure_private_db(db_path)
+
+            with patch.object(Path, "is_symlink", side_effect=PermissionError("EACCES")):
+                with self.assertRaisesRegex(DeliveryError, db_err_re):
+                    _ensure_private_db(db_path)
+
+            # check_prior_github_ledger passes O_NOFOLLOW|O_NONBLOCK, rejects live and dangling symlinks
+            # unconditionally, and maps is_symlink/os.open OSError.
+            prior_flags = []
+
+            def _spy_prior_open(path, flags, mode=0o777, *args, **kwargs):
+                if Path(path) == prior_db:
+                    prior_flags.append(flags)
+                return real_open(path, flags, mode, *args, **kwargs)
+
+            with patch("contrib.tickets.observations.os.open", side_effect=_spy_prior_open):
+                check_prior_github_ledger(
+                    state_dir, f"github:{dest['repo']}".casefold(), "101"
+                )
+            self.assertEqual(len(prior_flags), 1)
+            self.assertTrue(prior_flags[0] & os.O_NONBLOCK)
+            self.assertTrue(prior_flags[0] & os.O_NOFOLLOW)
+
+            sym_stem = digest("github:sample-org/symlink-prior")
+            sym_db = state_dir / (sym_stem + ".sqlite3")
+            dangling_prior_stem = digest("github:sample-org/dangling-prior")
+            dangling_prior_db = state_dir / (dangling_prior_stem + ".sqlite3")
+            sym_db.symlink_to(prior_db)
+            dangling_prior_db.symlink_to(state_dir / "missing_prior_target.sqlite3")
+            expected_msg = "A prior ticket ledger is not a verified owner-only regular file."
+            expected_re = f"^{re.escape(expected_msg)}$"
+
+            def _forbid_sym_open(path, flags, mode=0o777, *args, **kwargs):
+                if Path(path) in (sym_db, dangling_prior_db):
+                    raise AssertionError("os.open must not run on symlink")
+                return real_open(path, flags, mode, *args, **kwargs)
+
+            try:
+                for link in (sym_db, dangling_prior_db):
+                    for nofollow_zero in (False, True):
+                        with self.subTest(prior_link=link.name, nofollow_zero=nofollow_zero):
+                            with patch("contrib.tickets.observations.os.open", side_effect=_forbid_sym_open):
+                                if nofollow_zero:
+                                    with patch.object(os, "O_NOFOLLOW", 0):
+                                        with self.assertRaisesRegex(DeliveryError, expected_re):
+                                            check_prior_github_ledger(
+                                                state_dir, f"github:{dest['repo']}".casefold(), "101"
+                                            )
+                                else:
+                                    with self.assertRaisesRegex(DeliveryError, expected_re):
+                                        check_prior_github_ledger(
+                                            state_dir, f"github:{dest['repo']}".casefold(), "101"
+                                        )
             finally:
                 sym_db.unlink()
+                dangling_prior_db.unlink()
 
             with patch("contrib.tickets.observations.os.open", side_effect=OSError("EACCES")):
                 with self.assertRaisesRegex(DeliveryError, expected_re):
