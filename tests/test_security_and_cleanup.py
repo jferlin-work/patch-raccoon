@@ -306,10 +306,11 @@ class SecurityAndCleanupTests(unittest.TestCase):
                         target_path.chmod(0o600)
 
             # _ensure_private_db opens with O_NONBLOCK and rejects a FIFO without blocking.
-            fifo_path = state_dir / "state.fifo"
-            os.mkfifo(fifo_path, 0o600)
-            with self.assertRaises(DeliveryError):
-                _ensure_private_db(fifo_path)
+            if hasattr(os, "mkfifo"):
+                fifo_path = state_dir / "state.fifo"
+                os.mkfifo(fifo_path, 0o600)
+                with self.assertRaises(DeliveryError):
+                    _ensure_private_db(fifo_path)
 
             seen_flags = []
             real_open = os.open
@@ -323,7 +324,26 @@ class SecurityAndCleanupTests(unittest.TestCase):
             self.assertEqual(len(seen_flags), 1)
             self.assertTrue(seen_flags[0] & os.O_NONBLOCK)
 
-            # check_prior_github_ledger rejects symlinks even when O_NOFOLLOW is 0, and aligns OSError message.
+            # _ensure_private_db rejects dangling symlinks without creating targets and maps is_symlink OSError.
+            dangling_target = state_dir / "never_created.sqlite3"
+            dangling_link = state_dir / "dangling.sqlite3"
+            dangling_link.symlink_to(dangling_target)
+            try:
+                with self.assertRaisesRegex(
+                    DeliveryError, f"^{re.escape('Ticket state requires owner-only local regular files.')}$"
+                ):
+                    _ensure_private_db(dangling_link)
+                self.assertFalse(dangling_target.exists())
+            finally:
+                dangling_link.unlink()
+
+            with patch.object(Path, "is_symlink", side_effect=PermissionError("EACCES")):
+                with self.assertRaisesRegex(
+                    DeliveryError, f"^{re.escape('Ticket state requires owner-only local regular files.')}$"
+                ):
+                    _ensure_private_db(db_path)
+
+            # check_prior_github_ledger rejects symlinks unconditionally, and maps is_symlink/os.open OSError.
             sym_stem = digest("github:sample-org/symlink-prior")
             sym_db = state_dir / (sym_stem + ".sqlite3")
             sym_db.symlink_to(prior_db)
@@ -332,7 +352,7 @@ class SecurityAndCleanupTests(unittest.TestCase):
 
             def _forbid_sym_open(path, flags, mode=0o777, *args, **kwargs):
                 if Path(path) == sym_db:
-                    raise AssertionError("os.open must not run on symlink without O_NOFOLLOW")
+                    raise AssertionError("os.open must not run on symlink")
                 return real_open(path, flags, mode, *args, **kwargs)
 
             try:
@@ -344,14 +364,24 @@ class SecurityAndCleanupTests(unittest.TestCase):
                         check_prior_github_ledger(
                             state_dir, f"github:{dest['repo']}".casefold(), "101"
                         )
-                with self.assertRaisesRegex(DeliveryError, expected_re):
-                    check_prior_github_ledger(
-                        state_dir, f"github:{dest['repo']}".casefold(), "101"
-                    )
+                with patch(
+                    "contrib.tickets.observations.os.open",
+                    side_effect=_forbid_sym_open,
+                ):
+                    with self.assertRaisesRegex(DeliveryError, expected_re):
+                        check_prior_github_ledger(
+                            state_dir, f"github:{dest['repo']}".casefold(), "101"
+                        )
             finally:
                 sym_db.unlink()
 
             with patch("contrib.tickets.observations.os.open", side_effect=OSError("EACCES")):
+                with self.assertRaisesRegex(DeliveryError, expected_re):
+                    check_prior_github_ledger(
+                        state_dir, f"github:{dest['repo']}".casefold(), "101"
+                    )
+
+            with patch.object(Path, "is_symlink", side_effect=PermissionError("EACCES")):
                 with self.assertRaisesRegex(DeliveryError, expected_re):
                     check_prior_github_ledger(
                         state_dir, f"github:{dest['repo']}".casefold(), "101"
