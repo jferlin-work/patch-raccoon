@@ -326,6 +326,12 @@ class DocsAndExamplesTests(unittest.TestCase):
         self.assertIn(f"{expected_cards} Commands · 10 Formats", index_html)
         self.assertIn(f"{expected_cards} CLI subcommands", site_js)
 
+        import patchqueue
+        major, minor, _ = patchqueue.__version__.split(".")
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn(f"## {patchqueue.__version__}", changelog)
+        self.assertIn(f"v{major}.{minor} · 0 deps", index_html)
+
         self.assertIn("--observation-history FILE --observation-scope SCOPE", site_js)
         self.assertIn('const prepareFlags = dst === "github"', site_js)
         self.assertEqual(site_js.count("--allow-route-labels"), 2)  # github branch + DOC_GUIDES note
