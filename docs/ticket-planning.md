@@ -25,6 +25,10 @@ separate. Destination casing and presentation options do not produce new group I
 
 Use `--routing private/routes.json` for a matching routing preview, or pass `--routing-policy private/rules.json`
 (or store `"routing_policy"` in the saved setup) to evaluate routing in one command without a separate `route` step.
+Direct `plan --routing-policy` (and saved `"routing_policy"` in `patch-raccoon run`) runs offline routing without AWS
+resource-tag receipts; rules that depend on resource tags still require
+`patch-raccoon route --resource-tags-dir DIR --resource-tag-scope-sha256 SHA256` first (leaving them as
+`owner_tags_unavailable` otherwise; see [resource tags](resource-tags.md)) and passing the generated preview with `--routing`.
 When `--queue` is omitted on a saved local-file setup (or on an AWS setup with `--capture DIR`), `plan` ranks the configured source directly and prints
 `Plan SHA-256: <digest>.` so it can go straight into `deliver prepare`. Add optional `owner_assignees` (mapping
 owner names to provider-specific assignee identifiers) or per-rule `assignees` (which override `owner_assignees`

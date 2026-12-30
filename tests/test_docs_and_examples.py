@@ -337,6 +337,9 @@ class DocsAndExamplesTests(unittest.TestCase):
         self.assertEqual(site_js.count("--allow-route-labels"), 2)  # github branch + DOC_GUIDES note
         for token in (
             "--init-routing team-pilot-routing",
+            "--save team-pilot-preview",
+            "--routing-policy private/team-pilot-routing.json",
+            "docs/collection.md",
             "--discover",
             "--all-issues",
             "--allow-route-labels",
