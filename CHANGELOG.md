@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.0
+
 - **Lazy CLI & API startup:** Defer engine, output, routing, AWS, and issue-tracker imports across `patchqueue` and `contrib` entrypoints (moving shared GCP image patterns into `patchqueue.inputs`), cutting `patch-raccoon --version` (~59%) and `connect --help` (~40%) startup latency.
 - **Ranking speed & peak memory:** Cut 20k-finding `diagnose()` + multi-format `render()` CPU time by ~39% and 25k-finding replay peak RSS by 11.7 MiB, and remove unused `build_copy_architectures` from `patchqueue.adapters`.
 - **File, state & transport hardening:** Verify inputs on non-blocking file descriptors (`O_NONBLOCK` + `fstat`), reject symlinks on atomic outputs and `0600` SQLite ledgers, scrub `AWS_ENDPOINT_URL*` overrides in collectors, align Jira Cloud redirect/proxy checks, and unify sovereign AWS region validation in fleet rollups.
