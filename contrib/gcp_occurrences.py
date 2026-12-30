@@ -8,7 +8,10 @@ import re
 import sys
 
 from .private_files import save_new
-from patchqueue.adapters import GCP_SOURCE, SEVERITIES, fix
+from patchqueue.adapters import (
+    GCP_SOURCE, MAX_GCP_BASE_IMAGES, MAX_GCP_LAYER_COMMAND, MAX_GCP_LAYER_INDEX,
+    MAX_GCP_LAYER_TOKEN, SEVERITIES, fix, validate_gcp_layer_details,
+)
 from patchqueue.inputs import (
     GCP_IMAGE_PATTERN as IMAGE_PATTERN,
     MAX_JSON_BYTES,
@@ -100,6 +103,67 @@ def severity(issue, vulnerability):
     return "UNTRIAGED"
 
 
+RAW_LAYER_KEYS = frozenset({"index", "diffId", "chainId", "command", "baseImages"})
+RAW_BASE_IMAGE_KEYS = frozenset({"name", "repository", "registry", "layerCount"})
+
+
+def parse_layer_details(raw):
+    """Validate and normalize Grafeas v1 FileLocation.layerDetails without inferring rebuild targets."""
+    if raw is None:
+        return None
+    item = obj(raw, "package.fileLocation.layerDetails")
+    if not set(item) <= RAW_LAYER_KEYS:
+        raise InputError("Unsupported layerDetails fields.")
+    result = {}
+    if "index" in item and item["index"] is not None:
+        idx = item["index"]
+        if type(idx) is not int or not 0 <= idx <= MAX_GCP_LAYER_INDEX:
+            raise InputError(f"layerDetails.index: expected an integer from 0 to {MAX_GCP_LAYER_INDEX}.")
+        result["index"] = idx
+    for src, dst in (("diffId", "diff_id"), ("chainId", "chain_id")):
+        value = item.get(src)
+        if value not in (None, ""):
+            token = string(value, f"layerDetails.{src}")
+            if len(token) > MAX_GCP_LAYER_TOKEN or "\x00" in token:
+                raise InputError(f"layerDetails.{src}: expected a bounded string without NUL bytes.")
+            result[dst] = token
+    if "command" in item and item["command"] is not None:
+        cmd = item["command"]
+        if not isinstance(cmd, str) or len(cmd) > MAX_GCP_LAYER_COMMAND or "\x00" in cmd:
+            raise InputError("layerDetails.command: expected a bounded string without NUL bytes.")
+        if cmd != "":
+            result["command"] = cmd
+    if "baseImages" in item and item["baseImages"] is not None:
+        raw_bases = item["baseImages"]
+        if not isinstance(raw_bases, list) or len(raw_bases) > MAX_GCP_BASE_IMAGES:
+            raise InputError(f"layerDetails.baseImages: expected up to {MAX_GCP_BASE_IMAGES} base images.")
+        bases = []
+        for entry in raw_bases:
+            base = obj(entry, "layerDetails.baseImages")
+            if not set(base) <= RAW_BASE_IMAGE_KEYS:
+                raise InputError("Unsupported layerDetails.baseImages fields.")
+            cleaned = {}
+            for key in ("name", "repository", "registry"):
+                value = base.get(key)
+                if value not in (None, ""):
+                    token = string(value, f"layerDetails.baseImages.{key}")
+                    if len(token) > MAX_GCP_LAYER_TOKEN or "\x00" in token:
+                        raise InputError(f"layerDetails.baseImages.{key}: expected a bounded string without NUL bytes.")
+                    cleaned[key] = token
+            if "layerCount" in base and base["layerCount"] is not None:
+                count = base["layerCount"]
+                if type(count) is not int or not 0 <= count <= MAX_GCP_LAYER_INDEX:
+                    raise InputError(
+                        f"layerDetails.baseImages.layerCount: expected an integer from 0 to {MAX_GCP_LAYER_INDEX}."
+                    )
+                cleaned["layer_count"] = count
+            if cleaned:
+                bases.append(cleaned)
+        if bases:
+            result["base_images"] = bases
+    return result or None
+
+
 def convert(document, image):
     image = image.removeprefix("https://")
     if not IMAGE.fullmatch(image):
@@ -140,20 +204,30 @@ def convert(document, image):
             manager = optional_string(issue.get("packageType"), "package.packageType")
             patch = patch_evidence(issue, name, occurrence_available)
             locations = list(rows(issue.get("fileLocation", []), "package.fileLocation"))
-            paths = set()
+            by_path = {}
             for loc in locations:
                 value = loc.get("filePath")
                 optional_string(value, "package.fileLocation.filePath")  # Validate without trimming the path.
-                paths.add(value)
-            if not paths:
-                paths.add(None)
-            for path in paths:
+                by_path.setdefault(value, []).append(parse_layer_details(loc.get("layerDetails")))
+            if not by_path:
+                by_path[None] = [None]
+            for path, layer_list in by_path.items():
                 # Keep the source occurrence for lookup; hash package evidence to keep IDs stable across row order.
                 key = [name, installed, manager, patch.get("affected_cpe"), path]
                 identifier = origin + ":" + sha256(json.dumps(key).encode()).hexdigest()[:24]
                 package = {"name": name, "reported_version": installed, "evidence_kind": "unknown"}
                 package.update(patch)
                 package.update({k: v for k, v in (("manager", manager), ("path", path)) if v is not None})
+                unique_layers = {}
+                for entry in layer_list:
+                    if entry is not None:
+                        unique_layers[json.dumps(entry, sort_keys=True, separators=(",", ":"))] = entry
+                if unique_layers:
+                    package["layer_details"] = validate_gcp_layer_details(
+                        list(unique_layers.values()), "package.layer_details"
+                    )
+                    if any(entry is None for entry in layer_list):
+                        package["layer_details_incomplete"] = True
                 finding = {"id": identifier, "advisory": note[1], "severity": severity(issue, vulnerability),
                            "asset": {"resource_type": "CONTAINER_IMAGE", "resource_id": image}, "package": package}
                 if identifier in findings and findings[identifier] != finding:
