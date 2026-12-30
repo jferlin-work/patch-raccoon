@@ -852,6 +852,7 @@ pre code {
 .scrolly-steps {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2.75rem;
 }
 
@@ -1141,6 +1142,7 @@ html[data-motion="reduced"] .stage-slide {
   border-radius: var(--radius-sm);
   overflow: hidden;
   margin-top: 0.9rem;
+  min-width: 0;
 }
 
 .cmd-head {
@@ -1318,6 +1320,7 @@ html[data-motion="reduced"] .stage-slide {
   border-radius: var(--radius-md);
   overflow: hidden;
   box-shadow: var(--shadow-md);
+  min-width: 0;
 }
 
 .sim-metrics {
@@ -1423,10 +1426,13 @@ html[data-motion="reduced"] .stage-slide {
 /* Tabpanel stack: zero padding/border on [role="tabpanel"] so hidden="until-found" renders 0px */
 .tabpanel-stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
 }
 
 .tabpanel-stack > [role="tabpanel"] {
   grid-area: 1 / 1;
+  min-width: 0;
 }
 
 .tabpanel-stack > [role="tabpanel"]:not([hidden]) {
@@ -1440,11 +1446,13 @@ html[data-motion="reduced"] .stage-slide {
 
 .tabpanel-inner {
   padding: 1.15rem 1.25rem;
+  min-width: 0;
 }
 
 /* Persistent Reorderable Queue Cards (View Transitions match-element) */
 .sim-queue-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.72rem;
 }
 
@@ -2172,6 +2180,7 @@ html[data-motion="reduced"] .stage-slide {
 .e2e-timeline {
   padding: 1.65rem 1.5rem;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.35rem;
   position: relative;
 }
@@ -2216,6 +2225,7 @@ html[data-motion="reduced"] .stage-slide {
   border: 1px solid var(--line-subtle);
   border-radius: var(--radius-md);
   padding: 1.1rem 1.25rem;
+  min-width: 0;
 }
 
 .e2e-phase-top {
@@ -2362,6 +2372,7 @@ html[data-motion="reduced"] .stage-slide {
   border-radius: var(--radius-lg);
   overflow: hidden;
   box-shadow: var(--shadow-md);
+  min-width: 0;
 }
 
 .filter-toolbar {

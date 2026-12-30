@@ -791,16 +791,16 @@ patch-raccoon route --findings examples/inspector.json \
 
             <!-- Accessible Single-Row Tablist -->
             <div class="tablist-scroller" role="tablist" aria-label="Workbench output views">
-              <button id="tab-queue" class="tab-btn" role="tab" type="button" aria-selected="true" tabindex="0" data-panel-target="panel-queue">
+              <button id="tab-queue" class="tab-btn" role="tab" type="button" aria-selected="true" aria-controls="panel-queue" tabindex="0" data-panel-target="panel-queue">
                 Ranked Queue (Live Diff)
               </button>
-              <button id="tab-brief" class="tab-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="panel-brief">
+              <button id="tab-brief" class="tab-btn" role="tab" type="button" aria-selected="false" aria-controls="panel-brief" tabindex="-1" data-panel-target="panel-brief">
                 First-View Brief (0600)
               </button>
-              <button id="tab-handoff" class="tab-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="panel-handoff">
+              <button id="tab-handoff" class="tab-btn" role="tab" type="button" aria-selected="false" aria-controls="panel-handoff" tabindex="-1" data-panel-target="panel-handoff">
                 Routing Gate / Owner MD
               </button>
-              <button id="tab-metrics" class="tab-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="panel-metrics">
+              <button id="tab-metrics" class="tab-btn" role="tab" type="button" aria-selected="false" aria-controls="panel-metrics" tabindex="-1" data-panel-target="panel-metrics">
                 Metrics JSONL (v1)
               </button>
             </div>
@@ -1162,13 +1162,13 @@ patch-raccoon route --findings examples/inspector.json \
 
         <div class="reference-hub-card">
           <div class="tablist-scroller" role="tablist" aria-label="Tooling and documentation views">
-            <button id="hub-tab-cli" class="tab-btn" role="tab" type="button" aria-selected="true" tabindex="0" data-panel-target="hub-panel-cli">
+            <button id="hub-tab-cli" class="tab-btn" role="tab" type="button" aria-selected="true" aria-controls="hub-panel-cli" tabindex="0" data-panel-target="hub-panel-cli">
               CLI Command &amp; Format Explorer (18 Commands · 10 Formats)
             </button>
-            <button id="hub-tab-docs" class="tab-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="hub-panel-docs">
+            <button id="hub-tab-docs" class="tab-btn" role="tab" type="button" aria-selected="false" aria-controls="hub-panel-docs" tabindex="-1" data-panel-target="hub-panel-docs">
               Complete Documentation Library (All 16 Guides)
             </button>
-            <button id="hub-tab-decisions" class="tab-btn" role="tab" type="button" aria-selected="false" tabindex="-1" data-panel-target="hub-panel-decisions">
+            <button id="hub-tab-decisions" class="tab-btn" role="tab" type="button" aria-selected="false" aria-controls="hub-panel-decisions" tabindex="-1" data-panel-target="hub-panel-decisions">
               Decision Matrix &amp; Changelog
             </button>
           </div>

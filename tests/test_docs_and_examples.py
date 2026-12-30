@@ -272,6 +272,24 @@ class DocsAndExamplesTests(unittest.TestCase):
         self.assertRegex(active_block.group(1), r"z-index\s*:\s*1")
         self.assertRegex(hidden_block.group(1), r"pointer-events\s*:\s*none")
 
+    def test_portal_tabs_have_aria_controls_and_mobile_grid_constraints(self):
+        html = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+        css = (ROOT / "docs" / "assets" / "site.css").read_text(encoding="utf-8")
+        tabs = re.findall(r'<button\b[^>]*role="tab"[^>]*>', html)
+        self.assertEqual(len(tabs), 7)
+        panel_ids = set(re.findall(r'<div\b[^>]*id="([^"]+)"[^>]*role="tabpanel"', html))
+        for tag in tabs:
+            controls = re.search(r'aria-controls="([^"]+)"', tag)
+            target = re.search(r'data-panel-target="([^"]+)"', tag)
+            self.assertIsNotNone(controls, f"Missing aria-controls on {tag}")
+            self.assertIsNotNone(target, f"Missing data-panel-target on {tag}")
+            self.assertEqual(controls.group(1), target.group(1))
+            self.assertIn(controls.group(1), panel_ids)
+        for selector in (".tabpanel-stack", ".e2e-timeline"):
+            block = re.search(rf"{re.escape(selector)}\s*\{{([^}}]*)\}}", css)
+            self.assertIsNotNone(block, f"Missing CSS block for {selector}")
+            self.assertRegex(block.group(1), r"grid-template-columns\s*:\s*minmax\(0,\s*1fr\)")
+
 
 if __name__ == "__main__":
     unittest.main()
