@@ -24,6 +24,13 @@ def integer_id(value):
     return str(value)
 
 
+def _same_integer_id(raw, expected):
+    try:
+        return integer_id(raw) == expected
+    except DeliveryError:
+        return False
+
+
 def checked_provider_assignees(kind, jira_local, values):
     if not isinstance(values, (list, tuple)) or len(values) > 8:
         raise DeliveryError("Invalid assignee identifier for the selected provider.")
@@ -244,6 +251,7 @@ class IssueAPI:
                 level = self.dest.get("security_level_id")
                 if not level:
                     raise DeliveryError("Configure and approve the Jira project's restricted issue security level first.")
+                expected_level = integer_id(level)
             self.jira_origin()
             if self.confidential:
                 self.jira_visibility()
@@ -251,7 +259,7 @@ class IssueAPI:
         if self.kind == "jira" and self.confidential:
             levels = self.request("GET", self.project + "/securitylevel").get("levels")
             if not isinstance(levels, list) or not any(
-                    isinstance(item, dict) and item.get("id") == self.dest["security_level_id"] for item in levels):
+                    isinstance(item, dict) and _same_integer_id(item.get("id"), expected_level) for item in levels):
                 raise DeliveryError("Could not verify the approved Jira issue security level in the selected project.")
             if self.grouped:
                 permissions = self.request("GET", "mypermissions?projectId=" + self.project_id
@@ -328,9 +336,10 @@ class IssueAPI:
             fields = data.get("fields") or {}
             category = ((fields.get("status") or {}).get("statusCategory") or {}).get("key")
             valid = (data.get("key") == remote and category in {"new", "indeterminate", "done"}
-                     and (fields.get("project") or {}).get("id") == self.project_id)
+                     and _same_integer_id((fields.get("project") or {}).get("id"), self.project_id))
             if self.confidential:
-                valid = valid and (fields.get("security") or {}).get("id") == self.dest["security_level_id"]
+                expected_level = integer_id(self.dest["security_level_id"])
+                valid = valid and _same_integer_id((fields.get("security") or {}).get("id"), expected_level)
             body, closed = fields.get("description"), category == "done"
         elif self.kind == "gitlab":
             data = self.request("GET", path)
@@ -341,9 +350,11 @@ class IssueAPI:
             body, closed = data.get("description"), data.get("state") == "closed"
         else:
             data = self.request("GET", path)
+            repository_url = data.get("repository_url")
             valid = ("pull_request" not in data and integer_id(data.get("number")) == remote
-                     and data.get("state") in {"open", "closed"} and data.get("repository_url", "").casefold()
-                     == ("https://api.github.com/" + self.project).casefold())
+                     and data.get("state") in {"open", "closed"}
+                     and isinstance(repository_url, str)
+                     and repository_url.casefold() == ("https://api.github.com/" + self.project).casefold())
             body, closed = data.get("body"), data.get("state") == "closed"
         if not valid or marker not in lines(body):
             raise DeliveryError("Existing issue failed its scope or ownership check. No update sent.")
@@ -364,7 +375,8 @@ class IssueAPI:
         path = self.issue_path(remote)
         if self.kind == "github":
             result = self.request("GET", self.project + "/issues/comments/" + comment_id)
-            if result.get("issue_url", "").casefold() != ("https://api.github.com/" + path).casefold():
+            issue_url = result.get("issue_url")
+            if not isinstance(issue_url, str) or issue_url.casefold() != ("https://api.github.com/" + path).casefold():
                 raise DeliveryError("Comment belongs to another issue.")
         else:
             result = self.request("GET", path + ("/notes/" if self.kind == "gitlab" else "/comment/") + comment_id)
