@@ -55,7 +55,8 @@ notes = {"gh": "/comments", "glab": "/notes", "curl": "/comment"}[client]
 if path == project_path and method == "GET":
     result = {"id": "101", "key":"DEMO", "full_name":"sample-org/review",
               "path_with_namespace":"sample/tools/review", "archived":False,
-              "visibility":"private", "private":True, "has_issues":True, "issues_access_level":"enabled"}
+              "visibility":"private", "private":True, "has_issues":True, "issues_access_level":"enabled",
+              "issueTypes": [{"id": "10001", "name": "Task"}]}
     if fault == client+"-public":
         result.update(visibility="public", private=False)
 elif client == "curl" and path == project_path + "/securitylevel" and method == "GET":

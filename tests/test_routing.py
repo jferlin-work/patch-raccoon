@@ -400,3 +400,43 @@ class RoutingTests(unittest.TestCase):
         self.assertTrue(by_kind["retirement"]["id"].startswith("retire:"))
         self.assertEqual(by_kind["bundled_binary"]["owner"], "fallback")
         self.assertIn("unclassified", by_kind, "A layer without mapped base ownership is not a base rebuild")
+
+    def test_owner_and_rule_assignees_validation_and_compatibility(self):
+        from patchqueue.inputs import InputError
+        from patchqueue.routing import read_rules
+
+        self.config["owner_assignees"] = {"app-team": ["alice"], "platform": ["bob"]}
+        self.config["rules"] = [
+            rule("app_dependency", owner="app-team"),
+            rule("host_patch", owner="platform", assignees=["carol", "dave"]),
+        ]
+        self.receipt(repos={"example-web": {"Owner": "owner_code"}}, hosts={HOST_1: {"OnCall": "host_code"}})
+        result = self.preview([app(1), finding(2, HOST_1)])
+        by_kind = {row["fix_kind"]: row for row in result["items"]}
+        self.assertEqual(by_kind["app_dependency"]["route"]["assignees"], ["alice"])
+        self.assertEqual(by_kind["host_patch"]["route"]["assignees"], ["carol", "dave"])
+        self.assertEqual(len(read_rules(self.rules)), 4)
+
+        # No assignees configured keeps exact legacy 3-key route object.
+        self.config.pop("owner_assignees")
+        self.config["rules"] = [rule("host_patch", owner="platform")]
+        legacy = self.preview([finding(2, HOST_1)])
+        self.assertEqual(set(legacy["items"][0]["route"]), {"destination", "issue_type", "labels"})
+
+        # Conflicting rule assignees on the same scope hold the proposal.
+        self.config["rules"] = [
+            rule("host_patch", owner="platform", id="h1", assignees=["alice"]),
+            rule("host_patch", owner="platform", id="h2", assignees=["bob"]),
+        ]
+        held = self.preview([finding(2, HOST_1)])
+        self.assertIsNone(held["items"][0]["route"])
+        self.assertEqual(held["items"][0]["status"], "conflict")
+        self.assertIn("routing_rule_destinations_or_fields_conflict", held["items"][0]["scopes"][0]["resolution_reasons"])
+
+        # Token-like and invalid assignees are rejected before producing preview output.
+        for bad in ({"owner_assignees": {"platform": ["ghp_" + "a" * 30]}},
+                    {"owner_assignees": {"platform": []}},
+                    {"rules": [rule("host_patch", assignees=["bad assignee"])]}):
+            self.write(self.rules, {**self.config, **bad})
+            with self.assertRaises(InputError):
+                read_rules(self.rules)

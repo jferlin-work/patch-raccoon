@@ -23,8 +23,13 @@ exact patch package, fix version, scanner/package namespace, remediation surface
 type must match. Provider scope, owner, route metadata and account/region boundaries remain
 separate. Destination casing and presentation options do not produce new group IDs.
 
-Use `--routing private/routes.json` for a matching routing preview. Unmatched, ambiguous,
-conflicting or different-destination routes are held. Tags are never treated as URLs.
+Use `--routing private/routes.json` for a matching routing preview, or pass `--routing-policy private/rules.json`
+(or store `"routing_policy"` in the saved setup) to evaluate routing in one command without a separate `route` step.
+When `--queue` is omitted on a saved local-file setup, `plan` ranks the configured source directly and prints
+`Plan SHA-256: <digest>.` so it can go straight into `deliver prepare`. Add optional `owner_assignees` (mapping
+owner names to provider-specific assignee identifiers) or per-rule `assignees` (which override `owner_assignees`
+when non-empty) to your routing policy; start from a template with `patch-raccoon connect --init-routing my-rules`.
+Unmatched, ambiguous, conflicting or different-destination routes are held. Tags are never treated as URLs.
 No routing file means drafts are prepared locally for the one explicitly chosen destination.
 The existing scheduled delivery workflow uses its own plan and ignores these limits;
 do not use that workflow expecting these grouped limits to apply.

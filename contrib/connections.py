@@ -179,11 +179,12 @@ def targets(config):
 def validate(config):
     if (not isinstance(config, dict) or config.get("format") != FORMAT
             or set(config) - {"format", "source", "destination", "destinations", "workloads", "digest_map",
-                              "kev", "epss", "coverage", "base_lineage", "package_graph", "policy", "guided"}):
+                              "kev", "epss", "coverage", "base_lineage", "package_graph", "routing_policy",
+                              "policy", "guided"}):
         raise SetupError("Unknown configuration version or fields.")
     endpoint(config.get("source"), SOURCES)
     targets(config)
-    for name in ("workloads", "digest_map", "kev", "base_lineage", "package_graph"):
+    for name in ("workloads", "digest_map", "kev", "base_lineage", "package_graph", "routing_policy"):
         if name in config:
             field("file", config[name])
     if "digest_map" in config and not ({"workloads", "guided"} & config.keys()):
@@ -230,7 +231,7 @@ def configure(args):
     values = {k: getattr(args, k) for k in PROMPTS if getattr(args, k) is not None}
     if args.config is not None:
         overrides = (args.source, args.destination, args.workloads, args.digest_map, args.kev, args.epss,
-                     args.base_lineage, args.package_graph, args.sla, args.policy, args.issue_type_id)
+                     args.base_lineage, args.package_graph, args.routing_policy, args.sla, args.policy, args.issue_type_id)
         if args.target or args.coverage or values or any(v is not None for v in overrides):
             raise SetupError("Use the saved configuration on its own. To change scope, save a new configuration.")
         return load_config(args.config)
@@ -274,7 +275,7 @@ def configure(args):
         config["destinations"] = entries
     if values:
         raise SetupError("Remove scope fields that do not belong to the selected providers.")
-    for name in ("workloads", "digest_map", "kev", "epss", "package_graph", "base_lineage"):
+    for name in ("workloads", "digest_map", "kev", "epss", "package_graph", "base_lineage", "routing_policy"):
         if getattr(args, name) is not None:
             config[name] = getattr(args, name)
     if args.coverage:
@@ -329,7 +330,8 @@ def reuse_command(config, name, policy_path, command):
     elif "--target" not in argv and "issue_type_id" in config["destination"]:
         argv.extend(["--issue-type-id", config["destination"]["issue_type_id"]])
     for flag, key in (("--workloads", "workloads"), ("--digest-map", "digest_map"), ("--kev", "kev"),
-                      ("--epss", "epss"), ("--package-graph", "package_graph"), ("--base-lineage", "base_lineage")):
+                      ("--epss", "epss"), ("--package-graph", "package_graph"), ("--base-lineage", "base_lineage"),
+                      ("--routing-policy", "routing_policy")):
         if key in config:
             argv.extend([flag, config[key]])
     for path in config.get("coverage", ()):
@@ -499,6 +501,11 @@ def run_saved(argv, *, prog="python3 start.py run"):
                 render(report, "brief", out)
             with (run / "queue.json").open("w", encoding="utf-8") as out:
                 render(report, "json", out)
+            if "routing_policy" in config:
+                from patchqueue.routing import preview as routing_preview
+                routing_doc = routing_preview(report, Path(config["routing_policy"]))
+                with (run / "routing.json").open("w", encoding="utf-8") as out:
+                    json.dump(routing_doc, out, indent=2)
             if configured:
                 with (run / "draft.md").open("w", encoding="utf-8") as out:
                     ticket_draft(report, configured, out)
@@ -506,6 +513,8 @@ def run_saved(argv, *, prog="python3 start.py run"):
                 with (run / "tickets.json").open("w", encoding="utf-8") as out:
                     json.dump(plan_data, out, indent=2)
         print(f"Read {destination / 'brief.txt'}. Detailed evidence is in queue.json alongside it.")
+        if "routing_policy" in config:
+            print("Routing preview saved in routing.json.")
         if configured:
             print("Private draft and outbound plan prepared in draft.md and tickets.json.")
         if deliver:
@@ -545,6 +554,63 @@ def check_destination(dest):
     print(f"Verified: {dest['type']} issue-list GET succeeded for {dest['repo']} in this run. Read access only.")
 
 
+def discover_destination(dest):
+    from .tickets.providers.api import DeliveryError, IssueAPI
+    try:
+        info = IssueAPI(dest).discover_ids()
+    except DeliveryError as exc:
+        raise SetupError(str(exc)) from None
+    label = target_name(dest)
+    if dest["type"] == "jira":
+        types_str = ",".join(info["issue_type_ids"]) or "none"
+        levels_str = ",".join(info["security_level_ids"]) or "none"
+        print(f"Discovered {label}: project_id={info['project_id']} issue_type_ids={types_str} security_level_ids={levels_str}")
+    else:
+        print(f"Discovered {label}: project_id={info['project_id']}")
+
+
+def _starter_routing_policy(default_dest):
+    return {
+        "schema": "patch-raccoon/routing-policy/v1",
+        "default_owner": "triage",
+        "owner_assignees": {},
+        "rules": [
+            {
+                "id": "app-dependency",
+                "fix_kind": "app_dependency",
+                "owner": "app-team",
+                "labels": [],
+                "issue_type": "Task",
+                "destination": default_dest,
+            },
+            {
+                "id": "host-patch",
+                "fix_kind": "host_patch",
+                "owner": "platform",
+                "labels": [],
+                "issue_type": "Task",
+                "destination": default_dest,
+            },
+            {
+                "id": "base-image-review",
+                "fix_kind": "likely_base_image",
+                "owner": "image-team",
+                "labels": [],
+                "issue_type": "Task",
+                "destination": default_dest,
+            },
+            {
+                "id": "no-fix-mitigation",
+                "fix_kind": "no_fix",
+                "owner": "security-team",
+                "labels": [],
+                "issue_type": "Task",
+                "destination": default_dest,
+            },
+        ],
+    }
+
+
 def main(argv, *, command=("python3", "start.py")):
     parser = ScopeParser(prog=shlex.join([*command, "connect"]), description=__doc__, allow_abbrev=False)
     parser.add_argument("--source", help="file, aws or gcp")
@@ -561,6 +627,8 @@ def main(argv, *, command=("python3", "start.py")):
     parser.add_argument("--coverage", action="append", help="optional complete Inspector list-coverage JSON; repeatable")
     parser.add_argument("--package-graph", help="optional local image dependency graph receipts")
     parser.add_argument("--base-lineage", help="optional local ECR base-lineage map JSON")
+    parser.add_argument("--routing-policy", help="optional local routing policy JSON for owner/assignee mapping")
+    parser.add_argument("--init-routing", metavar="NAME", help="write a starter private/NAME.json routing policy template")
     policy = parser.add_mutually_exclusive_group()
     policy.add_argument("--sla", metavar="SEVERITY=DAYS,...", help="your first-observed age limits; omitted by default")
     policy.add_argument("--policy", metavar="FILE", help="local JSON with your SLA and optional ranking settings")
@@ -570,10 +638,44 @@ def main(argv, *, command=("python3", "start.py")):
     actions.add_argument("--save", metavar="NAME", help="create a new private/NAME.json configuration")
     actions.add_argument("--preview", metavar="NAME", help="create a new private/NAME.md ticket draft")
     actions.add_argument("--check", help="explicitly check source (local evidence) or destination (read-only GETs)")
+    actions.add_argument("--discover", action="store_true",
+                         help="query read-only numeric project, issue-type and security-level IDs")
     args, unknown = parser.parse_known_args(argv)
     try:
         if unknown:
             raise SetupError("Unrecognized connection option. Use --help. Supply scope names only.")
+        if args.init_routing is not None:
+            field("name", args.init_routing)
+            if (args.config is not None or args.check is not None or args.preview is not None
+                    or args.discover or args.routing_policy is not None):
+                raise SetupError("--init-routing cannot be combined with --config, --check, --preview, --discover or --routing-policy.")
+            if args.save is not None:
+                field("name", args.save)
+                if args.init_routing == args.save:
+                    raise SetupError("Use distinct names for --init-routing and --save.")
+                if args.source is None:
+                    raise SetupError("Supply --source when combining --init-routing with --save.")
+            if args.save is None and args.source is None:
+                if args.target and args.destination:
+                    raise SetupError("Use repeated --target scopes or the single --destination form.")
+                if args.target:
+                    default_dest = target_name(parse_target(args.target[0]))
+                elif args.destination and args.destination != "none":
+                    if args.destination not in DESTINATIONS:
+                        raise SetupError("Choose --destination github|gitlab|jira.")
+                    data = {"type": args.destination}
+                    for key in DESTINATIONS[args.destination]:
+                        val = getattr(args, key, None)
+                        if val is None:
+                            raise SetupError(f"Supply --{key} or omit --destination for a sample template.")
+                        data[key] = val
+                    default_dest = target_name(endpoint(data, DESTINATIONS))
+                else:
+                    default_dest = "github:sample-org/review"
+                routing_path = save_new(args.init_routing + ".json",
+                                        lambda out: json.dump(_starter_routing_policy(default_dest), out, indent=2))
+                print(f"Saved starter routing policy to {routing_path}.")
+                return 0
         config = configure(args)
         for name in (args.preview, args.save):
             if name is not None:
@@ -582,9 +684,32 @@ def main(argv, *, command=("python3", "start.py")):
             raise SetupError("--capture is only for an AWS source check or private preview.")
         if args.check is not None and args.check not in {"source", "destination"}:
             raise SetupError("Choose --check source or --check destination.")
+        if args.init_routing is not None:
+            if (args.save and (Path("private").exists() or Path("private").is_symlink())
+                    and (private_directory(create=False) / (args.save + ".json")).exists()):
+                raise SetupError("Saved configuration already exists. Choose an unused --save name.")
+            configured = targets(config)
+            default_dest = target_name(configured[0]) if configured else "github:sample-org/review"
+            starter = _starter_routing_policy(default_dest)
+            routing_path = save_new(args.init_routing + ".json", lambda out: json.dump(starter, out, indent=2))
+            if args.save:
+                config["routing_policy"] = routing_path.as_posix()
+                validate(config)
+            print(f"Saved starter routing policy to {routing_path}.")
         if args.save:
             path = save_new(args.save + ".json", lambda out: json.dump(config, out, indent=2))
             print(f"Saved scope configuration to {path}.")
+        if args.discover:
+            failed = False
+            if not targets(config):
+                raise SetupError("No issue destination is configured.")
+            for dest in targets(config):
+                try:
+                    discover_destination(dest)
+                except SetupError as exc:
+                    print(f"{target_name(dest)}: {exc}", file=sys.stderr)
+                    failed = True
+            return 2 if failed else 0
         if args.check == "destination":
             failed = False
             if not targets(config):

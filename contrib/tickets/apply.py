@@ -128,7 +128,7 @@ def send(db, api, item, stamp, approval):
             api.inspect(remote, item["marker"])
         outcome = "updated"
     else:
-        remote = api.create(item["title"], body, labels=item["labels"])
+        remote = api.create(item["title"], body, labels=item["labels"], assignees=item.get("assignees", ()))
         _, returned = api.inspect(remote, item["marker"])
         if receipt not in returned or (revision is not None and revision not in returned):
             raise DeliveryError("Could not verify the created issue's receipt. Reconcile first.")
@@ -202,8 +202,13 @@ def main(argv=None, *, prog="python3 -m contrib.group_ticket_apply"):
     parser.add_argument("--approval", required=True)
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--project-id")
+    parser.add_argument("--discover-project-id", action="store_true")
     parser.add_argument("--issue", action="append", default=[])
+    parser.add_argument("--all-issues", action="store_true")
     parser.add_argument("--allow-label", action="append", default=[])
+    parser.add_argument("--allow-route-labels", action="store_true")
+    parser.add_argument("--allow-assignee", action="append", default=[])
+    parser.add_argument("--allow-route-assignees", action="store_true")
     parser.add_argument("--large-group-actions", type=int)
     parser.add_argument("--large-group-findings", type=int)
     parser.add_argument("--item")
@@ -216,16 +221,65 @@ def main(argv=None, *, prog="python3 -m contrib.group_ticket_apply"):
         plan = private_read(args.plan)
         approval_file = "group-approval-" + field("name", args.approval) + ".json"
         repair = any((args.item, args.remote, args.comment))
+        prepare_only = (
+            args.all_issues
+            or args.allow_route_labels
+            or bool(args.allow_assignee)
+            or args.allow_route_assignees
+            or args.discover_project_id
+        )
         display = {key: value for key, value in (("actions", args.large_group_actions),
                    ("distinct_findings", args.large_group_findings)) if value is not None}
         if args.command == "prepare":
             if repair or args.out or args.sha256 != fingerprint(plan):
                 raise InputError("Prepare requires the exact plan SHA and explicit issue selection.")
-            approval = make_approval(plan, dest, args.project_id, args.issue, args.allow_label, display=display)
+            if args.all_issues and args.issue:
+                raise InputError("Use either --all-issues or explicit --issue values.")
+            if args.discover_project_id and args.project_id:
+                raise InputError("Use either --discover-project-id or explicit --project-id.")
+            selected_issues = (
+                [item["id"] for item in plan.get("issues", ())]
+                if args.all_issues else args.issue
+            )
+            selected_set = set(selected_issues)
+            selected_items = [item for item in plan.get("issues", ()) if item.get("id") in selected_set]
+            allowed_labels = list(args.allow_label)
+            if args.allow_route_labels:
+                for item in selected_items:
+                    if item.get("kind") != "verify_base_image" and isinstance(item.get("route"), dict):
+                        raw_labels = item["route"].get("labels", ())
+                        if isinstance(raw_labels, list):
+                            allowed_labels.extend(raw_labels)
+                allowed_labels = sorted(set(allowed_labels))
+            allowed_assignees = list(args.allow_assignee)
+            if args.allow_route_assignees:
+                for item in selected_items:
+                    if isinstance(item.get("route"), dict):
+                        raw_assignees = item["route"].get("assignees", ())
+                        if isinstance(raw_assignees, list):
+                            allowed_assignees.extend(raw_assignees)
+                allowed_assignees = sorted(set(allowed_assignees))
+            if args.discover_project_id:
+                # Validate plan, selection, labels, assignees, and Jira settings locally before any GET.
+                make_approval(
+                    plan, dest, "1", selected_issues, allowed_labels,
+                    assignees=allowed_assignees, display=display,
+                )
+                project_id = IssueAPI(dest, grouped=True).discover_ids(include_security_levels=False)["project_id"]
+            else:
+                project_id = args.project_id
+            approval = make_approval(
+                plan, dest, project_id, selected_issues, allowed_labels,
+                assignees=allowed_assignees, display=display,
+            )
             path = dump(approval_file, approval)
-            print(f"Review exact outbound fields: {path}. Approval SHA-256: {fingerprint(approval)}. No provider calls.")
+            tail = (
+                "Read-only project ID lookup performed; no issues written."
+                if args.discover_project_id else "No provider calls."
+            )
+            print(f"Review exact outbound fields: {path}. Approval SHA-256: {fingerprint(approval)}. {tail}")
             return 0
-        if (args.project_id or args.issue or args.allow_label or display or
+        if (args.project_id or args.issue or args.allow_label or prepare_only or display or
                 (repair and args.command != "reconcile") or (args.out and args.command != "receipts") or
                 (args.command == "reconcile" and not (args.item and args.remote)) or
                 (args.command == "receipts" and not args.out)):

@@ -478,3 +478,51 @@ class GroupApplyTests(unittest.TestCase):
         self.assertEqual(json.loads(applied.stdout), {"created": 1})
         self.assertEqual(json.loads(self.call("apply").stdout), {"unchanged": 1})
         self.assertEqual(len(self.posts()), 1)
+
+    def test_batch_prepare_discovers_project_approves_route_labels_and_assignees(self):
+        from contrib.tickets.preview import make_approval
+        from patchqueue.inputs import InputError
+
+        plan = self.fixture("batch", labels=True)
+        for issue in plan["issues"]:
+            issue["route"]["assignees"] = ["alice"]
+        self.write("batch.json", plan)
+        # Missing assignee approval fails closed with zero provider calls even with --discover-project-id.
+        with self.assertRaisesRegex(InputError, "assignee was not explicitly approved"):
+            make_approval(plan, DEST, "101", [plan["issues"][0]["id"]], ["review"])
+        denied = self.call("prepare", "--all-issues", "--allow-route-labels", "--discover-project-id",
+                           name="batch", expected=2)
+        self.assertIn("Grouped operation refused.", denied.stderr)
+        self.assertFalse((self.remote / "calls").exists())
+        # Conflicting flag combinations and prepare-only flags on apply fail closed.
+        self.call("prepare", "--all-issues", "--issue", plan["issues"][0]["id"],
+                  "--project-id", "101", name="batch", expected=2)
+        self.call("prepare", "--all-issues", "--project-id", "101", "--discover-project-id",
+                  name="batch", expected=2)
+        # Full streamlined prepare -> apply sends labels and assignees.
+        prep = self.call("prepare", "--all-issues", "--allow-route-labels", "--allow-route-assignees",
+                         "--discover-project-id", name="batch")
+        self.assertIn("Read-only project ID lookup performed; no issues written.", prep.stdout)
+        self.assertFalse(self.posts())
+        for bad_flag in (["--all-issues"], ["--allow-route-labels"], ["--allow-assignee", "alice"],
+                         ["--allow-route-assignees"], ["--discover-project-id"]):
+            self.call("apply", *bad_flag, name="batch", expected=2)
+        self.assertEqual(json.loads(self.call("apply", name="batch").stdout), {"created": 1})
+        self.assertEqual(self.posts()[0][3]["labels"], ["review"])
+        self.assertEqual(self.posts()[0][3]["assignees"], ["alice"])
+
+        # Token-like assignee rejected during prepare with zero provider calls.
+        bad = self.fixture("bad-assignee")
+        bad["issues"][0]["route"]["assignees"] = ["ghp_" + "a" * 30]
+        self.write("bad-assignee.json", bad)
+        calls_before = (self.remote / "calls").read_text()
+        self.call("prepare", "--all-issues", "--allow-route-assignees", "--discover-project-id",
+                  name="bad-assignee", expected=2)
+        self.assertEqual((self.remote / "calls").read_text(), calls_before)
+
+        # Direct API call rejects string coercion and falsy non-list assignee values.
+        from contrib.tickets.providers.api import DeliveryError, IssueAPI
+        api = IssueAPI(DEST, grouped=True)
+        for bad_value in ("alice", None, 0, False, {}):
+            with self.assertRaises(DeliveryError):
+                api.create("Title", "Body", assignees=bad_value)

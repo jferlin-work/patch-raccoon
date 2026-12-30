@@ -337,3 +337,78 @@ class PlannerTests(unittest.TestCase):
         self.assertNotIn(ACCOUNT, diagnostic.stdout)
         self.assertEqual(json.loads((private / "ticket-review-diagnostic.json").read_text())["schema"],
                          DIAGNOSTIC_REVIEW)
+
+    def test_one_command_plan_with_routing_policy_and_assignee_identity(self):
+        private = self.root / "private"
+        private.mkdir(mode=0o700)
+        self.save("source.json", {"findings": [finding(1, HOST_1), finding(2, HOST_2)]})
+        policy = self.save(private / "rules.json", {
+            "schema": "patch-raccoon/routing-policy/v1",
+            "default_owner": "triage",
+            "owner_assignees": {"platform": ["alice"]},
+            "rules": [{"id": "host", "fix_kind": "host_patch", "owner": "platform",
+                       "labels": ["review"], "issue_type": "Task", "destination": "github:sample-org/review"}],
+        })
+        self.save(private / "team.json", {
+            "format": SETUP_FORMAT, "destinations": [DEST],
+            "source": {"type": "file", "file": "source.json"},
+            "routing_policy": str(policy),
+        })
+        env = {"PATH": "", "HOME": str(self.root), "PYTHONPATH": str(ROOT)}
+        res = subprocess.run(
+            [sys.executable, "-S", "-m", "contrib.ticket_plan", "team",
+             "--only", "github:sample-org/review", "--out", "direct"],
+            cwd=self.root, env=env, text=True, capture_output=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        plan = json.loads((private / "ticket-review-direct.json").read_text())
+        self.assertIn(f"Plan SHA-256: {fingerprint(plan)}.", res.stdout)
+        self.assertEqual(plan["issues"][0]["route"]["assignees"], ["alice"])
+
+        bad = subprocess.run(
+            [sys.executable, "-S", "-m", "contrib.ticket_plan", "team",
+             "--only", "github:sample-org/review", "--queue", "source.json",
+             "--capture", "unused", "--out", "bad"],
+            cwd=self.root, env=env, text=True, capture_output=True,
+        )
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("Use either --queue or --capture", bad.stderr)
+
+        bad_src = subprocess.run(
+            [sys.executable, "-S", "-m", "contrib.ticket_plan", "team",
+             "--only", "github:sample-org/review", "--capture", "unused", "--out", "bad-src"],
+            cwd=self.root, env=env, text=True, capture_output=True,
+        )
+        self.assertEqual(bad_src.returncode, 2)
+        self.assertIn("--capture requires an AWS source", bad_src.stderr)
+
+        report = self.queue([finding(1, HOST_1)])
+        action, = report["queue"]
+        legacy = route(report, action["id"], [(action["evidence"][0]["asset"], None)])
+        alice = route(report, action["id"], [(action["evidence"][0]["asset"], None)])
+        bob = route(report, action["id"], [(action["evidence"][0]["asset"], None)])
+        pair_ab = route(report, action["id"], [(action["evidence"][0]["asset"], None)])
+        pair_ba = route(report, action["id"], [(action["evidence"][0]["asset"], None)])
+        alice["items"][0]["route"]["assignees"] = ["alice"]
+        alice["items"][0]["scopes"][0]["route"]["assignees"] = ["alice"]
+        bob["items"][0]["route"]["assignees"] = ["bob"]
+        bob["items"][0]["scopes"][0]["route"]["assignees"] = ["bob"]
+        pair_ab["items"][0]["route"]["assignees"] = ["alice", "bob"]
+        pair_ab["items"][0]["scopes"][0]["route"]["assignees"] = ["alice", "bob"]
+        pair_ba["items"][0]["route"]["assignees"] = ["bob", "alice"]
+        pair_ba["items"][0]["scopes"][0]["route"]["assignees"] = ["bob", "alice"]
+        id_legacy = build_plan(report, DEST, routing=legacy)["issues"][0]["id"]
+        id_alice = build_plan(report, DEST, routing=alice)["issues"][0]["id"]
+        id_bob = build_plan(report, DEST, routing=bob)["issues"][0]["id"]
+        self.assertEqual(len({id_legacy, id_alice, id_bob}), 3)
+        self.assertEqual(
+            build_plan(report, DEST, routing=pair_ab)["issues"][0]["id"],
+            build_plan(report, DEST, routing=pair_ba)["issues"][0]["id"],
+        )
+        for bad_assn in ("alice", ["atatt3_secret"], ["alice", "alice"]):
+            tampered = route(report, action["id"], [(action["evidence"][0]["asset"], None)])
+            tampered["items"][0]["route"]["assignees"] = bad_assn
+            tampered["items"][0]["scopes"][0]["route"]["assignees"] = bad_assn
+            held = build_plan(report, DEST, routing=tampered)
+            self.assertEqual(held["issues"], [])
+            self.assertEqual(held["held_actions"][action["id"]], "invalid_route_fields")

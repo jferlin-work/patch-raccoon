@@ -9,7 +9,7 @@ from .lifecycle import REVIEW, fingerprint
 from .observations import STEPS
 from .plan import REVIEWED_OWNER_SOURCES, known
 from .privacy import OPAQUE_PROVIDERS, label, opaque_title, ticket_detail_lines
-from .providers.api import integer_id
+from .providers.api import DeliveryError, checked_provider_assignees, integer_id
 
 APPROVAL = "patch-raccoon/group-ticket-approval/v1"
 ID = re.compile("[0-9a-f]{20}")
@@ -26,6 +26,18 @@ def checked_labels(values):
             any(not label(item, LABEL) for item in values) or len(set(values)) != len(values)):
         raise InputError("Invalid or duplicate approved labels.")
     return sorted(values)
+
+
+def checked_assignees(dest, values):
+    if not isinstance(values, list) or len(values) > MAX_WRITES or len(set(values)) != len(values):
+        raise InputError("Invalid or duplicate approved assignees.")
+    if not values:
+        return []
+    jira_local = dest["type"] == "jira" and dest.get("edition") == "self-managed"
+    try:
+        return sorted({checked_provider_assignees(dest["type"], jira_local, [item])[0] for item in values})
+    except DeliveryError as exc:
+        raise InputError(str(exc)) from None
 
 
 def group_display_settings(dest, value):
@@ -68,7 +80,7 @@ def group_summary_lines(dest, issue, actions, *, legacy=False, display=None):
     return lines
 
 
-def draft(dest, issue, approved_labels, as_of, *, legacy=False, display=None):
+def draft(dest, issue, approved_labels, as_of, *, approved_assignees=(), legacy=False, display=None):
     kind = issue["kind"]
     if kind not in KINDS or issue["priority"] not in TIERS:
         raise InputError("Unknown issue kind or priority.")
@@ -99,7 +111,7 @@ def draft(dest, issue, approved_labels, as_of, *, legacy=False, display=None):
     route = issue["route"]
     if not route or not known(issue["owner"]) or issue.get("owner_source") not in REVIEWED_OWNER_SOURCES:
         raise SetupError("Grouped writes require a resolved, non-default owner and exact routing rule.")
-    if (set(route) != {"destination", "labels", "issue_type"} or route["destination"] not in {
+    if (set(route) - {"assignees"} != {"destination", "labels", "issue_type"} or route["destination"] not in {
             target_name(dest), target_spec(dest), target_spec(dest).partition(";")[0]}):
         raise InputError("Issue route does not match the approved destination.")
     requested_labels = checked_labels(route["labels"])
@@ -107,6 +119,13 @@ def draft(dest, issue, approved_labels, as_of, *, legacy=False, display=None):
         requested_labels = []  # Verification never emits labels that could trigger remediation automation.
     if set(requested_labels) - set(approved_labels):
         raise InputError("Required route label was not explicitly approved.")
+    jira_local = dest["type"] == "jira" and dest.get("edition") == "self-managed"
+    try:
+        requested_assignees = checked_provider_assignees(dest["type"], jira_local, route.get("assignees", []))
+    except DeliveryError as exc:
+        raise InputError(str(exc)) from None
+    if set(requested_assignees) - set(approved_assignees):
+        raise InputError("Required route assignee was not explicitly approved.")
     key = issue["id"]
     marker = "Patch Raccoon reference: group-" + key
     body = [marker, f"Priority: {issue['priority']}"]
@@ -151,16 +170,22 @@ def draft(dest, issue, approved_labels, as_of, *, legacy=False, display=None):
         if detail:
             body.extend(group_summary_lines(dest, issue, actions, legacy=legacy, display=display))
     body.append("Use the group reference to find the detailed evidence in the approved private plan.")
-    version = fingerprint([body, requested_labels, sorted(ids), issue["finding_refs"]])
+    version_parts = [body, requested_labels, sorted(ids), issue["finding_refs"]]
+    if requested_assignees:
+        version_parts.append(requested_assignees)
+    version = fingerprint(version_parts)
     intent = {"verify_base_image": True} if verify_base else {}
+    assignee_meta = {"assignees": requested_assignees} if requested_assignees else {}
     if dest["type"] in OPAQUE_PROVIDERS:
         if requested_labels:
             raise SetupError("GitLab and Jira group writes do not send labels. Remove route labels to use opaque delivery.")
         ref = fingerprint(["group", key])[:24]
         return {"id": key, "marker": "Patch Raccoon reference: " + ref, "title": opaque_title(ref),
-                "version": version, "labels": [], "action_ids": ids, "body": "Patch Raccoon reference: " + ref, **intent}
+                "version": version, "labels": [], "action_ids": ids, "body": "Patch Raccoon reference: " + ref,
+                **assignee_meta, **intent}
     return {"id": key, "marker": marker, "title": f"{KINDS[kind]} · group-{key}", "version": version,
-            "labels": requested_labels, "action_ids": ids, "body": "\n".join([*body, "Observation: " + version]), **intent}
+            "labels": requested_labels, "action_ids": ids, "body": "\n".join([*body, "Observation: " + version]),
+            **assignee_meta, **intent}
 
 
 def require_urgent_coverage(plan):
@@ -170,7 +195,7 @@ def require_urgent_coverage(plan):
         raise InputError("Regenerate the ticket plan to verify urgent coverage before approving or applying.")
 
 
-def make_approval(plan, dest, project, selected, labels, *, legacy=False, recovery=False, display=None):
+def make_approval(plan, dest, project, selected, labels, *, assignees=(), legacy=False, recovery=False, display=None):
     display = group_display_settings(dest, {} if display is None else display)
     if dest["type"] not in {"github", *OPAQUE_PROVIDERS} or dest.get("visibility", "confidential") != "confidential":
         raise SetupError("Grouped writes require a confidential issue destination.")
@@ -195,13 +220,17 @@ def make_approval(plan, dest, project, selected, labels, *, legacy=False, recove
             or not set(selected) <= index.keys()):
         raise InputError("Select one to 50 issues within the plan cap.")
     labels = checked_labels(labels)
+    approved_assignees = checked_assignees(dest, list(assignees))
     stamp = time(plan["as_of"], "as_of")
-    writes = [draft(dest, item, labels, stamp, legacy=legacy, display=display) for key, item in index.items() if key in selected]
+    writes = [draft(dest, item, labels, stamp, approved_assignees=approved_assignees, legacy=legacy, display=display)
+              for key, item in index.items() if key in selected]
     membership = [x for item in writes for x in item["action_ids"]]
     if len(membership) != len(set(membership)):
         raise InputError("Selected drafts contain overlapping actions.")
     result = {"schema": APPROVAL, "plan_sha256": fingerprint(plan), "destination": dest,
               "project_id": integer_id(project), "issue_ids": selected, "approved_labels": labels, "writes": writes}
+    if approved_assignees:
+        result["approved_assignees"] = approved_assignees
     if display:
         result["group_display"] = display
     return result
@@ -213,10 +242,11 @@ def verify_approval(plan, dest, approved, sha256, command):
     inputs = (plan, dest, approved["project_id"], approved["issue_ids"], approved["approved_labels"])
     recovery = command in {"reconcile", "receipts"}
     display = approved.get("group_display", {})
-    if approved == make_approval(*inputs, recovery=recovery, display=display):
+    assignees = approved.get("approved_assignees", ())
+    if approved == make_approval(*inputs, assignees=assignees, recovery=recovery, display=display):
         return
     # Read-only recovery may verify an already approved old body. Apply never
     # changes the user's approved payload, retries it, or skips pending state.
-    if recovery and not display and approved == make_approval(*inputs, legacy=True, recovery=True):
+    if recovery and not display and not assignees and approved == make_approval(*inputs, legacy=True, recovery=True):
         return
     raise InputError("Approval does not match the current payload. Re-prepare and review before applying.")
