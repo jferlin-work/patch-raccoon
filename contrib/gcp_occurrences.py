@@ -312,7 +312,8 @@ def convert(document, image):
         for issue in packages:
             name = string(issue.get("affectedPackage"), "package.affectedPackage")
             installed = version(issue.get("affectedVersion"))
-            manager = optional_string(issue.get("packageType"), "package.packageType")
+            raw_manager = issue.get("packageType")
+            manager = optional_string(None if raw_manager == "" else raw_manager, "package.packageType")
             patch = patch_evidence(issue, name, occurrence_available)
             locations = list(rows(issue.get("fileLocation", []), "package.fileLocation"))
             by_path = {}

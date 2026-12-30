@@ -282,8 +282,19 @@ def record_observations(
         raise InputError("observation history path and parent directory must not be symbolic links")
     if not target.parent.is_dir():
         raise InputError(f"observation history directory does not exist: {target.parent}")
+    try:
+        target_info = os.lstat(target)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        raise InputError(f"{target}: {exc}") from exc
+    else:
+        if stat.S_ISLNK(target_info.st_mode):
+            raise InputError("observation history path and parent directory must not be symbolic links")
+        _require_owner_only(target_info, target)
 
     resolved_inputs = _normalize_inputs(findings, target)
+    records, _, _ = read_records(resolved_inputs, now, max_runtime_age_hours)
     with _history_lock(target):
         try:
             existing, raw_entries = ObservationHistory._load_document(target, validated_scope)
@@ -294,8 +305,6 @@ def record_observations(
             raw_entries = {}
         if existing.last_recorded_at is not None and now < existing.last_recorded_at:
             raise InputError("recorded_at precedes the observation history's last_recorded_at; backdating is refused")
-
-        records, _, _ = read_records(resolved_inputs, now, max_runtime_age_hours)
         existing_keys = set(raw_entries)
         seen_keys: set[str] = set()
         eligible_refs: set[str] = set()

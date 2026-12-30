@@ -351,3 +351,64 @@ class ObservationHistoryTests(unittest.TestCase):
         self.assertEqual(cli_bad.returncode, 2)
         self.assertNotIn("\x1b", cli_bad.stderr)
         self.assertIn("\\u001b", cli_bad.stderr)
+
+    def test_invalid_target_or_input_leaves_no_lock_file(self):
+        valid = self.write("valid-trivy.json", trivy_doc(IMG_A, [tv("CVE-2099-0001")]))
+
+        # Existing directory target must fail without leaving a lock file.
+        dir_target = self.root / "history-dir"
+        dir_target.mkdir()
+        with self.assertRaisesRegex(InputError, "regular file"):
+            record_observations([valid], history_path=dir_target, scope=self.scope, recorded_at=self.t1)
+        self.assertFalse((self.root / f".{dir_target.name}.lock").exists())
+
+        # Existing FIFO target (POSIX) must fail without blocking or leaving a lock file.
+        if hasattr(os, "mkfifo"):
+            fifo_target = self.root / "history-fifo"
+            os.mkfifo(fifo_target)
+            with self.assertRaisesRegex(InputError, "regular file"):
+                record_observations([valid], history_path=fifo_target, scope=self.scope, recorded_at=self.t1)
+            self.assertFalse((self.root / f".{fifo_target.name}.lock").exists())
+
+        # Symlink target must fail without leaving a lock file.
+        link_target = self.root / "history-link.json"
+        link_target.symlink_to(self.root / "nonexistent-real.json")
+        with self.assertRaisesRegex(InputError, "symbolic link"):
+            record_observations([valid], history_path=link_target, scope=self.scope, recorded_at=self.t1)
+        self.assertFalse((self.root / f".{link_target.name}.lock").exists())
+
+        # Existing regular file with loose permissions (0o644) must fail before creating a lock file.
+        if os.name == "posix":
+            bad_mode_target = self.root / "history-bad-mode.json"
+            bad_mode_target.write_text("{}", encoding="utf-8")
+            os.chmod(bad_mode_target, 0o644)
+            with self.assertRaisesRegex(InputError, "owner-only"):
+                record_observations([valid], history_path=bad_mode_target, scope=self.scope, recorded_at=self.t1)
+            self.assertFalse((self.root / f".{bad_mode_target.name}.lock").exists())
+
+        # Missing input and malformed input must fail before creating a lock file.
+        missing_input = self.root / "does-not-exist.json"
+        missing_hist = self.root / "missing-input-history.json"
+        with self.assertRaises(InputError):
+            record_observations([missing_input], history_path=missing_hist, scope=self.scope, recorded_at=self.t1)
+        self.assertFalse(missing_hist.exists())
+        self.assertFalse((self.root / f".{missing_hist.name}.lock").exists())
+
+        bad_input = self.root / "malformed.json"
+        bad_input.write_text("{not-json", encoding="utf-8")
+        bad_hist = self.root / "bad-input-history.json"
+        with self.assertRaises(InputError):
+            record_observations([bad_input], history_path=bad_hist, scope=self.scope, recorded_at=self.t1)
+        self.assertFalse(bad_hist.exists())
+        self.assertFalse((self.root / f".{bad_hist.name}.lock").exists())
+
+        # Observe CLI path also leaves no lock file on invalid inputs.
+        cli_hist = self.root / "cli-invalid-history.json"
+        cli_res = subprocess.run(
+            [sys.executable, "-S", "-m", "contrib.cli", "observe",
+             "--findings", str(missing_input), "--history", str(cli_hist),
+             "--scope", self.scope, "--as-of", self.t1.isoformat()],
+            cwd=ROOT, capture_output=True, text=True,
+        )
+        self.assertEqual(cli_res.returncode, 2)
+        self.assertFalse((self.root / f".{cli_hist.name}.lock").exists())
