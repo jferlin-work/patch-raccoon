@@ -89,6 +89,10 @@ def rank_parser(prog, routing):
     parser.add_argument("--as-of", help="ISO timestamp with offset (default: current time in UTC)")
     parser.add_argument("--sla", metavar="SEVERITY=DAYS,...",
                         help="report findings past elapsed-day limits, e.g. critical=15,high=30")
+    parser.add_argument("--observation-history", type=Path,
+                        help="private local observation history JSON (read-only during rank)")
+    parser.add_argument("--observation-scope",
+                        help="expected scope label pinned in --observation-history")
     parser.add_argument("--max-finding-age-hours", type=positive_int,
                         help="warn on old Inspector updates or old capture timestamps")
     parser.add_argument("--max-context-age-hours", type=positive_int, default=48)
@@ -141,6 +145,8 @@ def validate_options(parser, args):
         (args.format in {"brief", "markdown", "csv", "csv-detail", "summary-csv"} and not args.demo and not args.output,
          f"private {args.format} output requires --output PATH"),
         (args.digest_map and not args.workloads, "--digest-map requires --workloads"),
+        ((args.observation_history is None) != (args.observation_scope is None),
+         "--observation-history and --observation-scope must be used together"),
         (args.suppression_review and (args.demo or not args.output or args.format not in (None, "json", "brief", "text")),
          "--suppression-review requires explicit findings and a private --output with json, brief or text"),
         (args.retirement_scope and (args.demo or not args.workloads),
@@ -152,7 +158,8 @@ def validate_options(parser, args):
          "--ecr-image-evidence requires explicit findings and private --output PATH "
          "with json, brief, text, markdown, csv or routing-json"),
         (args.demo and any((args.workloads, args.kev, args.epss, args.coverage, args.as_of,
-                            args.base_lineage, args.package_graph)),
+                            args.base_lineage, args.package_graph, args.observation_history,
+                            args.observation_scope)),
          "--demo uses fixed synthetic inputs; do not mix it with external files or --as-of"),
     )
     for invalid, message in checks:
@@ -178,7 +185,7 @@ def check_output_path(args):
     """Do not let an atomic replacement consume any of its own evidence."""
     inputs = [*(args.findings or []), *args.coverage, args.workloads, args.kev, args.epss,
               args.digest_map, args.base_lineage, args.package_graph, args.previous, args.retirement_scope,
-              args.ecr_image_evidence, args.suppression_review, args.routing_policy]
+              args.ecr_image_evidence, args.suppression_review, args.routing_policy, args.observation_history]
     if args.resource_tags_dir:
         inputs.extend(args.resource_tags_dir / name for name in ("manifest.json", "resources.json"))
     if args.package_graph and args.output and args.output.resolve().is_relative_to(
@@ -201,6 +208,7 @@ def build_report(args):
         ecr_image_evidence=args.ecr_image_evidence,
         retirement_scope=args.retirement_scope, package_graph=args.package_graph,
         suppression_review=args.suppression_review,
+        observation_history=args.observation_history, observation_scope=args.observation_scope,
         previous=args.previous, expected_finding_drop=args.expected_finding_drop,
         base_lineage=args.base_lineage, digest_map=args.digest_map,
         coverage=args.coverage, max_finding_age_hours=args.max_finding_age_hours,

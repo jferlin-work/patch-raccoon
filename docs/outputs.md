@@ -138,6 +138,8 @@ The private `p2_review_reasons` object counts distinct P2 actions for each reaso
 
 Use `--sla critical=15,high=30` for your own limits. `age_days` counts completed 24-hour periods from UTC `first_observed_at` to `--as-of`, but overdue starts immediately **after** the exact deadline. A missing or future observation means unknown age. `sla_overdue` is null without a configured severity or known age. No SLA is assumed.
 
+When `--observation-history` and `--observation-scope` are supplied, `first_observed_at` remains strictly scanner-reported (`null` for Trivy and raw GCP). Evidence rows add `local_first_observed_at` and `age_source` (`"scanner"`, `"local_history"`, or `null`), and `finding_age.by_source` separates `scanner` and `local_history` counts and SLA denominators. `brief`, `markdown`, and `text` label local observation history distinctly so it is never mistaken for scanner `firstObservedAt`, and `sources.observation_history` records the ledger schema, scope, capture count, and `last_recorded_at`. `metrics-jsonl` is unchanged.
+
 Use `finding_age.sla` for distinct applicable, unknown-age and overdue totals. Per action, `oldest_age_days` uses known ages; `overdue_findings` and `sla_unknown_age_findings` count references once per action, can overlap across actions and are null without a policy. Brief flags unknown ages; brief and Markdown show overdue counts. SLA changes neither priority nor IDs.
 
 ## Package evidence
