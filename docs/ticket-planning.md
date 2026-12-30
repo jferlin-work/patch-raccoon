@@ -25,7 +25,7 @@ separate. Destination casing and presentation options do not produce new group I
 
 Use `--routing private/routes.json` for a matching routing preview, or pass `--routing-policy private/rules.json`
 (or store `"routing_policy"` in the saved setup) to evaluate routing in one command without a separate `route` step.
-When `--queue` is omitted on a saved local-file setup, `plan` ranks the configured source directly and prints
+When `--queue` is omitted on a saved local-file setup (or on an AWS setup with `--capture DIR`), `plan` ranks the configured source directly and prints
 `Plan SHA-256: <digest>.` so it can go straight into `deliver prepare`. Add optional `owner_assignees` (mapping
 owner names to provider-specific assignee identifiers) or per-rule `assignees` (which override `owner_assignees`
 when non-empty) to your routing policy; start from a template with `patch-raccoon connect --init-routing my-rules`.

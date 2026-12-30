@@ -290,6 +290,98 @@ class DocsAndExamplesTests(unittest.TestCase):
             self.assertIsNotNone(block, f"Missing CSS block for {selector}")
             self.assertRegex(block.group(1), r"grid-template-columns\s*:\s*minmax\(0,\s*1fr\)")
 
+    def test_all_cli_commands_and_streamlined_portal_setup_stay_in_sync(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        index_html = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+        site_js = (ROOT / "docs" / "assets" / "site.js").read_text(encoding="utf-8")
+
+        from contrib import cli as cli_mod
+        from patchqueue.inputs import canonical_sha256
+
+        readme_block = re.search(r"## CLI at a glance\s+```text\s*(.*?)```", readme, flags=re.S)
+        self.assertIsNotNone(readme_block, "Missing 'CLI at a glance' code block in README.md")
+        cli_glance = "\n".join(line.split("#", 1)[0] for line in readme_block.group(1).splitlines())
+
+        top_commands = tuple(dict.fromkeys([
+            "demo", "local", "rank", "connect", "run", "observe", "route", "aws",
+            *cli_mod.COMMANDS.keys(),
+            *cli_mod.GROUPS.keys(),
+        ]))
+        for cmd in top_commands:
+            with self.subTest(command=cmd):
+                self.assertIn(cmd, cli_mod.HELP)
+                self.assertRegex(cli_glance, rf"\b{re.escape(cmd)}\b")
+                self.assertRegex(index_html, rf'class="cli-cmd-name">patch-raccoon\s+(?:[^<]*\b)?{re.escape(cmd)}\b')
+
+        cli_cards = re.findall(r'<article\b[^>]*class="cli-card"[^>]*>', index_html)
+        expected_cards = (
+            len(top_commands)
+            + 1  # --version
+            - 1  # aws / collect [tags] share one card
+            - len(cli_mod.GROUPS)
+            + sum(len(v) if name == "convert" else 1 for name, v in cli_mod.GROUPS.items())
+        )
+        self.assertEqual(len(cli_cards), expected_cards)
+        self.assertIn(f"{expected_cards} of {expected_cards} commands", index_html)
+        self.assertIn(f"{expected_cards} Commands · 10 Formats", index_html)
+        self.assertIn(f"{expected_cards} CLI subcommands", site_js)
+
+        self.assertIn("--observation-history FILE --observation-scope SCOPE", site_js)
+        self.assertIn('const prepareFlags = dst === "github"', site_js)
+        self.assertEqual(site_js.count("--allow-route-labels"), 2)  # github branch + DOC_GUIDES note
+        for token in (
+            "--init-routing team-pilot-routing",
+            "--discover",
+            "--all-issues",
+            "--allow-route-labels",
+            "--allow-route-assignees",
+            "--discover-project-id",
+            "PATCH_RACCOON_GITLAB_TOKEN_DIR/gitlab.com.token",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, site_js)
+
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            previous_cwd = Path.cwd()
+            os.chdir(work)
+            try:
+                connect_out = io.StringIO()
+                with redirect_stdout(connect_out):
+                    rc = cli_main([
+                        "connect", "--source", "file", "--file", str(EXAMPLES / "portable.json"),
+                        "--workloads", str(EXAMPLES / "workloads.json"),
+                        "--init-routing", "team-pilot-routing",
+                        "--target", "github:sample-org/security-review",
+                        "--save", "team-pilot",
+                    ])
+                self.assertEqual(rc, 0)
+                policy_path = work / "private" / "team-pilot-routing.json"
+                policy = json.loads(policy_path.read_text(encoding="utf-8"))
+                for rule in policy["rules"]:
+                    rule["owner"] = "shop"
+                policy_path.write_text(json.dumps(policy, indent=2), encoding="utf-8")
+
+                plan_out = io.StringIO()
+                with redirect_stdout(plan_out):
+                    rc = cli_main([
+                        "plan", "team-pilot",
+                        "--only", "github:sample-org/security-review",
+                        "--minimum-priority", "P2",
+                        "--cap", "10",
+                        "--out", "weekly-review",
+                    ])
+                self.assertEqual(rc, 0)
+                plan_path = work / "private" / "ticket-review-weekly-review.json"
+                self.assertTrue(plan_path.is_file())
+                plan_doc = json.loads(plan_path.read_text(encoding="utf-8"))
+                expected_sha = canonical_sha256(plan_doc)
+                self.assertIn(f"Plan SHA-256: {expected_sha}.", plan_out.getvalue())
+                self.assertEqual(plan_doc["destination"]["repo"], "sample-org/security-review")
+                self.assertTrue(plan_doc["issues"] or plan_doc["held_actions"])
+            finally:
+                os.chdir(previous_cwd)
+
 
 if __name__ == "__main__":
     unittest.main()
