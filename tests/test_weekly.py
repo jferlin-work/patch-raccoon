@@ -558,3 +558,94 @@ class WeeklyTests(unittest.TestCase):
         with patch.object(Path, "is_symlink", side_effect=PermissionError("EACCES")):
             self.assertEqual(self.check(3)["check"], "invalid")
             self.assertEqual(self.cli("run", "--capture", cap, rc=2)["failure"], "storage")
+
+    def test_checksum_regular_file_and_boundary_guards(self):
+        # Empty and multi-chunk regular files match sha256(bytes).
+        empty = self.root / "empty.bin"
+        empty.write_bytes(b"")
+        self.assertEqual(weekly.checksum(empty), sha256(b"").hexdigest())
+
+        data = b"synthetic-payload"
+        regular = self.root / "regular.bin"
+        regular.write_bytes(data)
+        with patch.object(weekly, "_CHECKSUM_CHUNK_BYTES", 5):
+            self.assertEqual(weekly.checksum(regular), sha256(data).hexdigest())
+
+        # Directory and missing path are rejected cleanly.
+        for bad in (self.root / "missing.bin", self.root):
+            with self.subTest(bad=bad.name), self.assertRaises(ValueError):
+                weekly.checksum(bad)
+
+        # Size boundary: exact limit succeeds, limit + 1 fails without huge disk writes.
+        with patch.object(weekly, "MAX_JSON_BYTES", len(data)):
+            self.assertEqual(weekly.checksum(regular), sha256(data).hexdigest())
+        with patch.object(weekly, "MAX_JSON_BYTES", len(data) - 1):
+            with self.assertRaises(ValueError):
+                weekly.checksum(regular)
+
+        # Growing file: fstat reports size within cap, chunked read enforces cap.
+        real_fstat = os.fstat
+
+        def _shrunk_fstat(fd):
+            st = real_fstat(fd)
+            return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink,
+                                   st.st_uid, st.st_gid, 4, st.st_atime, st.st_mtime, st.st_ctime))
+
+        with patch.object(weekly, "MAX_JSON_BYTES", len(data) - 1), \
+                patch.object(weekly, "_CHECKSUM_CHUNK_BYTES", 5), \
+                patch("contrib.weekly.os.fstat", side_effect=_shrunk_fstat):
+            with self.assertRaises(ValueError):
+                weekly.checksum(regular)
+
+        if os.name == "posix":
+            seen_flags = []
+            real_open = os.open
+
+            def _spy_open(path, flags, *args, **kwargs):
+                seen_flags.append(flags)
+                return real_open(path, flags, *args, **kwargs)
+
+            with patch("contrib.weekly.os.open", side_effect=_spy_open):
+                self.assertEqual(weekly.checksum(regular), sha256(data).hexdigest())
+            self.assertEqual(len(seen_flags), 1)
+            self.assertTrue(seen_flags[0] & os.O_NOFOLLOW)
+            self.assertTrue(seen_flags[0] & os.O_NONBLOCK)
+            self.assertEqual(seen_flags[0] & os.O_ACCMODE, os.O_RDONLY)
+
+            # Live and dangling symlinks are rejected before os.open (including O_NOFOLLOW=0).
+            sym = self.root / "regular.link"
+            sym.symlink_to(regular)
+            dangling = self.root / "dangling-checksum.link"
+            dangling.symlink_to(self.root / "absent-target.bin")
+
+            def _forbid_open(path, flags, *args, **kwargs):
+                if Path(path) in (sym, dangling):
+                    raise AssertionError("os.open must not run on symlink")
+                return real_open(path, flags, *args, **kwargs)
+
+            for link in (sym, dangling):
+                for nofollow_zero in (False, True):
+                    with self.subTest(link=link.name, nofollow_zero=nofollow_zero):
+                        with patch("contrib.weekly.os.open", side_effect=_forbid_open):
+                            if nofollow_zero:
+                                with patch.object(os, "O_NOFOLLOW", 0), self.assertRaises(ValueError):
+                                    weekly.checksum(link)
+                            else:
+                                with self.assertRaises(ValueError):
+                                    weekly.checksum(link)
+
+            # Simulated symlink TOCTOU race hits O_NOFOLLOW (ELOOP) -> ValueError.
+            with patch.object(Path, "is_symlink", return_value=False), \
+                    patch.object(Path, "is_file", return_value=True):
+                with self.assertRaises(ValueError):
+                    weekly.checksum(sym)
+
+            if hasattr(os, "mkfifo"):
+                fifo = self.root / "checksum.fifo"
+                os.mkfifo(fifo, 0o600)
+                with self.assertRaises(ValueError):
+                    weekly.checksum(fifo)
+                # Simulated FIFO TOCTOU race must not block thanks to O_NONBLOCK + fstat S_ISREG.
+                with patch.object(Path, "is_file", return_value=True):
+                    with self.assertRaises(ValueError):
+                        weekly.checksum(fifo)

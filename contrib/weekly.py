@@ -2,7 +2,8 @@
 
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
-from hashlib import file_digest, sha256
+import errno
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -113,11 +114,45 @@ def fingerprint(config):
     return sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 
+_CHECKSUM_CHUNK_BYTES = 1024 * 1024
+
+
 def checksum(path):
     if path.is_symlink() or not path.is_file():
         raise ValueError
-    with path.open("rb") as stream:
-        return file_digest(stream, "sha256").hexdigest()
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        eloop = getattr(errno, "ELOOP", None)
+        if eloop is not None and exc.errno == eloop:
+            raise ValueError from exc
+        raise
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_JSON_BYTES:
+            raise ValueError
+        stream = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with stream:
+        digest = sha256()
+        remaining = MAX_JSON_BYTES + 1
+        while True:
+            chunk = stream.read(min(_CHECKSUM_CHUNK_BYTES, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            if remaining == 0:
+                raise ValueError
+            digest.update(chunk)
+        return digest.hexdigest()
 
 
 def verify_output(receipt):

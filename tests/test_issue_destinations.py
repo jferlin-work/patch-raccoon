@@ -235,3 +235,115 @@ class IssueDestinationTests(unittest.TestCase):
             api.preflight()
             self.assertEqual(api.create(title, body), "2")
             self.assertIs(send.call_args_list[1].args[3]["confidential"], False)
+
+    def test_jira_integer_ids_accepted_and_invalid_ids_rejected(self):
+        dest = parse_target("jira-server:jira.tools.example/SEC/10001;security_level_id=10021")
+        api = IssueAPI(dest)
+        title, body, marker = self.opaque(api)
+        origin = {"deploymentType": "Server", "baseUrl": "https://jira.tools.example"}
+        project = {"id": 55, "key": "SEC", "issueTypes": [{"id": 10001}]}
+        levels = {"levels": [{"id": 10021}]}
+        preflight_levels = {"levels": [{"id": None}, {"id": True}, {"id": 10021}]}
+        fields = {
+            "project": {"id": 55},
+            "status": {"statusCategory": {"key": "new"}},
+            "description": body,
+            "security": {"id": 10021},
+        }
+        with patch("contrib.issue_api.https", side_effect=[
+            origin, 404, project, levels,
+            origin, 404, project, preflight_levels,
+            {"key": "SEC-1"},
+            {"key": "SEC-1", "fields": fields},
+        ]):
+            self.assertEqual(api.discover_ids(), {
+                "project_id": "55",
+                "issue_type_ids": ["10001"],
+                "security_level_ids": ["10021"],
+            })
+            api.preflight()
+            self.assertEqual(api.create(title, body), "SEC-1")
+            self.assertEqual(api.inspect("SEC-1", marker), (False, body.splitlines()))
+
+        # Boolean, None, float, malformed, and mismatched security level IDs fail closed in preflight().
+        api_level_one = IssueAPI(parse_target("jira-server:jira.tools.example/SEC/10001;security_level_id=1"))
+        for bad_id in (True, False, None, 1.0, 10021.0, "01", "10022"):
+            with self.subTest(preflight_level_id=bad_id):
+                with patch("contrib.issue_api.https", side_effect=[
+                    origin, 404, project, {"levels": [{"id": bad_id}]},
+                ]):
+                    with self.assertRaises(DeliveryError):
+                        api_level_one.preflight()
+
+        # Invalid configured security_level_id fails closed before any Jira origin probe.
+        for bad_cfg in (True, False, "010021", "bad"):
+            with self.subTest(bad_cfg=bad_cfg):
+                bad_api = IssueAPI({"type": "jira", "site": "jira.tools.example", "edition": "self-managed",
+                                    "key": "SEC", "issue_type_id": "10001", "security_level_id": bad_cfg})
+                with patch("contrib.issue_api.https") as send:
+                    with self.assertRaises(DeliveryError):
+                        bad_api.preflight()
+                    send.assert_not_called()
+
+        # Boolean, None, float, leading-zero, and mismatched project/security IDs fail closed in inspect().
+        api.project_id = "55"
+        for field_name, bad_id in (
+            ("project", True), ("project", False), ("project", None), ("project", 55.0), ("project", "055"), ("project", 56),
+            ("security", True), ("security", False), ("security", None), ("security", 10021.0), ("security", "010021"), ("security", 10022),
+        ):
+            bad_fields = dict(fields, **{field_name: {"id": bad_id}})
+            with self.subTest(inspect_field=field_name, bad_id=bad_id):
+                with patch("contrib.issue_api.https", return_value={"key": "SEC-1", "fields": bad_fields}):
+                    with self.assertRaises(DeliveryError):
+                        api.inspect("SEC-1", marker)
+
+        # Even if caller skips preflight(), invalid configured security_level_id fails closed in inspect().
+        bad_api = IssueAPI({"type": "jira", "site": "jira.tools.example", "edition": "self-managed",
+                            "key": "SEC", "issue_type_id": "10001", "security_level_id": True})
+        bad_api.project_id = "55"
+        with patch("contrib.issue_api.https", return_value={"key": "SEC-1", "fields": fields}):
+            with self.assertRaises(DeliveryError):
+                bad_api.inspect("SEC-1", marker)
+
+    def test_github_null_or_non_string_urls_raise_delivery_error(self):
+        api = IssueAPI(parse_target("github:Sample-Org/Review"))
+        marker = "<!-- patch-raccoon:test -->"
+        receipt = "Delivery receipt: " + "b" * 32
+        body = "\n".join((marker, receipt))
+
+        # Mixed-case string URLs pass.
+        good_issue = {
+            "number": 7,
+            "state": "open",
+            "repository_url": "https://api.github.com/repos/sample-org/review",
+            "body": body,
+        }
+        good_comment = {
+            "id": 99,
+            "issue_url": "https://api.github.com/repos/sample-org/review/issues/7",
+            "body": body,
+        }
+        with patch.object(api, "request", return_value=good_issue):
+            self.assertEqual(api.inspect("7", marker), (False, body.splitlines()))
+        with patch.object(api, "request", return_value=good_comment):
+            api.confirm_comment("7", "99", marker, None, receipt)
+
+        # Missing, null, and non-string URLs raise DeliveryError instead of AttributeError.
+        bad_values = (None, 123, True, [], {})
+        for value in (*bad_values, "<missing>"):
+            issue = dict(good_issue)
+            comment = dict(good_comment)
+            if value == "<missing>":
+                issue.pop("repository_url")
+                comment.pop("issue_url")
+            else:
+                issue["repository_url"] = value
+                comment["issue_url"] = value
+            with self.subTest(repository_url=value):
+                with patch.object(api, "request", return_value=issue):
+                    with self.assertRaises(DeliveryError):
+                        api.inspect("7", marker)
+            with self.subTest(issue_url=value):
+                with patch.object(api, "request", return_value=comment):
+                    with self.assertRaises(DeliveryError):
+                        api.confirm_comment("7", "99", marker, None, receipt)
