@@ -158,4 +158,55 @@ class GroupEnterpriseTests(TestCase):
                 bind(GITLAB | {"repo": "group/moved"})
             bind(GITLAB | {"host": "gitlab.example.com"})
 
+    def test_enterprise_assignee_payloads_and_jira_single_assignee_limit(self):
+        from patchqueue.inputs import InputError
+
+        for dest, assignees, check in (
+            (GITLAB, ["42", "7"], lambda body: self.assertEqual(body["assignee_ids"], [42, 7])),
+            (JIRA, ["557058:abc-123"], lambda body: self.assertEqual(body["fields"]["assignee"], {"accountId": "557058:abc-123"})),
+            (JIRA | {"site": "jira.example.com", "edition": "self-managed"}, ["alice.ops"],
+             lambda body: self.assertEqual(body["fields"]["assignee"], {"name": "alice.ops"})),
+        ):
+            with self.subTest(dest=dest):
+                plan = self.fixture("assn", dest)
+                plan["issues"][0]["route"]["assignees"] = assignees
+                approval = make_approval(plan, dest, "101", [plan["issues"][0]["id"]], [], assignees=assignees)
+                api = IssueAPI(dest, grouped=True)
+                writes = []
+                jira = dest["type"] == "jira"
+
+                def request(method, path, data=None):
+                    if method == "POST":
+                        writes.append(data)
+                        return {"key": "DEMO-5"} if jira else {"iid": 5}
+                    if path == api.project:
+                        return ({"key": "DEMO", "id": "101"} if jira else
+                                {"path_with_namespace": "group/review", "visibility": "private",
+                                 "archived": False, "issues_access_level": "enabled", "id": 101})
+                    if path.endswith("/securitylevel"):
+                        return {"levels": [{"id": "10002"}]}
+                    if path.startswith("mypermissions?"):
+                        return {"permissions": {"CREATE_ISSUES": {"havePermission": True},
+                                                "SET_ISSUE_SECURITY": {"havePermission": True}}}
+                    if jira:
+                        return {"key": "DEMO-5", "fields": {"project": {"id": "101"},
+                                "status": {"statusCategory": {"key": "new"}},
+                                "security": {"id": "10002"},
+                                "description": writes[0]["fields"]["description"]}}
+                    return {"iid": 5, "project_id": 101, "state": "opened", "confidential": True,
+                            "description": writes[0]["description"]}
+
+                with chdir(self.root), patch.object(api, "request", side_effect=request), \
+                        patch.object(api, "jira_origin"), patch.object(api, "jira_visibility"), ledger(dest) as db:
+                    state(db)
+                    self.assertEqual(apply(db, api, plan, approval), {"created": 1})
+                check(writes[0])
+
+        # Jira rejects more than one assignee on a single issue.
+        multi = self.fixture("jira-multi", JIRA)
+        multi["issues"][0]["route"]["assignees"] = ["557058:abc-111", "557058:abc-222"]
+        with self.assertRaisesRegex(InputError, "at most one assignee"):
+            make_approval(multi, JIRA, "101", [multi["issues"][0]["id"]], [],
+                          assignees=["557058:abc-111", "557058:abc-222"])
+
 del GroupApplyTests

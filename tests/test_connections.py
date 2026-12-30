@@ -219,3 +219,66 @@ print("fictional-provider-diagnostic", file=sys.stderr)
             manifest.write_text(json.dumps({**saved, **patch}))
             self.cli("run", "team", "--capture", capture, rc=2)
             self.assertEqual(set(self.private.iterdir()), private_files)
+
+    def test_init_routing_standalone_and_saved_with_run_preview(self):
+        out = self.cli("connect", "--init-routing", "starter")
+        self.assertIn("Saved starter routing policy to private/starter.json.", out)
+        starter = json.loads((self.private / "starter.json").read_text())
+        self.assertEqual(starter["schema"], "patch-raccoon/routing-policy/v1")
+        self.assertEqual(starter["owner_assignees"], {})
+        self.assertEqual(starter["rules"][0]["destination"], "github:sample-org/review")
+
+        out = self.cli("connect", "--init-routing", "gl-rules", "--target", "gitlab:sample/tools/review")
+        gl_rules = json.loads((self.private / "gl-rules.json").read_text())
+        self.assertEqual(gl_rules["rules"][0]["destination"], "gitlab:sample/tools/review")
+
+        self.cli("connect", "--init-routing", "conflict", "--routing-policy", "private/starter.json", rc=2)
+        self.cli("connect", "--init-routing", "same", "--save", "same", "--source", "file",
+                 "--file", "sample.json", "--target", "github:sample-org/review", rc=2)
+        self.assertFalse((self.private / "same.json").exists())
+        self.cli("connect", "--init-routing", "nosrc", "--save", "team", rc=2)
+        self.assertFalse((self.private / "nosrc.json").exists())
+
+        unsaved = self.cli(*self.setup_args("file", "github"), "--routing-policy", "private/starter.json")
+        self.assertIn("--routing-policy private/starter.json", unsaved)
+
+        plan = self.cli(*self.setup_args("file", "github"), "--init-routing", "team-rules", "--save", "routed")
+        self.assertIn("connect --config routed", plan)
+        saved = json.loads((self.private / "routed.json").read_text())
+        self.assertEqual(saved["routing_policy"], "private/team-rules.json")
+        self.cli(*self.setup_args("file", "github"), "--init-routing", "stray", "--save", "routed", rc=2)
+        self.assertFalse((self.private / "stray.json").exists())
+        run_out = self.cli("run", "routed")
+        self.assertIn("routing.json", run_out)
+        run, = self.private.glob("run-*")
+        routing_doc = json.loads((run / "routing.json").read_text())
+        self.assertEqual(routing_doc["schema"], "patch-raccoon/routing-preview/v1")
+
+    @unittest.skipUnless(os.name == "posix", "stand-ins use POSIX shebangs")
+    def test_discover_ids_across_github_gitlab_and_jira(self):
+        remote = self.root / "remote"
+        remote.mkdir()
+        netrc_dir = self.root / "netrc"
+        netrc_dir.mkdir(mode=0o700)
+        cred = netrc_dir / "example.atlassian.net.netrc"
+        cred.write_text("machine example.atlassian.net\n")
+        cred.chmod(0o600)
+        self.env["FAKE_REMOTE"] = str(remote)
+        self.env["PATCH_RACCOON_JIRA_NETRC_DIR"] = str(netrc_dir)
+        fake_src = (ROOT / "tests/fake_issue_client.py").read_text()
+        for tool in ("gh", "glab", "curl"):
+            path = self.bin / tool
+            path.write_text(f"#!{sys.executable}\n" + fake_src)
+            path.chmod(0o700)
+        gh_out = self.cli("connect", "--source", "file", "--file", "sample.json",
+                          "--target", "github:sample-org/review", "--discover")
+        self.assertIn("Discovered github:sample-org/review: project_id=101", gh_out)
+        gl_out = self.cli("connect", "--source", "file", "--file", "sample.json",
+                          "--target", "gitlab:sample/tools/review", "--discover")
+        self.assertIn("Discovered gitlab:sample/tools/review: project_id=101", gl_out)
+        jira_out = self.cli("connect", "--source", "file", "--file", "sample.json",
+                            "--target", "jira:example.atlassian.net/DEMO/10001;security_level_id=10021", "--discover")
+        self.assertIn(
+            "Discovered jira:example.atlassian.net/DEMO: project_id=101 issue_type_ids=10001 security_level_ids=10021",
+            jira_out,
+        )

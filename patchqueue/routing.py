@@ -32,10 +32,13 @@ MAX_ITEMS = 50_000
 MAX_TAGS = 64
 MAX_RULES = 128
 MAX_LABELS = 16
+MAX_ASSIGNEES = 8
 HASH = re.compile(r"[0-9a-f]{64}")
 INSTANCE = re.compile(r"i-(?:[0-9a-f]{8}|[0-9a-f]{17})")
 TAG_KEY = re.compile(r"[^\x00-\x1f\x7f]{1,128}")
 LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/ -]{0,95}")
+ASSIGNEE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}")
+ASSIGNEE_TOKEN = re.compile(r"github_pat_|gh[pousr]_|glpat-|ATATT|AIza|(?:AKIA|ASIA)[A-Z0-9]{16}", re.I)
 SELECTOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/@ -]{0,511}")
 LANGUAGES = INSPECTOR_LANGUAGE_MANAGERS | PYTHON_MANAGERS | NODE_MANAGERS | {
     "PYTHON", "GO", "PYPI", "MAVEN", "NPM", "GEM", "PIP", "RUBYGEMS", "PACKAGIST",
@@ -58,6 +61,24 @@ def named(value, label):
             or value.casefold() in UNKNOWN_VALUE | {"unassigned"}):
         raise InputError(f"{label}: expected a known, printable label")
     return value
+
+
+def checked_assignee(value, label):
+    if (not matches(value, ASSIGNEE) or value != value.strip()
+            or value.casefold() in UNKNOWN_VALUE | {"unassigned"}
+            or ASSIGNEE_TOKEN.search(value) is not None):
+        raise InputError(f"{label}: expected a valid assignee identifier")
+    return value
+
+
+def assignee_list(values, label, *, allow_empty=True):
+    minimum = 0 if allow_empty else 1
+    if not isinstance(values, list) or not minimum <= len(values) <= MAX_ASSIGNEES:
+        raise InputError(f"{label}: assignees must be a bounded array")
+    cleaned = sorted({checked_assignee(item, label) for item in values})
+    if len(cleaned) < minimum:
+        raise InputError(f"{label}: assignees must be non-empty")
+    return cleaned
 
 
 canonical_hash = canonical_sha256
@@ -192,9 +213,9 @@ class ResourceTags:
         return keys <= (self.captured_keys if self.captured_keys is not None else raw.keys())
 
 
-def read_rules(path):
+def _read_rules_full(path):
     data = fields(read_json(path), "routing policy", required=("schema", "default_owner"),
-                  optional=("tags", "rules", "owner_precedence"))
+                  optional=("tags", "rules", "owner_precedence", "owner_assignees"))
     if data["schema"] != POLICY:
         raise InputError("routing policy: unsupported schema")
     default = named(data["default_owner"], "default owner")
@@ -202,6 +223,15 @@ def read_rules(path):
     if "owner_precedence" in data and (not isinstance(precedence, list) or len(precedence) != len(OWNER_ROLES)
             or any(not isinstance(role, str) for role in precedence) or set(precedence) != set(OWNER_ROLES)):
         raise InputError("routing policy: owner_precedence must list owner, team and app once each")
+    owner_assignees = {}
+    if "owner_assignees" in data:
+        raw_map = obj(data["owner_assignees"], "owner_assignees")
+        if len(raw_map) > MAX_RULES:
+            raise InputError("routing policy: too many owner_assignees entries")
+        for owner_key, values in raw_map.items():
+            owner_assignees[named(owner_key, "owner_assignees owner")] = assignee_list(
+                values, "owner_assignees", allow_empty=False,
+            )
     tags = fields(data.get("tags", {}), "tag mappings", optional=FIX_KINDS | {"default"})
     for config in tags.values():
         config = fields(config, "fix kind tag mappings", optional=SEMANTICS)
@@ -226,7 +256,8 @@ def read_rules(path):
     seen = set()
     for rule in rows(rules, "routing rules"):
         fields(rule, "routing rule",
-               required=("id", "fix_kind", "owner", "labels", "issue_type", "destination"), optional=("match",))
+               required=("id", "fix_kind", "owner", "labels", "issue_type", "destination"),
+               optional=("match", "assignees"))
         id_ = named(rule["id"], "rule ID")
         if id_ in seen or not isinstance(rule["fix_kind"], str) or rule["fix_kind"] not in FIX_KINDS:
             raise InputError("routing policy: duplicate rule ID or unknown fix kind")
@@ -237,9 +268,16 @@ def read_rules(path):
         if not isinstance(labels, list) or len(labels) > MAX_LABELS:
             raise InputError("routing policy: rule labels must be a bounded array")
         rule["labels"] = sorted({named(label, "issue label") for label in labels})
+        if "assignees" in rule:
+            rule["assignees"] = assignee_list(rule["assignees"], "rule assignees", allow_empty=True)
         selector = fields(rule.get("match", {}), "rule selector", optional=(*ASSET_FIELDS, "resource_kind", "resource_id"))
         if any(not matches(value, SELECTOR) or value != value.strip() for value in selector.values()):
             raise InputError("routing policy: invalid exact scope selector")
+    return default, tags, rules, precedence, owner_assignees
+
+
+def read_rules(path):
+    default, tags, rules, precedence, _owner_assignees = _read_rules_full(path)
     return default, tags, rules, precedence
 
 
@@ -347,7 +385,7 @@ def action_scopes(group):
     return scopes
 
 
-def propose(scope, kind, config, rules, tags, default, review, precedence):
+def propose(scope, kind, config, rules, tags, default, review, precedence, owner_assignees=None):
     asset = scope.details()
     resource = asset_resource(asset) if scope.verified else None
     if resource is not None:
@@ -356,7 +394,10 @@ def propose(scope, kind, config, rules, tags, default, review, precedence):
         selector = asset
     matches = [rule for rule in rules if scope.verified and rule["fix_kind"] == kind and
                all(selector.get(key) == value for key, value in rule.get("match", {}).items())]
-    routes = {(rule["destination"], rule["issue_type"], tuple(rule["labels"])) for rule in matches}
+    routes = {
+        (rule["destination"], rule["issue_type"], tuple(rule["labels"]), tuple(rule.get("assignees", ())))
+        for rule in matches
+    }
     rule_owners = {rule["owner"] for rule in matches}
     triage, conflict = False, len(routes) > 1 or len(rule_owners) > 1
     tag_state, raw = ("not_applicable", {}) if scope.base else tags.lookup(resource)
@@ -417,8 +458,17 @@ def propose(scope, kind, config, rules, tags, default, review, precedence):
             owner, source, triage = default, "default", True
     route = None
     if not conflict and not triage and routes:
-        destination, issue_type, labels = next(iter(routes))
-        route = {"destination": destination, "issue_type": issue_type, "labels": list(labels)}
+        destination, issue_type, labels, rule_assignees = next(iter(routes))
+        resolved_assignees = (
+            list(rule_assignees)
+            if rule_assignees
+            else list((owner_assignees or {}).get(owner, ())) if owner else []
+        )
+        route = (
+            {"destination": destination, "issue_type": issue_type, "labels": list(labels), "assignees": resolved_assignees}
+            if resolved_assignees
+            else {"destination": destination, "issue_type": issue_type, "labels": list(labels)}
+        )
     if reasons:
         review[scope.asset].update(reasons)
     def metadata(semantic, value):
@@ -466,7 +516,7 @@ def classify_group(group, components):
 
 
 def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None):
-    default, configs, rules, precedence = read_rules(policy_path)
+    default, configs, rules, precedence, owner_assignees = _read_rules_full(policy_path)
     tags = ResourceTags.load(tag_directory, report["policy"], expected_scope_sha256)
     review, items = defaultdict(set), []
     scope_count = 0
@@ -477,8 +527,10 @@ def preview(report, policy_path, tag_directory=None, expected_scope_sha256=None)
         if len(items) >= MAX_ITEMS or scope_count > MAX_ITEMS:
             raise InputError("routing preview exceeds its item or scoped proposal limit; narrow the input")
         config = configs.get("default", {}) | configs.get(kind, {})
-        scoped, selected_tags = zip(*(propose(scope, kind, config, rules, tags, default, review, precedence)
-                                      for scope in scopes), strict=True)
+        scoped, selected_tags = zip(*(
+            propose(scope, kind, config, rules, tags, default, review, precedence, owner_assignees=owner_assignees)
+            for scope in scopes
+        ), strict=True)
         owners = {row["owner"] for row in scoped}
         sources = {row["owner_source"] for row in scoped}
         routes = {canonical_hash(row["route"]) for row in scoped}

@@ -9,13 +9,40 @@ import subprocess
 from urllib.parse import quote
 
 from .transport import DeliveryError, MAX_RESPONSE, https
-from ..privacy import DETAILS, OPAQUE_PROVIDERS, OPAQUE_RECEIPT, VISIBILITIES, opaque_title
+from ..privacy import DETAILS, OPAQUE_PROVIDERS, OPAQUE_RECEIPT, SENSITIVE, VISIBILITIES, opaque_title
+
+
+_GITHUB_ASSIGNEE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?")
+_GITLAB_ASSIGNEE_ID = re.compile(r"[1-9][0-9]{0,17}")
+_JIRA_CLOUD_ACCOUNT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_-]{2,127}")
+_JIRA_SERVER_USERNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,127}")
 
 
 def integer_id(value):
     if type(value) not in (int, str) or not re.fullmatch(r"[1-9][0-9]{0,18}", str(value)):
         raise DeliveryError("Invalid issue or project identifier.")
     return str(value)
+
+
+def checked_provider_assignees(kind, jira_local, values):
+    if not isinstance(values, (list, tuple)) or len(values) > 8:
+        raise DeliveryError("Invalid assignee identifier for the selected provider.")
+    if not values:
+        return []
+    if any(not isinstance(item, str) or SENSITIVE.search(item) for item in values):
+        raise DeliveryError("Invalid assignee identifier for the selected provider.")
+    if len(set(values)) != len(values):
+        raise DeliveryError("Invalid assignee identifier for the selected provider.")
+    if kind == "jira" and len(values) > 1:
+        raise DeliveryError("Jira supports at most one assignee per issue.")
+    pattern = (
+        _GITHUB_ASSIGNEE if kind == "github"
+        else _GITLAB_ASSIGNEE_ID if kind == "gitlab"
+        else (_JIRA_SERVER_USERNAME if jira_local else _JIRA_CLOUD_ACCOUNT_ID)
+    )
+    if any(not pattern.fullmatch(item) for item in values):
+        raise DeliveryError("Invalid assignee identifier for the selected provider.")
+    return sorted(values)
 
 
 def adf(text):
@@ -152,8 +179,7 @@ class IssueAPI:
             self.jira_origin()
         self.check_project()
 
-    def check_project(self):
-        project = self.request("GET", self.project)
+    def _verify_project_payload(self, project):
         if self.kind == "github":
             name = project.get("full_name")
             matches = (isinstance(name, str) and name.casefold() == self.dest["repo"].casefold()
@@ -173,6 +199,41 @@ class IssueAPI:
         if not matches:
             raise DeliveryError("Destination check failed. Check the exact project, visibility and issue settings.")
         self.project_id = integer_id(project.get("id"))
+
+    def check_project(self):
+        project = self.request("GET", self.project)
+        self._verify_project_payload(project)
+
+    def discover_ids(self, *, include_security_levels=True):
+        """Read-only lookup of immutable project ID and Jira issue-type/security-level IDs."""
+        if self.kind == "jira":
+            self.jira_origin()
+            if self.confidential:
+                self.jira_visibility()
+        project = self.request("GET", self.project)
+        self._verify_project_payload(project)
+        issue_type_ids = []
+        security_level_ids = []
+        if self.kind == "jira":
+            raw_types = project.get("issueTypes")
+            if isinstance(raw_types, list):
+                issue_type_ids = sorted(
+                    {integer_id(item["id"]) for item in raw_types if isinstance(item, dict) and item.get("id") is not None},
+                    key=int,
+                )
+            if include_security_levels:
+                raw_levels = self.request("GET", self.project + "/securitylevel").get("levels")
+                if not isinstance(raw_levels, list):
+                    raise DeliveryError("Could not read Jira project security levels.")
+                security_level_ids = sorted(
+                    {integer_id(item["id"]) for item in raw_levels if isinstance(item, dict) and item.get("id") is not None},
+                    key=int,
+                )
+        return {
+            "project_id": self.project_id,
+            "issue_type_ids": issue_type_ids,
+            "security_level_ids": security_level_ids,
+        }
 
     def preflight(self):
         self.check_delivery_level()
@@ -219,9 +280,12 @@ class IssueAPI:
             raise DeliveryError("Jira issue key is outside the configured project.")
         return raw
 
-    def create(self, title, body, *, labels=()):
+    def create(self, title, body, *, labels=(), assignees=()):
         if labels and (self.kind != "github" or not self.confidential):
             raise DeliveryError("Label writes are enabled only for private GitHub delivery.")
+        checked_assn = checked_provider_assignees(self.kind, self.jira_local, assignees)
+        if checked_assn and not self.confidential:
+            raise DeliveryError("Assignee writes require confidential visibility.")
         self.check_outbound(body, title)
         if self.kind == "jira":
             fields = {
@@ -229,6 +293,8 @@ class IssueAPI:
                 "summary": title, "description": self.body_value(body)}
             if self.confidential:
                 fields["security"] = {"id": self.dest["security_level_id"]}
+            if checked_assn:
+                fields["assignee"] = {"name" if self.jira_local else "accountId": checked_assn[0]}
             result = self.request("POST", "issue", {"fields": fields})
             return self.issue_id(result.get("key"))
         path = self.project if self.kind == "github" else "projects/" + self.project_id
@@ -237,6 +303,10 @@ class IssueAPI:
             fields["labels"] = list(labels)
         if self.kind == "gitlab":
             fields["confidential"] = self.confidential
+            if checked_assn:
+                fields["assignee_ids"] = [int(item) for item in checked_assn]
+        elif checked_assn:
+            fields["assignees"] = checked_assn
         result = self.request("POST", path + "/issues", fields)
         return self.issue_id(result.get("number" if self.kind == "github" else "iid"))
 

@@ -38,7 +38,10 @@ def destination_identity(destination):
 def route_identity(route, destination):
     if route is None:
         return None
-    return [destination_identity(destination), route["issue_type"], sorted(route["labels"])]
+    parts = [destination_identity(destination), route["issue_type"], sorted(route["labels"])]
+    if isinstance(route.get("assignees"), list) and route["assignees"]:
+        parts.append(sorted(route["assignees"]))
+    return parts
 
 
 asset_key = scoped_asset_key
@@ -80,9 +83,17 @@ def select_route(routes, destination, key, scopes, held, *, base_review=False):
         held[key] = "route_not_resolved"
         return None
     route = item["route"]
-    if set(route) != {"destination", "issue_type", "labels"}:
+    if set(route) - {"assignees"} != {"destination", "issue_type", "labels"}:
         held[key] = "invalid_route_fields"
         return None
+    if "assignees" in route:
+        from .providers.api import DeliveryError, checked_provider_assignees
+        jira_local = destination["type"] == "jira" and destination.get("edition") == "self-managed"
+        try:
+            checked_provider_assignees(destination["type"], jira_local, route["assignees"])
+        except DeliveryError:
+            held[key] = "invalid_route_fields"
+            return None
     if route["destination"] not in {target_name(destination), target_spec(destination),
                                     target_spec(destination).partition(";")[0]}:
         held[key] = "route_targets_another_destination"
@@ -336,11 +347,13 @@ def main(argv=None, *, prog="python3 -m contrib.ticket_plan"):
                          description="Build an offline, private ticket review. No network or apply mode.")
     parser.add_argument("name", help="saved setup name")
     parser.add_argument("--only", required=True, help="one configured provider:scope")
-    parser.add_argument("--queue", type=Path, required=True, help="full private v3 queue JSON")
+    parser.add_argument("--queue", type=Path, help="full private v3 queue JSON (optional when saved setup has a local source)")
+    parser.add_argument("--capture", help="verified AWS capture directory when --queue is omitted")
     parser.add_argument("--out", required=True, help="new name for private/ticket-review-NAME.json")
     parser.add_argument("--minimum-priority", choices=PRIORITIES, default="P3")
     parser.add_argument("--cap", type=int, default=20)
     parser.add_argument("--routing", type=Path, help="matching --format routing-json output, not policy")
+    parser.add_argument("--routing-policy", type=Path, help="evaluate a routing policy JSON directly in one pass")
     parser.add_argument("--preview-only", action="store_true",
                         help="include urgent holds in a non-deliverable private draft")
     parser.add_argument("--require-owner", action="store_true",
@@ -349,7 +362,7 @@ def main(argv=None, *, prog="python3 -m contrib.ticket_plan"):
     parser.add_argument("--retirement", action="store_true")
     parser.add_argument("--verify-base-image", action="store_true",
                         help="include urgent, explicitly routed unverified image ownership reviews")
-    for key in ("previous-queue", "previous-plan", "previous-capture", "capture", "receipts"):
+    for key in ("previous-queue", "previous-plan", "previous-capture", "receipts"):
         parser.add_argument("--" + key, type=Path, help="required with --project-id for lifecycle review")
     parser.add_argument("--project-id", help="independently verified immutable numeric tracker project ID")
     parser.add_argument("--remediation-proof", type=Path)
@@ -357,26 +370,47 @@ def main(argv=None, *, prog="python3 -m contrib.ticket_plan"):
     args = parser.parse_args(argv)
     stage = "saved setup or lifecycle inputs"
     try:
-        destination, = choose_targets(targets(load_config(args.name)), [args.only])
+        loaded_config = load_config(args.name)
+        destination, = choose_targets(targets(loaded_config), [args.only])
         name = "ticket-review-" + field("name", args.out) + ".json"
-        bundle = (args.previous_queue, args.previous_plan, args.previous_capture, args.capture,
-                  args.receipts, args.project_id)
+        if args.routing is not None and args.routing_policy is not None:
+            raise SetupError("Use either --routing or --routing-policy, not both.")
+        lifecycle_flags = (args.previous_queue, args.previous_plan, args.previous_capture,
+                           args.receipts, args.project_id)
         history = None
-        if any(x is not None for x in bundle):
-            if not all(bundle):
+        if any(x is not None for x in lifecycle_flags):
+            if not all(lifecycle_flags) or not args.capture:
                 raise SetupError("Lifecycle review needs both queues, both captures, prior plan, receipts and project ID.")
-            history = dict(previous=read_planner_input(args.previous_queue, "--previous-queue"), prior_plan=read_planner_input(args.previous_plan, "--previous-plan"),
-                           previous_capture=args.previous_capture, capture=args.capture,
+            history = dict(previous=read_planner_input(args.previous_queue, "--previous-queue"),
+                           prior_plan=read_planner_input(args.previous_plan, "--previous-plan"),
+                           previous_capture=args.previous_capture, capture=Path(args.capture),
                            receipts=read_planner_input(args.receipts, "--receipts"), project_id=args.project_id)
+        elif args.queue is not None and args.capture is not None:
+            raise SetupError("Use either --queue or --capture, not both.")
+        elif args.queue is None and args.capture is not None and loaded_config["source"]["type"] != "aws":
+            raise SetupError("--capture requires an AWS source.")
         if args.remediation_proof is not None or args.reviewed_proof_sha256 is not None:
             if history is None or not args.remediation_proof or not args.reviewed_proof_sha256:
                 raise SetupError("Remediation proof requires checked history and independent approval.")
             history["remediation"] = read_remediation(args.remediation_proof, args.reviewed_proof_sha256)
             history["remediation_at"] = datetime.now(UTC).isoformat()
         stage = "queue or routing fields"
-        plan = build_plan(read_planner_input(args.queue, "--queue"), destination,
+        if args.queue is not None:
+            report = read_planner_input(args.queue, "--queue")
+        else:
+            from ..connections import local_report
+            report = local_report(loaded_config, args.capture)
+        if args.routing is not None:
+            routing_doc = read_planner_input(args.routing, "--routing")
+        elif args.routing_policy is not None or loaded_config.get("routing_policy"):
+            from patchqueue.routing import preview as routing_preview
+            policy_path = args.routing_policy or Path(loaded_config["routing_policy"])
+            routing_doc = routing_preview(report, policy_path)
+        else:
+            routing_doc = None
+        plan = build_plan(report, destination,
                           minimum_priority=args.minimum_priority, cap=args.cap,
-                          routing=read_planner_input(args.routing, "--routing") if args.routing else None,
+                          routing=routing_doc,
                           exceptions=read_planner_input(args.exceptions, "--exceptions") if args.exceptions else None,
                           retirement=args.retirement, history=history, require_owner=args.require_owner,
                           preview_only=args.preview_only, verify_base_image=args.verify_base_image)
@@ -399,7 +433,10 @@ def main(argv=None, *, prog="python3 -m contrib.ticket_plan"):
             print(f"  {key}: {reason}")
         if len(blockers) > 10:
             print(f"  {len(blockers) - 10} more urgent holds are listed in the private review.")
-    print(f"Private review: {path}. No writes to providers. " + json.dumps(plan["counts"], sort_keys=True))
+    print(
+        f"Private review: {path}. Plan SHA-256: {fingerprint(plan)}. No writes to providers. "
+        + json.dumps(plan["counts"], sort_keys=True)
+    )
     return 0
 
 

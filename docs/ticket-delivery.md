@@ -115,14 +115,35 @@ patch-raccoon deliver prepare team --only github:example/review \
 ```
 
 Repeat `--issue` for multiple explicit groups, at most 50 and within the review's issue cap.
+For a streamlined setup-to-delivery flow across GitHub, GitLab, or Jira, generate a starter policy,
+discover read-only provider IDs (`project_id`, plus Jira `issue_type_ids` and `security_level_ids`),
+plan directly from the saved setup, and batch-approve every planned issue, route label, and route assignee:
+
+```sh
+patch-raccoon connect --source file --file examples/portable.json \
+  --target github:sample-org/review --init-routing rules --save team
+patch-raccoon connect --config team --discover
+patch-raccoon plan team --only github:sample-org/review --out first
+patch-raccoon deliver prepare team --only github:sample-org/review \
+  --plan private/ticket-review-first.json --sha256 REVIEWED_PLAN_SHA \
+  --all-issues --allow-route-labels --allow-route-assignees --discover-project-id --approval first
+```
+
 The chosen group must already have a resolved non-default owner and a routing rule for the
 exact repository. Selecting an unrouted, default-triage or ownerless draft never authorizes
-delivery. Approve route labels individually with `--allow-label`. Labels are sent only on create.
+delivery. Approve route labels individually with `--allow-label` (or together with `--allow-route-labels`)
+and assignees with `--allow-assignee` (or `--allow-route-assignees`). Labels and assignees are sent only on create
+(labels on private GitHub only). Assignees require confidential visibility and provider-specific identifiers:
+GitHub usernames (`assignees`), numeric GitLab user IDs (`assignee_ids`), Jira Cloud `accountId`
+(at most one per issue), or Jira Server/Data Center username (at most one per issue). Note that
+`connect --discover` uses the configured read client (`gh`, `glab`, or Jira credentials; Jira also verifies
+anonymous-access denial before reading IDs), while grouped GitLab.com `deliver` commands use
+`${PATCH_RACCOON_GITLAB_TOKEN_DIR}/gitlab.com.token`.
 Review the exact outbound payload in `private/group-approval-first.json` and use the separately
 printed approval digest to opt in:
 
 ```sh
-patch-raccoon deliver apply team --only github:example/review \
+patch-raccoon deliver apply team --only github:sample-org/review \
   --plan private/ticket-review-first.json --sha256 REVIEWED_APPROVAL_SHA --approval first
 ```
 
