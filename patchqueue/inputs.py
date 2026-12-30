@@ -8,6 +8,7 @@ import math
 import os
 import re
 import stat
+import zlib
 from itertools import chain
 from collections import Counter
 from dataclasses import dataclass
@@ -440,34 +441,40 @@ def epss_snapshot(path, now, max_age_days):
     scores = {}
     score_date = None
     with open_regular_binary(path, MAX_JSON_BYTES) as raw_stream:
-        text_stream = (gzip.open(raw_stream, "rt", encoding="utf-8-sig", newline="")
-                       if path.suffix == ".gz"
-                       else io.TextIOWrapper(raw_stream, encoding="utf-8-sig", newline=""))
-        with text_stream as stream:
-            lines = bounded_csv_lines(stream, path)
-            first = next(lines, "")
-            if first.startswith("#"):
-                match = EPSS_SCORE_DATE.search(first)
-                if not match:
-                    raise InputError(f"{path}: unrecognized EPSS metadata")
-                score_date = date.fromisoformat(match[1])
-            else:
-                lines = chain([first], lines)
-            reader = csv.DictReader(lines)
-            if not {"cve", "epss"}.issubset(reader.fieldnames or ()):
-                raise InputError(f"{path}: EPSS CSV needs cve and epss columns")
-            state = "undated"
-            if score_date is not None:
-                age = now.date() - score_date
-                state = "future" if age.days < 0 else (
-                    "stale" if age > timedelta(days=max_age_days) else "fresh"
-                )
-            for row in reader:
-                cve = string(row.get("cve"), f"{path}:{reader.line_num}.cve").upper()
-                value = number(row.get("epss"), 0, 1, f"{path}:{reader.line_num}.epss")
-                if not CVE.fullmatch(cve) or value is None or (cve in scores and scores[cve] != value):
-                    raise InputError(f"{path}:{reader.line_num}: invalid or conflicting EPSS record")
-                scores[cve] = value
+        try:
+            text_stream = (gzip.open(raw_stream, "rt", encoding="utf-8-sig", newline="")
+                           if path.suffix.lower() == ".gz"
+                           else io.TextIOWrapper(raw_stream, encoding="utf-8-sig", newline=""))
+            with text_stream as stream:
+                lines = bounded_csv_lines(stream, path)
+                first = next(lines, "")
+                if first.startswith("#"):
+                    match = EPSS_SCORE_DATE.search(first)
+                    if not match:
+                        raise InputError(f"{path}: unrecognized EPSS metadata")
+                    try:
+                        score_date = date.fromisoformat(match[1])
+                    except ValueError as exc:
+                        raise InputError(f"{path}: invalid EPSS score_date") from exc
+                else:
+                    lines = chain([first], lines)
+                reader = csv.DictReader(lines)
+                if not {"cve", "epss"}.issubset(reader.fieldnames or ()):
+                    raise InputError(f"{path}: EPSS CSV needs cve and epss columns")
+                state = "undated"
+                if score_date is not None:
+                    age = now.date() - score_date
+                    state = "future" if age.days < 0 else (
+                        "stale" if age > timedelta(days=max_age_days) else "fresh"
+                    )
+                for row in reader:
+                    cve = string(row.get("cve"), f"{path}:{reader.line_num}.cve").upper()
+                    value = number(row.get("epss"), 0, 1, f"{path}:{reader.line_num}.epss")
+                    if not CVE.fullmatch(cve) or value is None or (cve in scores and scores[cve] != value):
+                        raise InputError(f"{path}:{reader.line_num}: invalid or conflicting EPSS record")
+                    scores[cve] = value
+        except zlib.error as exc:
+            raise InputError(f"{path}: invalid gzip stream") from exc
     if not scores:
         raise InputError(f"{path}: EPSS file is empty")
     return (scores if state == "fresh" else {}), {

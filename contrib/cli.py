@@ -63,6 +63,35 @@ COMMANDS = {"collect": "collect_inspector", "weekly": "weekly", "plan": "tickets
             "deliver": "tickets.apply", "tickets": "tickets.observations"}
 
 
+# Unambiguous allow_abbrev=True prefixes from patchqueue.__main__.rank_parser().
+_DEMO_TOP_FLAGS = frozenset({"--t", "--to", "--top"})
+_DEMO_FORMAT_FLAGS = frozenset({"--fo", "--for", "--form", "--forma", "--format"})
+
+
+def _demo_args(rest):
+    has_top = False
+    selected_format = None
+    index = 0
+    while index < len(rest):
+        arg = rest[index]
+        if arg == "--":
+            break
+        option, has_value, value = arg.partition("=")
+        if option in _DEMO_TOP_FLAGS:
+            has_top = True
+            if not has_value and index + 1 < len(rest):
+                index += 1
+        elif option in _DEMO_FORMAT_FLAGS:
+            if has_value:
+                selected_format = value
+            elif index + 1 < len(rest):
+                selected_format = rest[index + 1]
+                index += 1
+        index += 1
+    prefix = ["--demo"] if has_top or selected_format not in (None, "brief") else ["--demo", "--top", "2"]
+    return [*prefix, *rest]
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] in ("-h", "--help"):
@@ -78,7 +107,7 @@ def main(argv=None):
         if command.startswith("-"):  # Keep the original flag-only command for one release.
             return rank(args)
         if command == "demo":
-            rest = ["--demo", "--top", "2", *rest]
+            rest = _demo_args(rest)
         return rank(rest, prog=f"patch-raccoon {command}", routing=command == "route")
     if command in ("local", "aws"):
         from .starter import main as start
