@@ -53,6 +53,16 @@ def summary(report, out):
     if sla is not None:
         print(f"SLA: {sla['overdue_findings']} overdue of {sla['applicable_findings']} applicable "
               f"ranked findings; {sla['unknown_age_findings']} with unknown age.", file=out)
+        if by_source := report["finding_age"].get("by_source"):
+            scanner_src = by_source["scanner"]
+            local_src = by_source["local_history"]
+            print(
+                f"SLA sources: scanner first-observed={scanner_src['overdue_findings']}/"
+                f"{scanner_src['applicable_findings']} overdue; "
+                f"local observation history={local_src['overdue_findings']}/"
+                f"{local_src['applicable_findings']} overdue (not scanner first-observed).",
+                file=out,
+            )
     reasons = report["p2_review_reasons"]
     if reasons:
         print("P2 review reasons (actions can overlap): " + ", ".join(

@@ -43,6 +43,8 @@ def diagnose(
     previous: PathInput | None = None,
     expected_finding_drop: int | None = None,
     suppression_review: PathInput | None = None,
+    observation_history: PathInput | None = None,
+    observation_scope: str | None = None,
     expect_total: int | None = None,
     max_finding_age_hours: int | None = None,
 ) -> dict:
@@ -62,6 +64,8 @@ def diagnose(
         raise InputError("max_finding_age_hours requires a positive integer")
     if workloads is None and (digest_map is not None or retirement_scope is not None):
         raise InputError("digest_map and retirement_scope require a workload inventory")
+    if (observation_history is None) != (observation_scope is None):
+        raise InputError("observation_history and observation_scope must be supplied together")
 
     if isinstance(findings, Capture):
         if expect_total is not None:
@@ -77,9 +81,11 @@ def diagnose(
         ("base_lineage", base_lineage), ("package_graph", package_graph), ("retirement_scope", retirement_scope), ("previous", previous),
         ("ecr_image_evidence", ecr_image_evidence),
         ("suppression_review_path", suppression_review),
+        ("observation_history", observation_history),
     )}
     try:
         report = run(findings=findings, coverage=_paths(coverage, "coverage"), policy=policy, **inputs,
+                     observation_scope=observation_scope,
                      max_finding_age_hours=max_finding_age_hours)
     except (OSError, EOFError, UnicodeError, csv.Error) as exc:
         raise InputError(str(exc)) from exc

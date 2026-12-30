@@ -139,6 +139,21 @@ def counted_groups(groups):
     return sum(group["findings"] > 1 or group["assets"] > 1 for group in groups)
 
 
+def overdue_line(group, unit="change"):
+    by_ref = {row["finding_ref"]: row for row in group["evidence"]}
+    scanner_overdue = sum(1 for row in by_ref.values()
+                          if row.get("sla_overdue") is True and row.get("age_source") != "local_history")
+    local_overdue = sum(1 for row in by_ref.values()
+                        if row.get("sla_overdue") is True and row.get("age_source") == "local_history")
+    total = group["overdue_findings"]
+    if local_overdue == 0:
+        return f"Findings past your SLA in this {unit}: {total}"
+    if scanner_overdue == 0:
+        return f"Findings past your SLA in this {unit} (local observation history, not scanner first-observed): {total}"
+    return (f"Findings past your SLA in this {unit}: {total} "
+            f"({scanner_overdue} scanner first-observed, {local_overdue} local observation history)")
+
+
 INFERRED_CHILD_CHECK = "The child digest was inferred from the platform. Verify it on the running workload."
 PACKAGE_EXECUTION_CHECK = "Package execution is unconfirmed."
 CONFIRM_DEPLOYMENT = " Confirm whether and where this artifact is deployed"

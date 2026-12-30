@@ -13,7 +13,7 @@ from .common import (
     BRIEF_LIMIT, CARD_RULE_TEXT, CONFIRM_DEPLOYMENT, FINDING_OVERLAP_NOTE, INFERRED_CHILD_CHECK,
     PACKAGE_EXECUTION_CHECK, RULE_TEXT, SCOPE_GAPS, STATUS_GAP_CODES, USAGE_ONLY, action_diagnostics,
     asset_key, asset_locations, brief_why, counted_groups, coverage_label, image_deployment_note,
-    rebuild_index, rebuild_scope, sample_labels, short_digest, terminal, workload_evidence,
+    overdue_line, rebuild_index, rebuild_scope, sample_labels, short_digest, terminal, workload_evidence,
 )
 from .overview import (
     print_coverage_gaps, print_impact, print_protected_image_findings, print_suppression_review,
@@ -327,11 +327,13 @@ def _print_card(card, siblings, change, shared, labels, stream):
         print(f"  Advisory: {terminal(group['advisories'][0], limit=None)}", file=stream)
     if group.get("overdue_findings"):
         unit = "card" if multiple_fixes or pooled else "change"
-        print(f"  Findings past your SLA in this {unit}: {group['overdue_findings']}", file=stream)
+        print(f"  {overdue_line(group, unit)}", file=stream)
     if unknown := group.get("sla_unknown_age_findings"):
         noun = "finding" if unknown == 1 else "findings"
-        print(f"  Cannot check the SLA for {unknown} {noun} with unknown age. "
-              "Verify the scanner's first observation time.", file=stream)
+        detail = ("Neither scanner first-observed time nor prior local history applies."
+                  if any("age_source" in row for row in group["evidence"])
+                  else "Verify the scanner's first observation time.")
+        print(f"  Cannot check the SLA for {unknown} {noun} with unknown age. {detail}", file=stream)
     if group["change_target"]:
         print(f"  Change target: {terminal(group['change_target'], limit=None)}", file=stream)
     brief_locations(group, scopes, shared, labels, stream, pooled_patch=pooled)

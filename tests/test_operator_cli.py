@@ -35,7 +35,7 @@ class OperatorTests(unittest.TestCase):
         for init in (ROOT / "contrib").rglob("__init__.py"):
             suffix = init.parent.relative_to(ROOT / "contrib").parts
             self.assertIn(".".join(("patchqueue.ops", *suffix)), packages["packages"])
-        for command in ("demo", "rank", "local", "connect", "run", "aws", "collect", "collect tags", "route",
+        for command in ("demo", "rank", "local", "connect", "run", "observe", "aws", "collect", "collect tags", "route",
                         "weekly run", "weekly check", "plan", "deliver", "tickets", "convert", "convert ecs",
                         "convert kubernetes", "convert gcp", "convert npm", "convert lineage", "fleet",
                         "fleet index", "fleet rollup"):

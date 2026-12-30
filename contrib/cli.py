@@ -14,6 +14,7 @@ Start here:
 Repeat a run:
   connect             Configure a source and optional destinations
   run NAME            Use that setup (preview unless explicitly asked to sync)
+  observe             Record exact finding observations into a private local age ledger
   weekly run|check    Prepare a private preview or verify its receipt
 
 Prepare an owner handoff:
@@ -88,6 +89,9 @@ def main(argv=None):
     if command == "run":
         from .connections import run_saved
         return run_saved(rest, prog="patch-raccoon run")
+    if command == "observe":
+        from patchqueue.observation_history import main as observe
+        return observe(rest, prog="patch-raccoon observe")
     prog = f"patch-raccoon {command}"
     if command in GROUPS:
         group = GROUPS[command]

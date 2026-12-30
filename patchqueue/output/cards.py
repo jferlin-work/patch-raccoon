@@ -72,7 +72,7 @@ def no_fix_card_key(group, history_state):
          row.get("affected_cpe"), tuple(row["reasons"]), tuple(package_guidance(row)),
          bool(row.get("source_layer_hash")), row["remediation_evidence"]["basis"],
          row["workload_live_confirmed"], row["asset_live_positive"], row.get("image_identity_basis"),
-         row["exposure"], row["criticality"], row["privileged"])
+         row["exposure"], row["criticality"], row["privileged"], row.get("age_source"))
         for row in group["evidence"]
     )
     return (group["action"], group["priority"], group["owner"], group["package"], group["evidence_kind"],
@@ -144,7 +144,7 @@ def unmatched_patch_key(group, history_state):
         evidence.add((asset["kind"], asset["account"], asset["region"], repository, copy,
                       row["remediation_evidence"]["basis"],
                       row["severity"], row["priority"], row["kev"], tuple(row["reasons"]), row["asset_live_positive"],
-                      tuple(package_guidance(row))))
+                      tuple(package_guidance(row)), row.get("age_source")))
     return (group["fixed_version"], group["priority"], history_state, group["overdue_findings"],
             group["sla_unknown_age_findings"], tuple(group["verification_steps"]), frozenset(evidence))
 

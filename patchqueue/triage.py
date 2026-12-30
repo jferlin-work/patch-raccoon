@@ -19,6 +19,7 @@ from .history import attach_actions, attach_priorities, compare
 from .history_metrics import run_metrics
 from .pages import Capture
 from .layers import layer_report
+from .observation_history import OBSERVATION_HISTORY_SCHEMA, ObservationHistory
 from .retirement import RetirementScope
 from .ecr_evidence import evidence_report
 from .suppressions import suppression_review
@@ -274,6 +275,9 @@ def evidence(record, workload, kev, kev_loaded, epss, policy, *, age=None):
     result["privileged"] = context.privileged if context else None
     if age is not None:
         result["first_observed_at"] = age["first_observed_at"]
+        if "age_source" in age:
+            result["local_first_observed_at"] = age["local_first_observed_at"]
+            result["age_source"] = age["age_source"]
         result["age_days"] = age["age_days"]
         result["sla_days"] = age["sla_days"]
         result["sla_overdue"] = age["sla_overdue"]
@@ -425,7 +429,12 @@ def check_workload_expansion(records, context):
 
 def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
         max_finding_age_hours=None, digest_map=None, base_lineage=None, previous=None, retirement_scope=None,
-        package_graph=None, ecr_image_evidence=None, suppression_review_path=None):
+        package_graph=None, ecr_image_evidence=None, suppression_review_path=None,
+        observation_history=None, observation_scope=None):
+    if (observation_history is None) != (observation_scope is None):
+        raise InputError("observation_history and observation_scope must be supplied together")
+    history = (ObservationHistory.load(observation_history, observation_scope)
+               if observation_history is not None else None)
     snapshot = {} if isinstance(findings, Capture) else None
     if previous is not None and snapshot is None:
         raise InputError("comparison requires a verified Inspector capture via --findings-dir")
@@ -457,11 +466,21 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
     evidence_counts = dict.fromkeys(EVIDENCE_KINDS, 0)
     codes_by_record, diagnostic_summary = package_diagnostics(records)
     kev_loaded = kev_path is not None
+    ambiguous_local_refs = set()
+    if history is not None:
+        seen_local = {}
+        for rec in records:
+            if rec.first_observed_at is None:
+                seen_local.setdefault(rec.ref, set()).add(history.first_recorded_at(rec))
+        ambiguous_local_refs = {ref for ref, vals in seen_local.items() if len(vals) > 1}
     for record, codes in zip(records, codes_by_record, strict=True):
         evidence_counts[record.package.evidence_kind] += 1
         age = ages.get(record.ref)
         if age is None:
-            age = finding_age(record, policy.as_of, policy.sla_days)
+            age = finding_age(record, policy.as_of, policy.sla_days, history=history)
+            if record.ref in ambiguous_local_refs:
+                age = {**age, "local_first_observed_at": None, "age_source": None,
+                       "age_days": None, "sla_overdue": None}
             ages[record.ref] = age
         asset = record.asset
         if workloads is not None:
@@ -501,20 +520,29 @@ def run(*, findings, workloads, kev_path, epss_path, coverage, policy,
     diagnostics["evidence_owner_unknown"] = sum(i["owner"] is None for i in items)
     if workloads is not None:
         diagnostics["finding_assets_without_workload_match"] = len(finding_assets - matched_assets)
+    sources = {
+        "finding_files": scanner_files,
+        "kev": kev_meta, "epss": epss_meta,
+        "inventory": "provided" if workloads else "not_provided",
+        "coverage": coverage_snapshot(
+            coverage, policy.as_of, timedelta(hours=policy.max_runtime_age_hours),
+        ),
+    }
+    if history is not None:
+        sources["observation_history"] = {
+            "state": "provided",
+            "schema": OBSERVATION_HISTORY_SCHEMA,
+            "scope": history.scope,
+            "capture_count": history.capture_count,
+            "last_recorded_at": history.last_recorded_at.isoformat() if history.last_recorded_at else None,
+        }
     report = {
         "schema_version": 3,
         "package_evidence_counts": evidence_counts,
         "package_diagnostics": diagnostic_summary,
-        "finding_age": age_summary(ages.values(), policy.sla_days is not None),
+        "finding_age": age_summary(ages.values(), policy.sla_days is not None, include_sources=history is not None),
         "policy": {**asdict(policy), "as_of": policy.as_of.isoformat()},
-        "sources": {
-            "finding_files": scanner_files,
-            "kev": kev_meta, "epss": epss_meta,
-            "inventory": "provided" if workloads else "not_provided",
-            "coverage": coverage_snapshot(
-                coverage, policy.as_of, timedelta(hours=policy.max_runtime_age_hours),
-            ),
-        },
+        "sources": sources,
         "diagnostics": dict(sorted(diagnostics.items())),
         "baseline": {
             "ordering": "severity, Inspector score if present, stable finding ref (not a vendor console order)",

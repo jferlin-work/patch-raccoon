@@ -3,8 +3,8 @@
 from ..diagnostics import BUNDLED_TOOL
 from .common import (
     FINDING_OVERLAP_NOTE, INFERRED_CHILD_CHECK, REBUILD_GUIDANCE, action_diagnostics, action_reasons,
-    action_surfaces, asset_key, asset_locations, counted_groups, coverage_label, print_rebuilds,
-    rebuild_index, rebuild_scope, scope_advisories, terminal, workload_evidence,
+    action_surfaces, asset_key, asset_locations, counted_groups, coverage_label, overdue_line,
+    print_rebuilds, rebuild_index, rebuild_scope, scope_advisories, terminal, workload_evidence,
 )
 from .overview import print_impact, print_protected_image_findings, print_run_trends
 
@@ -48,7 +48,7 @@ def _markdown(report, groups, stream, *, filtered):
             if value:
                 print(f"    {label}: {terminal(value, limit=None)}", file=stream)
         if group.get("overdue_findings"):
-            print(f"    Findings past your SLA in this change: {group['overdue_findings']}", file=stream)
+            print(f"    {overdue_line(group, 'change')}", file=stream)
         if diagnostics:
             print(f"    Diagnostics: {', '.join(diagnostics)}", file=stream)
         for entry, members in workload_evidence(group):

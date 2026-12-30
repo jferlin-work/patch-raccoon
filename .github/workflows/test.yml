@@ -61,7 +61,7 @@ jobs:
           # intentionally share a name with the dataclasses helper (F402).
           "$tools/bin/ruff" check --isolated --no-cache --target-version py311 --select E4,E9,F --ignore F402 .
           "$tools/bin/ty" check --python-version 3.11 --python-platform all --error-on-warning \
-            patchqueue/{api,inputs,adapters,pages,capture_index,inventory,oci,retirement,routing}.py
+            patchqueue/{api,inputs,adapters,pages,capture_index,inventory,oci,retirement,routing,observation_history}.py
 
   compatibility:
     needs: offline
