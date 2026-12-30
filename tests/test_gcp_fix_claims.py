@@ -231,3 +231,28 @@ class GCPFixClaims(unittest.TestCase):
         issue(self.yes)["affectedCpeUri"] = ["malformed"]
         with self.assertRaises(InputError):
             convert([self.yes], IMAGE)
+
+    def test_opposing_claims_join_when_paired_package_occurrence_supplies_arch(self):
+        pkg_occ = {
+            "kind": "PACKAGE",
+            "name": "projects/sample-project/occurrences/pkg-arch-1",
+            "resourceUri": "https://" + IMAGE,
+            "package": {
+                "name": "sample-lib",
+                "packageType": "OS",
+                "cpeUri": CPE,
+                "version": {"name": "1.2", "revision": "3", "epoch": 2},
+                "architecture": "X64",
+                "location": [{"path": "/example/lib"}],
+            },
+        }
+        data, counts = convert([pkg_occ, self.yes, self.no], IMAGE)
+        self.assertEqual(counts["package_occurrences"], 1)
+        self.assertEqual([row["package"]["arch"] for row in data["findings"]], ["X64", "X64"])
+        path = self.root / "paired.json"
+        path.write_text(json.dumps(data))
+        group, = diagnose([path], policy=self.policy, kev=self.kev)["queue"]
+        self.assertEqual((group["action"], group["findings"], group["fixed_version"]), ("VERIFY_FIX", 2, None))
+        for row in group["evidence"]:
+            self.assertNotIn("fix_scope_unverified", row["reasons"])
+            self.assertIn("conflicting_fix_reports", row["reasons"])

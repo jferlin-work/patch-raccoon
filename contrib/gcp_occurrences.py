@@ -1,6 +1,7 @@
 """Convert a scoped local Artifact Analysis v1 JSON export to Raccoon's portable input."""
 
 import argparse
+from collections import defaultdict
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -10,7 +11,8 @@ import sys
 from .private_files import save_new
 from patchqueue.adapters import (
     GCP_SOURCE, MAX_GCP_BASE_IMAGES, MAX_GCP_LAYER_COMMAND, MAX_GCP_LAYER_INDEX,
-    MAX_GCP_LAYER_TOKEN, SEVERITIES, fix, validate_gcp_layer_details,
+    MAX_GCP_LAYER_TOKEN, SEVERITIES, UNKNOWN_VALUE, fix, gcp_claim_manager,
+    validate_gcp_layer_details,
 )
 from patchqueue.inputs import (
     GCP_IMAGE_PATTERN as IMAGE_PATTERN,
@@ -164,28 +166,137 @@ def parse_layer_details(raw):
     return result or None
 
 
+PACKAGE_ARCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}", re.ASCII)
+_UNKNOWN_ARCH = object()
+
+
+def parse_package_arch(raw):
+    """Validate a package-level architecture token; never accept OCI platform strings."""
+    if raw is None or raw == "":
+        return _UNKNOWN_ARCH
+    value = string(raw, "package.architecture")
+    if value.upper() == "ARCHITECTURE_UNSPECIFIED" or value.lower() in UNKNOWN_VALUE:
+        return _UNKNOWN_ARCH
+    if not PACKAGE_ARCH.fullmatch(value):
+        raise InputError("Invalid package architecture.")
+    return value
+
+
+def _validate_occurrence_scope(row, project, image, seen):
+    match = OCCURRENCE.fullmatch(string(row.get("name"), "occurrence.name"))
+    asset = string(row.get("resourceUri"), "occurrence.resourceUri")
+    if not match or match[1] != project or asset.removeprefix("https://") != image:
+        raise InputError("Occurrence does not match the requested image digest and project.")
+    origin = match[0]
+    if origin in seen:
+        raise InputError("Duplicate occurrence. Check page boundaries and export scope.")
+    seen.add(origin)
+    return origin
+
+
+def _resolve_package_arch(by_exact, by_pkg, by_base_path, by_base, base_coords, path, has_cpe):
+    name, ver, mgr, eff_cpe = base_coords
+    base_no_cpe = (name, ver, mgr)
+    unpathed_archs = by_exact.get((*base_coords, None))
+    candidate = None
+    if path is None:
+        if unpathed_archs:
+            all_archs = by_pkg[base_coords]
+            if len(all_archs) == 1:
+                candidate = next(iter(all_archs))
+    else:
+        exact_archs = by_exact.get((*base_coords, path))
+        if exact_archs:
+            if len(exact_archs) == 1 and (not unpathed_archs or unpathed_archs == exact_archs):
+                candidate = next(iter(exact_archs))
+        elif has_cpe and unpathed_archs:
+            all_archs = by_pkg[base_coords]
+            if len(all_archs) == 1:
+                candidate = next(iter(all_archs))
+    if candidate is None or candidate is _UNKNOWN_ARCH:
+        return None
+    # Treat missing CPE as potentially overlapping concrete CPEs at the same package scope.
+    if has_cpe:
+        if path is None:
+            conflicts = by_pkg.get((*base_no_cpe, None), set())
+        else:
+            conflicts = by_exact.get((*base_no_cpe, None, path), set()) | by_exact.get((*base_no_cpe, None, None), set())
+    else:
+        if path is None:
+            conflicts = by_base.get(base_no_cpe, set())
+        else:
+            conflicts = by_base_path.get((*base_no_cpe, path), set()) | by_base_path.get((*base_no_cpe, None), set())
+    if conflicts - {candidate}:
+        return None
+    return candidate
+
+
 def convert(document, image):
     image = image.removeprefix("https://")
     if not IMAGE.fullmatch(image):
         raise InputError("Use an exact Artifact Registry image with a full sha256 digest, not a tag.")
     project = image.split("/")[1]
+    all_rows = list(occurrence_rows(document))
     counts = {"vulnerability_occurrences": 0, "other_occurrences_skipped": 0, "package_records": 0}
     findings, seen = {}, set()
-    for row in occurrence_rows(document):
+    package_occurrences = 0
+    by_exact = defaultdict(set)
+    by_pkg = defaultdict(set)
+    by_base_path = defaultdict(set)
+    by_base = defaultdict(set)
+    other_rows = []
+    for row in all_rows:
         kind = string(row.get("kind"), "occurrence.kind")
+        if kind != "PACKAGE":
+            other_rows.append((kind, row))
+            continue
+        if "vulnerability" in row:
+            raise InputError("Conflicting occurrence kind.")
+        _validate_occurrence_scope(row, project, image, seen)
+        package_occurrences += 1
+        pkg_obj = obj(row.get("package"), "package")
+        pkg_name = string(pkg_obj.get("name"), "package.name")
+        raw_manager = pkg_obj.get("packageType")
+        pkg_manager = optional_string(None if raw_manager == "" else raw_manager, "package.packageType")
+        raw_top_cpe = pkg_obj.get("cpeUri")
+        top_cpe = optional_string(None if raw_top_cpe == "" else raw_top_cpe, "package.cpeUri")
+        top_ver = version(pkg_obj["version"]) if pkg_obj.get("version") is not None else None
+        arch_token = parse_package_arch(pkg_obj.get("architecture"))
+        raw_locations = pkg_obj.get("location")
+        locations = list(rows(raw_locations, "package.location")) if raw_locations is not None else []
+        if not locations:
+            locations = [{}]
+        for loc in locations:
+            loc_obj = obj(loc, "package.location")
+            loc_path = loc_obj.get("path")
+            optional_string(loc_path, "package.location.path")  # Validate without trimming the path.
+            raw_loc_cpe = loc_obj.get("cpeUri")
+            loc_cpe = optional_string(None if raw_loc_cpe == "" else raw_loc_cpe, "package.location.cpeUri")
+            if top_cpe is not None and loc_cpe is not None and top_cpe != loc_cpe:
+                raise InputError("Conflicting package CPE URI.")
+            eff_cpe = loc_cpe if loc_cpe is not None else top_cpe
+            loc_ver = version(loc_obj["version"]) if loc_obj.get("version") is not None else None
+            if top_ver is not None and loc_ver is not None and top_ver != loc_ver:
+                raise InputError("Conflicting package version.")
+            eff_ver = loc_ver if loc_ver is not None else top_ver
+            if eff_ver is None:
+                raise InputError("Package occurrence lacks a concrete version.")
+            base_no_cpe = (pkg_name, eff_ver, gcp_claim_manager(pkg_manager))
+            base_coords = (*base_no_cpe, eff_cpe)
+            by_exact[(*base_coords, loc_path)].add(arch_token)
+            by_pkg[base_coords].add(arch_token)
+            by_base_path[(*base_no_cpe, loc_path)].add(arch_token)
+            by_base[base_no_cpe].add(arch_token)
+
+    for kind, row in other_rows:
         if kind != "VULNERABILITY":
-            if "vulnerability" in row:
+            if "vulnerability" in row or "package" in row:
                 raise InputError("Conflicting occurrence kind.")
             counts["other_occurrences_skipped"] += 1
             continue
-        match = OCCURRENCE.fullmatch(string(row.get("name"), "occurrence.name"))
-        asset = string(row.get("resourceUri"), "occurrence.resourceUri")
-        if not match or match[1] != project or asset.removeprefix("https://") != image:
-            raise InputError("Occurrence does not match the requested image digest and project.")
-        origin = match[0]
-        if origin in seen:
-            raise InputError("Duplicate occurrence. Check page boundaries and export scope.")
-        seen.add(origin)
+        if "package" in row:
+            raise InputError("Conflicting occurrence kind.")
+        origin = _validate_occurrence_scope(row, project, image, seen)
         note = NOTE.fullmatch(string(row.get("noteName"), "occurrence.noteName"))
         if not note:
             raise InputError("Missing valid advisory note identity.")
@@ -212,12 +323,19 @@ def convert(document, image):
             if not by_path:
                 by_path[None] = [None]
             for path, layer_list in by_path.items():
+                affected_cpe = patch.get("affected_cpe")
+                base_coords = (name, installed, gcp_claim_manager(manager), affected_cpe)
+                arch = _resolve_package_arch(
+                    by_exact, by_pkg, by_base_path, by_base, base_coords, path, affected_cpe is not None
+                )
                 # Keep the source occurrence for lookup; hash package evidence to keep IDs stable across row order.
-                key = [name, installed, manager, patch.get("affected_cpe"), path]
+                key = [name, installed, manager, affected_cpe, path]
+                if arch is not None:
+                    key.append(arch)
                 identifier = origin + ":" + sha256(json.dumps(key).encode()).hexdigest()[:24]
                 package = {"name": name, "reported_version": installed, "evidence_kind": "unknown"}
                 package.update(patch)
-                package.update({k: v for k, v in (("manager", manager), ("path", path)) if v is not None})
+                package.update({k: v for k, v in (("manager", manager), ("arch", arch), ("path", path)) if v is not None})
                 unique_layers = {}
                 for entry in layer_list:
                     if entry is not None:
@@ -233,9 +351,11 @@ def convert(document, image):
                 if identifier in findings and findings[identifier] != finding:
                     raise InputError("Conflicting package observations within one occurrence.")
                 findings[identifier] = finding
-    if not findings and counts["other_occurrences_skipped"]:
+    if not findings and (counts["other_occurrences_skipped"] or package_occurrences):
         raise InputError("No vulnerability occurrences in the supplied metadata. Export VULNERABILITY details.")
     counts["package_records"] = len(findings)
+    if package_occurrences:
+        counts["package_occurrences"] = package_occurrences
     return {"format": "patch-raccoon/v1", "source": GCP_SOURCE,
             "findings": [findings[key] for key in sorted(findings)],
             "conversion": {"scope": "supplied_occurrences_only", **counts}}, counts

@@ -109,9 +109,9 @@ patch-raccoon convert gcp "$EXPORT_JSON" --image "$IMAGE"
 patch-raccoon local private/gcp-portable.json
 ```
 
-Provide full package details for one digest as v1 REST occurrences, a combined array or the documented gcloud severity groups. Collect every REST page; a pending `nextPageToken` or nonempty `unreachable` means the export is incomplete. Missing package details, duplicate IDs, and mismatched projects or digests fail conversion. Publisher VEX states other than AFFECTED require manual review.
+Provide full package details for one digest as v1 REST occurrences, a combined array or the documented gcloud severity groups. Collect every REST page; a pending `nextPageToken` or nonempty `unreachable` means the export is incomplete. Missing package details, duplicate IDs, and mismatched projects or digests fail conversion. Publisher VEX states other than AFFECTED require manual review. Optionally include `kind="PACKAGE"` occurrences for the same exact image digest in the same export so unambiguous package-level `architecture` values can be attached; conflicting, unspecified, or missing `PACKAGE` entries leave architecture omitted.
 
-The converter keeps the advisory and occurrence ID, affected package and version, package severity, and applicable fix or no-fix. A different package or CPE is not treated as a version upgrade, and occurrence creation is not first-observed time. The result is artifact evidence, not proof of coverage, deployment or execution. Exports over the normalized 64 MiB limit need a narrower capture; no oversized output is saved. Keep the raw export private and use a fresh `--output-name` for later captures.
+The converter keeps the advisory and occurrence ID, affected package and version, unambiguous paired package architecture when supplied, package severity, and applicable fix or no-fix. A different package or CPE is not treated as a version upgrade, and occurrence creation is not first-observed time. The result is artifact evidence, not proof of coverage, deployment or execution. Exports over the normalized 64 MiB limit need a narrower capture; no oversized output is saved. Keep the raw export private and use a fresh `--output-name` for later captures.
 
 ## Choose where to track the work
 

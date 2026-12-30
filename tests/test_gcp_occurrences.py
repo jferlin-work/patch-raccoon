@@ -348,3 +348,244 @@ class GCPOccurrencesTest(unittest.TestCase):
                     doc["findings"][0]["package"].update(patch_pkg)
                     path.write_text(json.dumps(doc), encoding="utf-8")
                     diagnose(path, policy=policy)
+
+    def test_package_occurrence_architecture_grouping_and_counterexamples(self):
+        from datetime import UTC, datetime
+        import io
+        from patchqueue import Policy, diagnose
+        from patchqueue.output import render
+
+        img_b = "us-docker.pkg.dev/sample-project/example/web@sha256:" + "b" * 64
+        img_c = "us-docker.pkg.dev/sample-project/example/web@sha256:" + "c" * 64
+        cpe = "cpe:/o:example:linux:1"
+        fresh = "2026-06-16T11:00:00Z"
+        policy = Policy(datetime(2026, 6, 16, 12, 0, tzinfo=UTC))
+
+        def vuln_occ(img, occ_id, pkg="alpha-os", ver="1.0.0", path="/lib/alpha-os", manager="OS", occ_cpe=cpe):
+            issue = {
+                "affectedPackage": pkg,
+                "affectedVersion": {"name": ver},
+                "fixedVersion": {"name": "1.0.1"},
+                "packageType": manager,
+                "effectiveSeverity": "HIGH",
+                "affectedCpeUri": occ_cpe,
+                "fixedCpeUri": occ_cpe,
+                "fixedPackage": pkg,
+            }
+            if path is not None:
+                issue["fileLocation"] = [{"filePath": path}]
+            return {
+                "kind": "VULNERABILITY",
+                "name": f"projects/sample-project/occurrences/{occ_id}",
+                "resourceUri": "https://" + img,
+                "noteName": "projects/example/notes/CVE-2099-2000",
+                "vulnerability": {"severity": "HIGH", "packageIssue": [issue]},
+            }
+
+        def pkg_occ(img, occ_id, arch, pkg="alpha-os", ver="1.0.0", path="/lib/alpha-os", manager="OS",
+                    occ_cpe=cpe, loc_ver=None, loc_cpe=None):
+            entry = {"name": pkg, "packageType": manager, "architecture": arch}
+            if occ_cpe is not None:
+                entry["cpeUri"] = occ_cpe
+            if ver is not None:
+                entry["version"] = {"name": ver}
+            if path is not None or loc_ver is not None or loc_cpe is not None:
+                loc = {}
+                if path is not None:
+                    loc["path"] = path
+                if loc_ver is not None:
+                    loc["version"] = {"name": loc_ver}
+                if loc_cpe is not None:
+                    loc["cpeUri"] = loc_cpe
+                entry["location"] = [loc]
+            return {
+                "kind": "PACKAGE",
+                "name": f"projects/sample-project/occurrences/{occ_id}",
+                "resourceUri": "https://" + img,
+                "package": entry,
+            }
+
+        # Order independence + matching X64 across two digests groups 2 actions -> 1 shared PATCH.
+        a_v = vuln_occ(IMAGE, "va")
+        a_p = pkg_occ(IMAGE, "pa", "X64")
+        b_v = vuln_occ(img_b, "vb")
+        b_p = pkg_occ(img_b, "pb", "X64")
+        doc_a1, counts_a = convert([a_v, a_p], IMAGE)
+        doc_a2, _ = convert([a_p, a_v], IMAGE)
+        self.assertEqual(doc_a1, doc_a2)
+        self.assertEqual(counts_a["package_occurrences"], 1)
+        self.assertEqual(doc_a1["findings"][0]["package"]["arch"], "X64")
+        doc_b, _ = convert([b_v, b_p], img_b)
+
+        # Without PACKAGE occurrence, existing ID omits arch and stays separate.
+        doc_a_raw, _ = convert([a_v], IMAGE)
+        doc_b_raw, _ = convert([b_v], img_b)
+        self.assertNotIn("arch", doc_a_raw["findings"][0]["package"])
+        self.assertNotEqual(doc_a_raw["findings"][0]["id"], doc_a1["findings"][0]["id"])
+
+        # Counterexamples: X86/ARM64, ARCHITECTURE_UNSPECIFIED, conflict, pathed non-leakage, ALL vs NOARCH.
+        doc_c_arm, _ = convert([vuln_occ(img_c, "vc"), pkg_occ(img_c, "pc", "ARM64")], img_c)
+        doc_unspec, _ = convert([vuln_occ(img_b, "vu"), pkg_occ(img_b, "pu", "ARCHITECTURE_UNSPECIFIED")], img_b)
+        doc_conflict, _ = convert([
+            vuln_occ(IMAGE, "vcf"),
+            pkg_occ(IMAGE, "pcf1", "X64"),
+            pkg_occ(IMAGE, "pcf2", "X86"),
+        ], IMAGE)
+        self.assertNotIn("arch", doc_unspec["findings"][0]["package"])
+        self.assertNotIn("arch", doc_conflict["findings"][0]["package"])
+
+        # Pathed PACKAGE does not leak to a different path or pathless vulnerability.
+        doc_other_path, _ = convert([
+            vuln_occ(IMAGE, "vo1", path="/opt/vendored/alpha-os"),
+            vuln_occ(IMAGE, "vo2", path=None),
+            pkg_occ(IMAGE, "po", "X64", path="/lib/x86_64/alpha-os"),
+        ], IMAGE)
+        for f in doc_other_path["findings"]:
+            self.assertNotIn("arch", f["package"])
+
+        # Pathless PACKAGE resolves only when CPE is present and all PACKAGE entries agree.
+        doc_pathless_ok, _ = convert([vuln_occ(IMAGE, "vp1", path="/lib/alpha-os"), pkg_occ(IMAGE, "pp1", "X64", path=None)], IMAGE)
+        self.assertEqual(doc_pathless_ok["findings"][0]["package"]["arch"], "X64")
+        doc_pathless_nocpe, _ = convert([
+            vuln_occ(IMAGE, "vp2", path="/lib/alpha-os", occ_cpe=None),
+            pkg_occ(IMAGE, "pp2", "X64", path=None, occ_cpe=None),
+        ], IMAGE)
+        self.assertNotIn("arch", doc_pathless_nocpe["findings"][0]["package"])
+        # Pathless vulnerability does not pick unpathed X64 when a pathed X86 disagrees on the same image.
+        doc_pathless_vs_pathed, _ = convert([
+            vuln_occ(IMAGE, "vp3", path=None),
+            pkg_occ(IMAGE, "pp3a", "X64", path=None),
+            pkg_occ(IMAGE, "pp3b", "X86", path="/lib/i386/alpha-os"),
+        ], IMAGE)
+        self.assertNotIn("arch", doc_pathless_vs_pathed["findings"][0]["package"])
+        # Multi-arch image with distinct paths resolves each path cleanly.
+        doc_multi_arch_paths, _ = convert([
+            vuln_occ(IMAGE, "vm1", path="/lib/x86_64/alpha-os"),
+            vuln_occ(IMAGE, "vm2", path="/lib/i386/alpha-os"),
+            pkg_occ(IMAGE, "pm1", "X64", path="/lib/x86_64/alpha-os"),
+            pkg_occ(IMAGE, "pm2", "X86", path="/lib/i386/alpha-os"),
+        ], IMAGE)
+        self.assertEqual({f["package"]["path"]: f["package"]["arch"] for f in doc_multi_arch_paths["findings"]}, {
+            "/lib/x86_64/alpha-os": "X64",
+            "/lib/i386/alpha-os": "X86",
+        })
+        # Deprecated location-level version/cpeUri work cleanly.
+        doc_loc_fields, _ = convert([
+            vuln_occ(IMAGE, "vl"),
+            pkg_occ(IMAGE, "pl", "X64", ver=None, occ_cpe=None, loc_ver="1.0.0", loc_cpe=cpe),
+        ], IMAGE)
+        self.assertEqual(doc_loc_fields["findings"][0]["package"]["arch"], "X64")
+
+        # Missing-CPE PACKAGE entries overlap concrete-CPE lookups at the same scope and fail closed.
+        doc_cpe_conflict, _ = convert([
+            vuln_occ(IMAGE, "vcc", path="/lib/alpha-os", occ_cpe=cpe),
+            pkg_occ(IMAGE, "pcc1", "X64", path="/lib/alpha-os", occ_cpe=cpe),
+            pkg_occ(IMAGE, "pcc2", "X86", path="/lib/alpha-os", occ_cpe=None),
+        ], IMAGE)
+        self.assertNotIn("arch", doc_cpe_conflict["findings"][0]["package"])
+        doc_nocpe_vuln_conflict, _ = convert([
+            vuln_occ(IMAGE, "vncv", path=None, occ_cpe=None),
+            pkg_occ(IMAGE, "pncv1", "X64", path=None, occ_cpe=None),
+            pkg_occ(IMAGE, "pncv2", "X86", path=None, occ_cpe=cpe),
+        ], IMAGE)
+        self.assertNotIn("arch", doc_nocpe_vuln_conflict["findings"][0]["package"])
+
+        # Case-sensitive arch conflicts, UNSPECIFIED+X64, and "n/a" withhold arch safely.
+        for label, extra in (
+            ("case", [pkg_occ(IMAGE, "p1", "X64"), pkg_occ(IMAGE, "p2", "x64")]),
+            ("unspec", [pkg_occ(IMAGE, "p1", "X64"), pkg_occ(IMAGE, "p2", "ARCHITECTURE_UNSPECIFIED")]),
+            ("na", [pkg_occ(IMAGE, "p1", "n/a")]),
+            ("not_avail", [pkg_occ(IMAGE, "p1", "not available")]),
+        ):
+            with self.subTest(label=label):
+                out_doc, _ = convert([vuln_occ(IMAGE, f"v-{label}"), *extra], IMAGE)
+                self.assertNotIn("arch", out_doc["findings"][0]["package"])
+
+        # GCP manager case-aliasing joins PYTHON/python while keeping original manager spelling.
+        doc_py, _ = convert([
+            vuln_occ(IMAGE, "vpy", manager="PYTHON", occ_cpe=None),
+            pkg_occ(IMAGE, "ppy", "X64", manager="python", occ_cpe=None),
+        ], IMAGE)
+        self.assertEqual((doc_py["findings"][0]["package"]["manager"], doc_py["findings"][0]["package"]["arch"]),
+                         ("PYTHON", "X64"))
+
+        # ALL matches ALL across images; ALL vs NOARCH stays separate.
+        doc_all_a, _ = convert([vuln_occ(IMAGE, "vaa"), pkg_occ(IMAGE, "paa", "ALL")], IMAGE)
+        doc_all_b, _ = convert([vuln_occ(img_b, "vab"), pkg_occ(img_b, "pab", "ALL")], img_b)
+        doc_noarch_c, _ = convert([vuln_occ(img_c, "vnc"), pkg_occ(img_c, "pnc", "NOARCH")], img_c)
+
+        with TemporaryDirectory() as temp:
+            work = Path(temp)
+            wl = work / "wl.json"
+            wl.write_text(json.dumps({"workloads": [
+                {"resource_type": "CONTAINER_IMAGE", "resource_id": img, "workload": wname,
+                 "owner": "platform", "change_target": "sample/web", "observed_at": fresh,
+                 "deployed": True, "environment": "nonprod", "exposure": "private",
+                 "criticality": "standard", "privileged": False}
+                for img, wname in ((IMAGE, "web-a"), (img_b, "web-b"), (img_c, "web-c"))
+            ]}), encoding="utf-8")
+
+            def run_docs(label, docs):
+                paths = []
+                for idx, doc in enumerate(docs):
+                    p = work / f"{label}-{idx}.json"
+                    p.write_text(json.dumps(doc), encoding="utf-8")
+                    paths.append(p)
+                return diagnose(paths, policy=policy, workloads=wl), paths
+
+            rep_raw, _ = run_docs("raw", [doc_a_raw, doc_b_raw])
+            rep_x64, x64_paths = run_docs("x64", [doc_a1, doc_b])
+            rep_mixed, _ = run_docs("mixed", [doc_a1, doc_c_arm])
+            rep_unspec, _ = run_docs("unspec", [doc_a1, doc_unspec])
+            rep_all_noarch, _ = run_docs("allnoarch", [doc_all_a, doc_all_b, doc_noarch_c])
+
+            self.assertEqual(len(rep_raw["queue"]), 2)
+            self.assertEqual(len(rep_x64["queue"]), 1)
+            self.assertEqual((rep_x64["queue"][0]["findings"], rep_x64["queue"][0]["assets"]), (2, 2))
+            self.assertEqual(len(rep_mixed["queue"]), 2)
+            self.assertEqual(len(rep_unspec["queue"]), 2)
+            self.assertEqual(sorted(g["assets"] for g in rep_all_noarch["queue"]), [1, 2])
+
+            cli_x64 = subprocess.check_output(
+                [sys.executable, "-S", "-m", "patchqueue", "--findings", str(x64_paths[0]),
+                 "--findings", str(x64_paths[1]), "--workloads", str(wl),
+                 "--as-of", "2026-06-16T12:00:00Z", "--format", "json"],
+                cwd=ROOT, text=True,
+            )
+            self.assertEqual(json.loads(cli_x64)["queue"], json.loads(json.dumps(rep_x64["queue"])))
+
+            m_buf = io.StringIO()
+            render(rep_x64, "metrics-jsonl", m_buf)
+            self.assertEqual(json.loads(m_buf.getvalue())["actions_total"], 1)
+            for secret in ("X64", "alpha-os", "sample/web", IMAGE, img_b):
+                self.assertNotIn(secret, m_buf.getvalue())
+
+    def test_package_occurrence_validation_fails_closed(self):
+        def base_pkg(**overrides):
+            pkg = {"name": "alpha-os", "packageType": "OS", "cpeUri": "cpe:/o:example:linux:1",
+                   "version": {"name": "1.0.0"}, "architecture": "X64"}
+            pkg.update(overrides)
+            return {
+                "kind": "PACKAGE",
+                "name": "projects/sample-project/occurrences/pkg-1",
+                "resourceUri": "https://" + IMAGE,
+                "package": pkg,
+            }
+
+        bad_cases = [
+            [base_pkg(architecture="linux/amd64")],
+            [base_pkg(architecture="X64,ARM64")],
+            [base_pkg(architecture=False)],
+            [base_pkg(version=None)],
+            [base_pkg(location=[{"path": "/lib/a", "version": {"name": "2.0.0"}}])],
+            [base_pkg(location=[{"path": "/lib/a", "cpeUri": "cpe:/o:other:linux:2"}])],
+            [base_pkg()],  # PACKAGE-only with zero VULNERABILITY occurrences
+            [{**base_pkg(), "resourceUri": "https://" + IMAGE[:-1] + "b"}],
+            [{**base_pkg(), "vulnerability": {}}],
+            [{"kind": "DISCOVERY", "package": {}}],
+            [{**sample(), "package": {}}],
+            [base_pkg(), {**sample(), "name": "projects/sample-project/occurrences/pkg-1"}],
+        ]
+        for docs in bad_cases:
+            with self.subTest(docs=docs), self.assertRaises(InputError):
+                convert(docs, IMAGE)
