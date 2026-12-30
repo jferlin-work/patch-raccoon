@@ -86,9 +86,9 @@ flowchart LR
 | Layer | Supported formats & guarantees |
 |---|---|
 | **Primary findings** *(pick 1+)* | AWS Inspector `ListFindings` JSON or verified page capture directory · Trivy SchemaVersion 2 JSON · GCP Artifact Analysis v1 occurrences (via `patch-raccoon convert gcp`) · Scanner-neutral [`patch-raccoon/v1` JSON](docs/inputs.md#scanner-neutral-json) |
-| **Optional local context** | ECS `DescribeTasks` & Kubernetes Pod digest inventories (`convert ecs\|kubernetes`) · Multi-arch OCI `--digest-map` · Local CISA KEV JSON & daily FIRST EPSS (`.csv` / `.csv.gz`) · `npm query` `--package-graph` · SLSA `--base-lineage` · Reviewed AWS resource tags & `--retirement-scope` |
+| **Optional local context** | ECS `DescribeTasks` & Kubernetes Pod digest inventories (`convert ecs\|kubernetes`) · Multi-arch OCI `--digest-map` · Local CISA KEV JSON & daily FIRST EPSS (`.csv` / `.csv.gz`) · `npm query` `--package-graph` · SLSA `--base-lineage` · Opt-in local observation history (`observe` / `--observation-history`) · Reviewed AWS resource tags & `--retirement-scope` |
 | **Owner-only (`0600`) outputs** | First-view `brief` · Full `json` queue (v3) & `snapshot-json` trend baselines · Team-filtered `markdown`, `csv`, `csv-detail`, and `summary-csv` (`--handoff-owner` / `--handoff-target`) · Privacy-safe allowlisted `metrics-jsonl` · Opt-in offline CI `--gate` |
-| **Optional gated workflows** | Private `route` classification · Fail-closed grouped ticket `plan` (`exit 2` on held urgent `P0`/`P1` routes) · SHA-256-approved `deliver` / `tickets --apply` for **GitHub Issues**, **GitLab**, and **Jira Cloud / Server** backed by a `0600` SQLite ledger |
+| **Optional gated workflows** | `connect --init-routing` & `--discover` · Private `route` classification · Fail-closed grouped ticket `plan` (`exit 2` on held urgent `P0`/`P1` routes) · SHA-256-approved `deliver` (`--all-issues`, `--allow-route-assignees`) / `tickets --apply` for **GitHub Issues**, **GitLab**, and **Jira Cloud / Server** backed by a `0600` SQLite ledger |
 
 ## CLI at a glance
 
@@ -98,9 +98,11 @@ patch-raccoon local FILE            # Turn a local Inspector, Trivy, or portable
 patch-raccoon rank [options]        # Full offline ranker: 10 output formats, team handoffs, or CI gate
 patch-raccoon convert SUBCOMMAND    # Offline converters: ecs | kubernetes | gcp | npm | lineage
 patch-raccoon connect / run NAME    # Save a reusable local setup (no credentials stored) and run previews
+patch-raccoon observe               # Record exact finding observations into a 0600 local age ledger
 patch-raccoon weekly run|check      # Guided weekly preview under one timestamp + independent SHA-256 check
-patch-raccoon route / plan / deliver# Classify owner routes offline, draft capped plans, apply with approval
-patch-raccoon collect / fleet       # Optional read-only AWS CLI v2 capture & multi-account fleet rollup
+patch-raccoon route / plan / deliver # Classify owner routes offline, draft capped plans, apply with approval
+patch-raccoon aws / collect / fleet  # Plan/run read-only AWS CLI v2 capture & multi-account fleet rollup
+patch-raccoon tickets                # Preview per-action tickets from a saved run; --apply sends them
 ```
 
 ## Documentation map

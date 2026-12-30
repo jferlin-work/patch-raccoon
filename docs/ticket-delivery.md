@@ -47,7 +47,7 @@ Choose visibility and detail **per target** in its saved configuration or as sem
 
 Both elevated levels require explicit selection and are supported for delivery only to a verified private GitHub repository. On GitLab and Jira, they can be previewed offline but cannot be applied: the current APIs and writer checks do not establish the exact issue audience. Use `visibility=public` only for an audience you intentionally accept; it allows `reference-only` and no elevated evidence. No mode sends raw scanner records, configurations, credentials, asset or workload names, file paths, owners, tags or account IDs. Unrecognized or token-like strings are withheld from elevated fields. Observation fingerprints stay in the private ledger for GitLab and Jira; each attempted write adds an independent random delivery receipt persisted before submission. For a ticket reference, use the corresponding source run's private preview to identify its queue action. Delivering to more destinations creates separate issue histories.
 
-The first observation creates an issue. A changed observation adds a comment or note to the same open issue. An unchanged observation produces zero writes. The writer preserves human titles and descriptions, leaves closed issues alone and ignores older observations for an already mapped action. Removal from a scan does not close a ticket. The writer has no branch, merge, transition, assign or remediation operation.
+The first observation creates an issue. A changed observation adds a comment or note to the same open issue. An unchanged observation produces zero writes. The writer preserves human titles and descriptions, leaves closed issues alone and ignores older observations for an already mapped action. Removal from a scan does not close a ticket. The individual ticket writer has no branch, merge, transition, assign or remediation operation (grouped delivery supports opt-in create-time assignees; see [approved grouped delivery](#approved-grouped-delivery)).
 
 ## Bring an approved issue identity
 
@@ -137,7 +137,7 @@ and assignees with `--allow-assignee` (or `--allow-route-assignees`). Labels and
 GitHub usernames (`assignees`), numeric GitLab user IDs (`assignee_ids`), Jira Cloud `accountId`
 (at most one per issue), or Jira Server/Data Center username (at most one per issue). Note that
 `connect --discover` uses the configured read client (`gh`, `glab`, or Jira credentials; Jira also verifies
-anonymous-access denial before reading IDs), while grouped GitLab.com `deliver` commands use
+anonymous-access denial before reading IDs when confidential visibility is enabled, the default), while grouped GitLab.com `deliver` commands use
 `${PATCH_RACCOON_GITLAB_TOKEN_DIR}/gitlab.com.token`.
 Review the exact outbound payload in `private/group-approval-first.json` and use the separately
 printed approval digest to opt in:

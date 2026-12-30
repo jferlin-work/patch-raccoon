@@ -201,7 +201,7 @@ Act now (P0) | no-patch-lib (reported 1.2.3)
           <span class="ribbon-sub">Owner-only reports, locks &amp; SQLite ledgers</span>
         </div>
         <div class="ribbon-stat">
-          <span class="ribbon-num">537 Synthetic Tests</span>
+          <span class="ribbon-num">558 Synthetic Tests</span>
           <span class="ribbon-label">Deterministic offline replay &amp; link checks</span>
           <span class="ribbon-sub">Fail-closed exit 2 on held urgent routes</span>
         </div>
@@ -1155,7 +1155,7 @@ patch-raccoon route --findings examples/inspector.json \
         <p class="section-eyebrow">05 · CLI Tooling &amp; Complete Reference Library</p>
         <h2 class="section-title">Every CLI subcommand, output format, exit code, and operator manual</h2>
         <p class="section-lead">
-          Filter or search across all 18 <code>patch-raccoon</code> commands and 10 output formats, open
+          Filter or search across all 19 <code>patch-raccoon</code> commands and 10 output formats, open
           any operator manual in the Quick-Read drawer, or review our improvement decision matrix and recent release notes.
           Press <kbd class="kbd-hint">/</kbd> anywhere for instant search.
         </p>
@@ -1163,7 +1163,7 @@ patch-raccoon route --findings examples/inspector.json \
         <div class="reference-hub-card">
           <div class="tablist-scroller" role="tablist" aria-label="Tooling and documentation views">
             <button id="hub-tab-cli" class="tab-btn" role="tab" type="button" aria-selected="true" aria-controls="hub-panel-cli" tabindex="0" data-panel-target="hub-panel-cli">
-              CLI Command &amp; Format Explorer (18 Commands · 10 Formats)
+              CLI Command &amp; Format Explorer (19 Commands · 10 Formats)
             </button>
             <button id="hub-tab-docs" class="tab-btn" role="tab" type="button" aria-selected="false" aria-controls="hub-panel-docs" tabindex="-1" data-panel-target="hub-panel-docs">
               Complete Documentation Library (All 16 Guides)
@@ -1198,7 +1198,7 @@ patch-raccoon route --findings examples/inspector.json \
 
                 <div class="panel-kicker-row" style="margin-bottom: 0.9rem;">
                   <span>Installed Entrypoint: <code>patch-raccoon</code> (or <code>python3 -m contrib.cli</code>)</span>
-                  <span id="cli-visible-count">18 of 18 commands</span>
+                  <span id="cli-visible-count">19 of 19 commands</span>
                 </div>
 
                 <div class="cli-grid">
@@ -1294,7 +1294,7 @@ patch-raccoon route --findings examples/inspector.json \
                         <span class="cli-cmd-name">patch-raccoon convert gcp</span>
                         <span class="pill pill-p2">100% Offline</span>
                       </div>
-                      <p class="cli-summary">Convert scoped GCP Artifact Analysis v1 occurrences into <code>patch-raccoon/v1</code> portable JSON while preserving disputed vs. confirmed fix claims.</p>
+                      <p class="cli-summary">Convert scoped GCP Artifact Analysis v1 occurrences into <code>patch-raccoon/v1</code> portable JSON, preserving disputed fix claims, path-bound <code>layer_details</code>, and paired <code>PACKAGE</code> architecture.</p>
                     </div>
                     <div class="cli-meta-row">
                       <span>Flags: --image · --output-name</span>
@@ -1337,10 +1337,10 @@ patch-raccoon route --findings examples/inspector.json \
                         <span class="cli-cmd-name">patch-raccoon connect</span>
                         <span class="pill pill-p2">100% Offline</span>
                       </div>
-                      <p class="cli-summary">Save a reusable team setup (<code>private/NAME.json</code>) pairing one source, SLA policy, and optional destinations without storing credentials or auto-sync permissions.</p>
+                      <p class="cli-summary">Save a reusable team setup (<code>private/NAME.json</code>) pairing one source, SLA policy, and optional destinations without storing credentials; generate starter routing rules or discover read-only provider IDs.</p>
                     </div>
                     <div class="cli-meta-row">
-                      <span>Modes: --save · --preview · --check</span>
+                      <span>Modes: --save · --init-routing · --discover · --check</span>
                       <button class="copy-btn" type="button" data-copy="patch-raccoon connect --help">Copy</button>
                     </div>
                   </article>
@@ -1356,6 +1356,20 @@ patch-raccoon route --findings examples/inspector.json \
                     <div class="cli-meta-row">
                       <span>Writes: private/run-…/ (0700)</span>
                       <button class="copy-btn" type="button" data-copy="patch-raccoon run --help">Copy</button>
+                    </div>
+                  </article>
+
+                  <article class="cli-card" data-cli-cat="ops">
+                    <div>
+                      <div class="cli-card-top">
+                        <span class="cli-cmd-name">patch-raccoon observe</span>
+                        <span class="pill pill-p2">100% Offline</span>
+                      </div>
+                      <p class="cli-summary">Record exact-identity Inspector, Trivy, or portable finding observations into a monotonic <code>0600</code> local age ledger for opt-in <code>rank --observation-history --observation-scope</code> aging (native scanner timestamps take precedence).</p>
+                    </div>
+                    <div class="cli-meta-row">
+                      <span>Requires: --findings[-dir] · --history · --scope · --as-of</span>
+                      <button class="copy-btn" type="button" data-copy="patch-raccoon observe --help">Copy</button>
                     </div>
                   </article>
 
@@ -1436,10 +1450,10 @@ patch-raccoon route --findings examples/inspector.json \
                         <span class="cli-cmd-name">patch-raccoon deliver</span>
                         <span class="pill pill-p0">Approved Write</span>
                       </div>
-                      <p class="cli-summary"><code>prepare</code>, <code>apply</code>, <code>reconcile</code>, or export <code>receipts</code> for an approved grouped plan (<code>--sha256</code>). Enforces <code>0600</code> SQLite ledgers, <code>--noproxy "*"</code>, and <code>2xx</code>-only status checks.</p>
+                      <p class="cli-summary"><code>prepare</code> (including batch <code>--all-issues</code>, <code>--allow-route-labels</code> [GitHub], <code>--allow-route-assignees</code>, and <code>--discover-project-id</code>), <code>apply</code>, <code>reconcile</code>, or export <code>receipts</code> for an approved grouped plan (<code>--sha256</code>). Enforces <code>0600</code> SQLite ledgers, <code>--noproxy "*"</code>, and <code>2xx</code>-only status checks.</p>
                     </div>
                     <div class="cli-meta-row">
-                      <span>Requires: --approval · --sha256</span>
+                      <span>Requires: --approval · --sha256 · prepare: --all-issues</span>
                       <button class="copy-btn" type="button" data-copy="patch-raccoon deliver --help">Copy</button>
                     </div>
                   </article>
@@ -1797,6 +1811,8 @@ patch-raccoon route --findings examples/inspector.json \
                         <li><strong>Ranking speed &amp; RSS:</strong> Cut 20k-finding <code>diagnose()</code> + <code>render()</code> CPU by ~39% and 25k-finding peak RSS by 11.7 MiB; removed dead adapter helpers.</li>
                         <li><strong>Boundary hardening:</strong> Added <code>O_NONBLOCK</code> + <code>fstat</code> input verification, symlink refusal on outputs and <code>0600</code> SQLite ledgers, and <code>AWS_ENDPOINT_URL*</code> scrubbing.</li>
                         <li><strong>Contract &amp; single-source docs:</strong> Aligned snippets with queue v3 / real <code>evidence_kind</code> / <code>route</code> &amp; <code>deliver</code> flags and deduplicated <code>docs/walkthrough.html</code> into an offline redirect.</li>
+                        <li><strong>Streamlined ticket setup &amp; assignees:</strong> Added <code>connect --init-routing</code> &amp; <code>--discover</code>, direct <code>plan</code> with printed <code>Plan SHA-256</code>, batch <code>deliver prepare --all-issues --allow-route-assignees --discover-project-id</code>, and confidential owner-to-assignee routing across GitHub, GitLab, and Jira.</li>
+                        <li><strong>GCP provenance &amp; local age history:</strong> Preserved path-bound GCP <code>layer_details</code>, joined unambiguous <code>PACKAGE</code> occurrence architectures, and added opt-in <code>observe</code> / <code>--observation-history</code> <code>0600</code> local aging ledgers.</li>
                       </ul>
                     </div>
                     <div class="doc-card-actions">

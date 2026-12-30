@@ -1119,12 +1119,12 @@
     },
     "in-policy": {
       kind: "input",
-      eyebrow: "Input 05 · Governance & Ownership Rules (Optional)",
-      title: "SLA Policy Thresholds, Resource Tags & Routing Policy",
-      desc: "Applies custom severity SLA windows (e.g. CRITICAL=15d, HIGH=30d), reconciles reviewed AWS resource tags, and maps actions deterministically to GitHub, GitLab, or Jira destinations.",
-      audience: "Controls SLA breaches, routing & ticket plans",
-      mode: "Saved in private/<setup>.json via patch-raccoon connect",
-      flag: "--policy policy.json --routing-policy routing-policy.json",
+      eyebrow: "Input 05 · Governance, Ownership & Local Age History (Optional)",
+      title: "SLA Policy Thresholds, Resource Tags, Routing Policy & Observation History",
+      desc: "Applies custom severity SLA windows (e.g. CRITICAL=15d, HIGH=30d), reconciles reviewed AWS resource tags, maps actions deterministically to GitHub, GitLab, or Jira destinations, and reads opt-in 0600 local observation-history ledgers for Trivy/GCP aging.",
+      audience: "Controls SLA breaches, local aging, routing & ticket plans",
+      mode: "Saved in private/<setup>.json via patch-raccoon connect; age ledger via observe",
+      flag: "connect: --policy FILE --routing-policy FILE | rank: --observation-history FILE --observation-scope SCOPE",
       inputs: ["in-policy"],
       outputs: ["out-queue", "out-tickets"],
       stages: ["st-1", "st-3", "st-5"],
@@ -1386,7 +1386,7 @@
     if (rt === "k8s") authParts.push("kubectl Pod read in 1 namespace");
     if (dst === "github") authParts.push("gh CLI Issues write on private repo");
     if (dst === "jira") authParts.push("0600 <site>.netrc in PATCH_RACCOON_JIRA_NETRC_DIR");
-    if (dst === "gitlab") authParts.push("glab session with Issues/Notes write");
+    if (dst === "gitlab") authParts.push("glab session (discover/issues) + PATCH_RACCOON_GITLAB_TOKEN_DIR/gitlab.com.token (grouped deliver)");
 
     if (elTrustAuth) {
       elTrustAuth.textContent = authParts.length
@@ -1472,12 +1472,15 @@
 
     if (dst === "local") {
       connectParts.push("  --destination none --save team-pilot");
-    } else if (dst === "github") {
-      connectParts.push("  --target github:sample-org/security-review --save team-pilot");
-    } else if (dst === "jira") {
-      connectParts.push("  --target 'jira:sample-team.atlassian.net/SEC/10001;security_level_id=10021' --save team-pilot");
     } else {
-      connectParts.push("  --target gitlab:sample-group/security/review --save team-pilot");
+      connectParts.push("  --init-routing team-pilot-routing");
+      if (dst === "github") {
+        connectParts.push("  --target github:sample-org/security-review --save team-pilot");
+      } else if (dst === "jira") {
+        connectParts.push("  --target 'jira:sample-team.atlassian.net/SEC/10001;security_level_id=10021' --save team-pilot");
+      } else {
+        connectParts.push("  --target gitlab:sample-group/security/review --save team-pilot");
+      }
     }
 
     p3Lines.push(connectParts.join(" \\\n"));
@@ -1488,7 +1491,9 @@
       p3Lines.push("patch-raccoon run team-pilot");
     }
     const p3Cmd = p3Lines.join("\n");
-    const p3Chips = ["private/team-pilot.json (0600)", "private/run-<timestamp>/brief.txt", "private/run-<timestamp>/queue.json"];
+    const p3Chips = dst === "local"
+      ? ["private/team-pilot.json (0600)", "private/run-<timestamp>/brief.txt", "private/run-<timestamp>/queue.json"]
+      : ["private/team-pilot.json (0600)", "private/team-pilot-routing.json (0600)", "private/run-<timestamp>/{brief.txt,queue.json,routing.json,draft.md,tickets.json}"];
 
     /* Phase 4: Weekly Verification & Optional Gated Ticket Delivery */
     const p4Lines = [];
@@ -1510,16 +1515,29 @@
       const targetName = dst === "github"
         ? "github:sample-org/security-review"
         : (dst === "jira" ? "jira:sample-team.atlassian.net/SEC" : "gitlab:sample-group/security/review");
+      const discoverComment = dst === "jira"
+        ? "# 1. Discover read-only provider IDs (project, issue type, security level):"
+        : "# 1. Discover read-only numeric project ID:";
+      const transportNote = dst === "github" ? "via gh api" : "2xx-only, no proxy";
+      const prepareFlags = dst === "github"
+        ? "  --all-issues --allow-route-labels --allow-route-assignees --discover-project-id \\"
+        : "  --all-issues --allow-route-assignees --discover-project-id \\";
       p4Boundary = "Offline Plan → Explicit Approved Write";
       p4IsNet = true;
-      p4Lines.push("# 1. Build fail-closed grouped ticket plan offline (exits 2 if any P0/P1 route is held):");
-      p4Lines.push("patch-raccoon plan team-pilot --only '" + targetName + "' \\");
-      p4Lines.push("  --queue \"$RUN_DIR/queue.json\" --minimum-priority P1 --cap 10 --out weekly-review");
+      p4Lines.push(discoverComment);
+      p4Lines.push("patch-raccoon connect --config team-pilot --discover");
       p4Lines.push("");
-      p4Lines.push("# 2. Inspect private/ticket-review-weekly-review.json, prepare approval, then apply (2xx-only, no proxy):");
+      p4Lines.push("# 2. Build fail-closed grouped ticket plan directly from saved setup (exits 2 if any P0/P1 route is held):");
+      p4Lines.push("patch-raccoon plan team-pilot --only '" + targetName + "' \\");
+      if (src === "aws") {
+        p4Lines.push("  --capture private/capture-01 \\");
+      }
+      p4Lines.push("  --minimum-priority P1 --cap 10 --out weekly-review");
+      p4Lines.push("");
+      p4Lines.push("# 3. Inspect private/ticket-review-weekly-review.json, batch-prepare approval with Plan SHA-256, then apply (" + transportNote + "):");
       p4Lines.push("patch-raccoon deliver prepare team-pilot --only '" + targetName + "' \\");
       p4Lines.push("  --plan private/ticket-review-weekly-review.json --approval weekly-review \\");
-      p4Lines.push("  --project-id \"$VERIFIED_PROJECT_ID\" --issue \"$REVIEWED_ISSUE_ID\" \\");
+      p4Lines.push(prepareFlags);
       p4Lines.push("  --sha256 \"$REVIEWED_PLAN_SHA256\"");
       p4Lines.push("patch-raccoon deliver apply team-pilot --only '" + targetName + "' \\");
       p4Lines.push("  --plan private/ticket-review-weekly-review.json --approval weekly-review \\");
@@ -1669,10 +1687,10 @@
     "setup.md": {
       track: "Start & Contracts",
       title: "Setup & Least-Privilege Readers",
-      lead: "How to start from local files, save reusable setups without storing credentials, configure SLA policy JSON, and create minimal read-only AWS SSO permission sets.",
+      lead: "How to start from local files, save reusable setups without storing credentials, configure SLA and starter routing policies, discover read-only provider IDs, and create minimal read-only AWS SSO permission sets.",
       points: [
         "Saved setups (private/NAME.json) store scope, paths, and SLA thresholds—never tokens or secrets.",
-        "AWS Inspector collection needs only inspector2:ListFindings on a short-lived member-account reader.",
+        "Use --init-routing NAME to generate a starter policy and --discover to query read-only project/type/security-level IDs.",
         "Destination checks (--check destination) verify project read access without creating issues."
       ],
       cmd: "umask 077 && mkdir -p private\npatch-raccoon connect --source file --file examples/inspector.json \\\n  --policy examples/setups/policy.json --destination none --save team\npatch-raccoon run team"
@@ -1680,10 +1698,10 @@
     "inputs.md": {
       track: "Start & Contracts",
       title: "Local Input Contract, Limits & Python API",
-      lead: "Exact JSON/CSV schemas for Inspector v2, Trivy v2, scanner-neutral patch-raccoon/v1, runtime workloads, KEV, daily EPSS, offline wheel builds, and the Python diagnose() API.",
+      lead: "Exact JSON/CSV schemas for Inspector v2, Trivy v2, scanner-neutral patch-raccoon/v1, runtime workloads, KEV, daily EPSS, opt-in local observation history, offline wheel builds, and the Python diagnose() API.",
       points: [
         "All inputs are verified as regular files via O_NONBLOCK + fstat with strict byte budgets.",
-        "First-observation timestamps (firstObservedAt) drive SLA elapsed age; missing dates stay unknown.",
+        "First-observation timestamps (firstObservedAt) drive SLA elapsed age; use observe plus --observation-history/--observation-scope for opt-in local aging.",
         "Includes offline wheel build instructions (pip wheel --no-deps .) and patchqueue.diagnose() usage."
       ],
       cmd: "python3 -c 'from patchqueue import diagnose\nreport = diagnose(\"examples/portable.json\")\nprint(len(report[\"queue\"]))'"
@@ -1779,22 +1797,22 @@
     "ticket-planning.md": {
       track: "Routing, Tickets & Evaluation",
       title: "Offline Grouped Ticket Planning & Urgent Holds",
-      lead: "Draft bounded, capped issue batches offline from a saved setup and ranked queue while enforcing fail-closed holds on unverified urgent work.",
+      lead: "Draft bounded, capped issue batches offline directly from a saved setup (printing Plan SHA-256) while enforcing fail-closed holds on unverified urgent work.",
       points: [
+        "Omit --queue on saved local-file setups (or pass --capture DIR on AWS setups) and print Plan SHA-256 directly.",
         "Any held P0 or P1 action aborts deliverable plan generation with exit 2 (never silently omitted).",
-        "Explicit --verify-base-image drafts review-only base-image verification tasks without claiming lineage.",
-        "--preview-only produces a non-deliverable local review draft when inspecting held routes."
+        "Explicit --verify-base-image drafts review-only tasks; --preview-only writes a non-deliverable draft."
       ],
       cmd: "patch-raccoon plan --help"
     },
     "ticket-delivery.md": {
       track: "Routing, Tickets & Evaluation",
       title: "Approved Ticket Delivery (GitHub, GitLab & Jira)",
-      lead: "Two-step cryptographic plan approval, reference-only outbound privacy defaults, 0600 SQLite idempotency ledgers, and 2xx-only proxy-bypassing HTTPS transport.",
+      lead: "Two-step cryptographic plan approval with batch --all-issues, --allow-route-assignees, and --discover-project-id, reference-only privacy defaults, 0600 SQLite ledgers, and 2xx-only proxy-bypassing HTTPS transport.",
       points: [
-        "Defaults to visibility=confidential;detail=reference-only—no raw paths, accounts, or hostnames sent.",
-        "Persists intent receipts in a 0600 SQLite ledger before submission to prevent duplicate issue spam.",
-        "Jira and GitLab transports enforce --noproxy '*' and 2xx-only verification (3xx redirects rejected)."
+        "Prepare all planned issues together with --all-issues, --allow-route-labels (GitHub), --allow-route-assignees, and --discover-project-id.",
+        "Defaults to visibility=confidential;detail=reference-only; create-time assignees require confidential visibility.",
+        "Persists intent receipts in a 0600 SQLite ledger and enforces --noproxy '*' with 2xx-only verification."
       ],
       cmd: "patch-raccoon deliver --help"
     },
@@ -1845,11 +1863,11 @@
     "../CHANGELOG.md": {
       track: "Decision Matrix & Workflow",
       title: "Changelog & Measured Improvements",
-      lead: "Concise record of user-visible improvements, boundary hardening, startup/ranking speedups, and contract updates across releases.",
+      lead: "Concise record of user-visible improvements, streamlined ticket workflows, GCP provenance/architecture joins, local observation history, hardening, and speedups across releases.",
       points: [
-        "Lazy CLI/API imports cut --version (~59%) and connect --help (~40%) startup latency while isolating AWS and tracker clients.",
-        "20k-finding diagnose() + render() CPU cut by ~39% and 25k-finding peak RSS reduced by 11.7 MiB.",
-        "O_NONBLOCK + fstat input checks, 0600 atomic outputs/SQLite ledgers, and single-source offline walkthrough."
+        "Added connect --init-routing/--discover, direct plan Plan SHA-256, and batch deliver prepare with owner-to-assignee routing.",
+        "Preserved path-bound GCP layer_details, joined unambiguous PACKAGE occurrence architectures, and added observe / --observation-history aging.",
+        "O_NONBLOCK + fstat input checks, 0600 atomic outputs/SQLite ledgers, lazy startup, and 20k CPU/RSS gains."
       ],
       cmd: "patch-raccoon --version"
     }
@@ -1932,7 +1950,7 @@
     { title: "02 · Visual Walkthrough: 4 Evidence Planes", sub: "Pinned multi-plane parallax plates & Without/With contrast", kind: "Section", target: "#evidence-planes" },
     { title: "03 · Live Triage Simulator & Output Workbench", sub: "Toggle KEV, workloads & routing gate; view Brief, MD & JSONL", kind: "Section", target: "#workbench" },
     { title: "04 · End-to-End Setup Configurator", sub: "Tailored 4-phase POSIX setup for File/AWS/GCP × ECS/K8s × Tracker", kind: "Section", target: "#setup-guide" },
-    { title: "05 · CLI Command Explorer & 16-Guide Docs Hub", sub: "Filter all 18 CLI subcommands, 10 output formats & 16 manuals", kind: "Section", target: "#tooling-and-docs" },
+    { title: "05 · CLI Command Explorer & 16-Guide Docs Hub", sub: "Filter all 19 CLI subcommands, 10 output formats & 16 manuals", kind: "Section", target: "#tooling-and-docs" },
     { title: "Decision Matrix & Changelog", sub: "How we evaluate improvements, commit discipline & recent measured updates", kind: "Section", target: "#tooling-and-docs", hubTab: "hub-tab-decisions" }
   ];
 
