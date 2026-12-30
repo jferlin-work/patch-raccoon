@@ -10,6 +10,7 @@
 - **Decision matrix & contributor workflow:** Document how improvements are evaluated and recorded in [`CONTRIBUTING.md`](CONTRIBUTING.md#decision-matrix) and the interactive reference hub.
 - **Streamlined ticket setup, ID discovery & assignee routing:** Add `connect --init-routing` / `--routing-policy` / `--discover` (read-only project, issue-type, and security-level IDs), direct `plan` from saved setups with printed `Plan SHA-256`, batch `deliver prepare` flags (`--all-issues`, `--allow-route-labels`, `--allow-route-assignees`, `--discover-project-id`), and confidential owner-to-assignee delivery across GitHub, GitLab, Jira Cloud, and Jira Server/Data Center.
 - **Path-bound GCP `layerDetails` provenance:** Preserve validated `fileLocation[].layerDetails` (`index`, `diff_id`, `chain_id`, `command`, `base_images`) in portable `package.layer_details` and private `package_context.gcp_layer_details` (plus `layer_details_incomplete` when unattributed entries share the same path) without altering ranking, action IDs, fix claims, rebuild recommendations, or `metrics-jsonl`.
+- **Package-level GCP architecture evidence:** Join validated, unambiguous `kind: "PACKAGE"` occurrence `architecture` values onto matching `VULNERABILITY` rows in `contrib.gcp_occurrences` so matching OS/native packages can group safely across images while differing, unspecified, missing, or conflicting architectures stay separate (preserving existing finding IDs when absent).
 
 ## 0.6.0
 
