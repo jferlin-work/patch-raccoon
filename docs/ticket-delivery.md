@@ -117,7 +117,7 @@ patch-raccoon deliver prepare team --only github:example/review \
 Repeat `--issue` for multiple explicit groups, at most 50 and within the review's issue cap.
 For a streamlined setup-to-delivery flow across GitHub, GitLab, or Jira, generate a starter policy,
 discover read-only provider IDs (`project_id`, plus Jira `issue_type_ids` and `security_level_ids`),
-plan directly from the saved setup, and batch-approve every planned issue, route label, and route assignee:
+plan directly from the saved setup, and batch-approve every planned issue (`--all-issues` requires a non-empty plan with more than 0 issues and is capped at 50 issues per batch), route label, and route assignee:
 
 ```sh
 patch-raccoon connect --source file --file examples/portable.json \

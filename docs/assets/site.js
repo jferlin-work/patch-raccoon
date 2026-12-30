@@ -1421,6 +1421,8 @@
     } else if (src === "aws") {
       p2Boundary = "Read-Only AWS CLI Capture";
       p2IsNet = true;
+      p2Lines.push("# Create private/scope-filters.json first (Inspector filterCriteria JSON; see docs/collection.md),");
+      p2Lines.push("# or preview the single-account starter plan instead with: patch-raccoon aws");
       p2Lines.push("# Authenticate short-lived reader session & collect verified Inspector pages:");
       p2Lines.push("aws sso login --profile raccoon-read");
       p2Lines.push("patch-raccoon collect --profile raccoon-read --region us-east-1 \\");
@@ -1458,17 +1460,20 @@
     const p2Cmd = p2Lines.join("\n");
 
     /* Phase 3: Save Setup & Generate Private Queue + Scoped Handoffs */
-    const p3Lines = ["umask 077"];
-    const connectParts = ["patch-raccoon connect"];
+    const setupName = dst === "jira" ? "team-pilot-preview" : "team-pilot";
+    const connectScopeParts = [];
     if (src === "aws") {
-      connectParts.push("  --source aws --profile raccoon-read --region us-east-1 --account 111111111111");
+      connectScopeParts.push("  --source aws --profile raccoon-read --region us-east-1 --account 111111111111");
     } else {
-      connectParts.push("  --source file " + findingsFlag);
+      connectScopeParts.push("  --source file " + findingsFlag);
     }
     if (rt !== "none") {
-      connectParts.push("  --workloads private/workloads.json");
+      connectScopeParts.push("  --workloads private/workloads.json");
     }
-    connectParts.push("  --policy examples/setups/policy.json");
+    connectScopeParts.push("  --policy examples/setups/policy.json");
+
+    const p3Lines = ["umask 077"];
+    const connectParts = ["patch-raccoon connect", ...connectScopeParts];
 
     if (dst === "local") {
       connectParts.push("  --destination none --save team-pilot");
@@ -1477,7 +1482,7 @@
       if (dst === "github") {
         connectParts.push("  --target github:sample-org/security-review --save team-pilot");
       } else if (dst === "jira") {
-        connectParts.push("  --target 'jira:sample-team.atlassian.net/SEC/10001;security_level_id=10021' --save team-pilot");
+        connectParts.push("  --target jira:sample-team.atlassian.net/SEC --save team-pilot-preview");
       } else {
         connectParts.push("  --target gitlab:sample-group/security/review --save team-pilot");
       }
@@ -1486,14 +1491,14 @@
     p3Lines.push(connectParts.join(" \\\n"));
     p3Lines.push("");
     if (src === "aws") {
-      p3Lines.push("patch-raccoon run team-pilot --capture private/capture-01");
+      p3Lines.push("patch-raccoon run " + setupName + " --capture private/capture-01");
     } else {
-      p3Lines.push("patch-raccoon run team-pilot");
+      p3Lines.push("patch-raccoon run " + setupName);
     }
     const p3Cmd = p3Lines.join("\n");
     const p3Chips = dst === "local"
       ? ["private/team-pilot.json (0600)", "private/run-<timestamp>/brief.txt", "private/run-<timestamp>/queue.json"]
-      : ["private/team-pilot.json (0600)", "private/team-pilot-routing.json (0600)", "private/run-<timestamp>/{brief.txt,queue.json,routing.json,draft.md,tickets.json}"];
+      : ["private/" + setupName + ".json (0600)", "private/team-pilot-routing.json (0600)", "private/run-<timestamp>/{brief.txt,queue.json,routing.json,draft.md,tickets.json}"];
 
     /* Phase 4: Weekly Verification & Optional Gated Ticket Delivery */
     const p4Lines = [];
@@ -1525,16 +1530,29 @@
       p4Boundary = "Offline Plan → Explicit Approved Write";
       p4IsNet = true;
       p4Lines.push(discoverComment);
-      p4Lines.push("patch-raccoon connect --config team-pilot --discover");
+      p4Lines.push("patch-raccoon connect --config " + setupName + " --discover");
       p4Lines.push("");
-      p4Lines.push("# 2. Build fail-closed grouped ticket plan directly from saved setup (exits 2 if any P0/P1 route is held):");
+      if (dst === "jira") {
+        p4Lines.push("# 2. Replace 10001 and 10021 with discovered IDs and save team-pilot (connect never overwrites an existing setup):");
+        p4Lines.push([
+          "patch-raccoon connect",
+          ...connectScopeParts,
+          "  --routing-policy private/team-pilot-routing.json",
+          "  --target 'jira:sample-team.atlassian.net/SEC/10001;security_level_id=10021' --save team-pilot"
+        ].join(" \\\n"));
+        p4Lines.push("");
+        p4Chips.push("private/team-pilot.json (0600)");
+      }
+      const planStep = dst === "jira" ? "3" : "2";
+      const deliverStep = dst === "jira" ? "4" : "3";
+      p4Lines.push("# " + planStep + ". Build fail-closed grouped ticket plan directly from saved setup (exits 2 if any P0/P1 route is held):");
       p4Lines.push("patch-raccoon plan team-pilot --only '" + targetName + "' \\");
       if (src === "aws") {
         p4Lines.push("  --capture private/capture-01 \\");
       }
       p4Lines.push("  --minimum-priority P1 --cap 10 --out weekly-review");
       p4Lines.push("");
-      p4Lines.push("# 3. Inspect private/ticket-review-weekly-review.json, batch-prepare approval with Plan SHA-256, then apply (" + transportNote + "):");
+      p4Lines.push("# " + deliverStep + ". Inspect private/ticket-review-weekly-review.json, batch-prepare approval with Plan SHA-256, then apply (" + transportNote + "):");
       p4Lines.push("patch-raccoon deliver prepare team-pilot --only '" + targetName + "' \\");
       p4Lines.push("  --plan private/ticket-review-weekly-review.json --approval weekly-review \\");
       p4Lines.push(prepareFlags);
