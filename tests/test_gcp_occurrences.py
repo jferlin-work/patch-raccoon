@@ -589,3 +589,39 @@ class GCPOccurrencesTest(unittest.TestCase):
         for docs in bad_cases:
             with self.subTest(docs=docs), self.assertRaises(InputError):
                 convert(docs, IMAGE)
+
+    def test_vulnerability_package_type_empty_string_and_invalid_types(self):
+        base = sample()
+        base["vulnerability"]["packageIssue"] = [base["vulnerability"]["packageIssue"][0]]
+        base["vulnerability"]["packageIssue"][0].pop("packageType")
+
+        empty_vuln = copy.deepcopy(base)
+        empty_vuln["vulnerability"]["packageIssue"][0]["packageType"] = ""
+        base_doc, _ = convert([base], IMAGE)
+        empty_doc, _ = convert([empty_vuln], IMAGE)
+        self.assertEqual(empty_doc, base_doc)
+        self.assertNotIn("manager", empty_doc["findings"][0]["package"])
+
+        # Empty packageType on both VULNERABILITY and PACKAGE joins architecture consistently.
+        pkg_empty = {
+            "kind": "PACKAGE",
+            "name": "projects/sample-project/occurrences/pkg-empty",
+            "resourceUri": "https://" + IMAGE,
+            "package": {
+                "name": "sample-lib",
+                "packageType": "",
+                "version": {"name": "1.2", "revision": "3", "epoch": 2},
+                "architecture": "X64",
+                "location": [{"path": "/example/lib"}],
+            },
+        }
+        joined_doc, _ = convert([empty_vuln, pkg_empty], IMAGE)
+        self.assertEqual(joined_doc["findings"][0]["package"]["arch"], "X64")
+        self.assertNotIn("manager", joined_doc["findings"][0]["package"])
+
+        for bad_type in (False, 0, [], {}, "   "):
+            with self.subTest(packageType=bad_type):
+                bad_vuln = copy.deepcopy(base)
+                bad_vuln["vulnerability"]["packageIssue"][0]["packageType"] = bad_type
+                with self.assertRaisesRegex(InputError, "package\\.packageType"):
+                    convert([bad_vuln], IMAGE)
