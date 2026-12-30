@@ -68,7 +68,7 @@ def route_index(routing, report):
     return result
 
 
-def select_route(routes, destination, key, scopes, held, *, base_review=False):
+def select_route(routes, destination, key, scopes, held, *, base_review=False, stale_workload=False):
     """A routing label may only select the already configured, explicit destination."""
     if routes is None:
         return {}
@@ -94,8 +94,12 @@ def select_route(routes, destination, key, scopes, held, *, base_review=False):
         except DeliveryError:
             held[key] = "invalid_route_fields"
             return None
-    if route["destination"] not in {target_name(destination), target_spec(destination),
-                                    target_spec(destination).partition(";")[0]}:
+    allowed_destinations = {
+        target_name(destination).casefold(),
+        target_spec(destination).casefold(),
+        target_spec(destination).partition(";")[0].casefold(),
+    }
+    if not isinstance(route["destination"], str) or route["destination"].casefold() not in allowed_destinations:
         held[key] = "route_targets_another_destination"
         return None
     if any(s["owner"] != item["owner"] or s["route"] != route or s["status"] != "resolved"
@@ -104,6 +108,9 @@ def select_route(routes, destination, key, scopes, held, *, base_review=False):
         return None
     if {(asset_key(s["asset"]), s["workload"]) for s in item["scopes"]} != scopes:
         held[key] = "route_scope_mismatch"
+        return None
+    if stale_workload:
+        held[key] = "workload_context_stale"
         return None
     return item
 
@@ -151,7 +158,14 @@ def action_drafts(report, destination, routes, exceptions, held, *, verify_base_
                                or row["fixed_version"] != action["fixed_version"]
                                or row["change_target"] != action["change_target"] for row in evidence):
             raise PlannerInputError("Inconsistent action evidence.")
-        scopes = {(asset_key(row["asset"]), row["workload"]) for row in evidence}
+        scopes = {
+            (asset_key(row["asset"]), row["workload"] if row["context_state"] == "fresh" else None)
+            for row in evidence
+        }
+        stale_workload = any(
+            row["workload"] is not None and row["context_state"] != "fresh"
+            for row in evidence
+        )
         exception = exceptions.pop(key, None)
         if exception and (action["action"] == "PATCH" or action["fixed_version"] or not all(
                 "package_fix_reported_unavailable" in row["reasons"]
@@ -172,7 +186,10 @@ def action_drafts(report, destination, routes, exceptions, held, *, verify_base_
             if not route.get("rule_ids") or any(not scope.get("rule_ids") for scope in route["scopes"]):
                 held[key] = "route_not_resolved"
                 continue
-        mapped = select_route(routes, destination, key, scopes, held, base_review=base_review)
+        mapped = select_route(
+            routes, destination, key, scopes, held,
+            base_review=base_review, stale_workload=stale_workload,
+        )
         if mapped is None:
             continue
         owners = {e["owner"] for e in evidence if known(e["owner"])}

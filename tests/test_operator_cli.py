@@ -94,6 +94,50 @@ assert "patchqueue.routing" not in sys.modules
         self.assertIn("blocked", self.invoke("rank", "--demo", "--gate", "kev-or-critical-live-fix", code=1)[0])
         self.assertFalse(self.private.exists())
 
+    def test_demo_top_injection_respects_format_and_explicit_top(self):
+        expected_out, _ = self.invoke("rank", "--demo", "--format", "metrics-jsonl")
+        expected = json.loads(expected_out)
+        self.assertEqual(expected["comparison_size"], 20)
+        self.assertEqual(expected["urgent_findings_outside_severity_top"], 4)
+
+        for args in (
+            ("demo", "--format", "metrics-jsonl"),
+            ("demo", "--format=metrics-jsonl"),
+            ("demo", "--format", "brief", "--format", "metrics-jsonl"),
+            ("demo", "--fo", "metrics-jsonl"),
+            ("demo", "--for", "metrics-jsonl"),
+            ("demo", "--form=metrics-jsonl"),
+            ("demo", "--forma", "metrics-jsonl"),
+        ):
+            with self.subTest(args=args):
+                out, _ = self.invoke(*args)
+                self.assertEqual(out, expected_out)
+
+        default_brief, _ = self.invoke("demo")
+        for args in (
+            ("demo", "--format", "brief"),
+            ("demo", "--format=brief"),
+            ("demo", "--fo=brief"),
+            ("demo", "--format", "metrics-jsonl", "--format", "brief"),
+            ("rank", "--demo", "--top", "2"),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.invoke(*args)[0], default_brief)
+
+        for args in (
+            ("demo", "--format", "metrics-jsonl", "--top", "5"),
+            ("demo", "--format=metrics-jsonl", "--top=5"),
+            ("demo", "--for", "metrics-jsonl", "--to", "5"),
+            ("demo", "--for", "metrics-jsonl", "--t", "5"),
+        ):
+            with self.subTest(args=args):
+                parsed = json.loads(self.invoke(*args)[0])
+                self.assertEqual(parsed["comparison_size"], 5)
+
+        top_two = json.loads(self.invoke("demo", "--format", "metrics-jsonl", "--top", "2")[0])
+        self.assertEqual(top_two["comparison_size"], 2)
+        self.assertEqual(top_two["urgent_findings_outside_severity_top"], 5)
+
     def test_setup_and_run_are_private_and_do_not_save_permission(self):
         source = EXAMPLES / "portable.json"
         text, _ = self.invoke("connect", "--source", "file", "--file", source,

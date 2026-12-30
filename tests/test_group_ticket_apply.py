@@ -526,3 +526,71 @@ class GroupApplyTests(unittest.TestCase):
         for bad_value in ("alice", None, 0, False, {}):
             with self.assertRaises(DeliveryError):
                 api.create("Title", "Body", assignees=bad_value)
+
+    def test_batch_route_labels_support_over_16_union_and_diagnose_invalid_labels(self):
+        from copy import deepcopy
+        from contrib.tickets.preview import MAX_BATCH_LABELS, MAX_ISSUE_LABELS, checked_labels
+        from patchqueue.inputs import InputError
+
+        self.assertEqual(len(checked_labels([f"l-{i}" for i in range(MAX_ISSUE_LABELS)])), MAX_ISSUE_LABELS)
+        with self.assertRaises(InputError):
+            checked_labels([f"l-{i}" for i in range(MAX_ISSUE_LABELS + 1)])
+        self.assertEqual(
+            len(checked_labels([f"l-{i}" for i in range(MAX_BATCH_LABELS)], limit=MAX_BATCH_LABELS)),
+            MAX_BATCH_LABELS,
+        )
+        with self.assertRaises(InputError):
+            checked_labels([f"l-{i}" for i in range(MAX_BATCH_LABELS + 1)], limit=MAX_BATCH_LABELS)
+        for unsafe in ("sec:urgent", "team alpha", "a" * 49, "ghp_" + "a" * 30):
+            with self.assertRaises(InputError):
+                checked_labels([unsafe])
+
+        findings = [finding(i + 1, f"i-{i + 1:017x}") for i in range(17)]
+        report = diagnose(self.write("multi-source.json", {"findings": findings}), policy=Policy(AS_OF))
+        items = []
+        for idx, action in enumerate(report["queue"]):
+            row = route(report, action["id"], [(action["evidence"][0]["asset"], None)])["items"][0]
+            row["route"]["labels"] = [f"team-{idx}"]
+            row["scopes"][0]["route"]["labels"] = [f"team-{idx}"]
+            items.append(row)
+        routing = {"schema": "patch-raccoon/routing-preview/v1", "as_of": report["policy"]["as_of"],
+                   "queue_sha256": fingerprint(report["queue"]), "items": items}
+        plan_17 = build_plan(report, DEST, routing=routing, cap=20)
+        self.assertEqual(len(plan_17["issues"]), 17)
+        self.write("labels17.json", plan_17)
+        prep = self.call("prepare", "--all-issues", "--allow-route-labels", "--project-id", "101", name="labels17")
+        self.assertIn("Approval SHA-256:", prep.stdout)
+        approved = json.loads((self.private / "group-approval-labels17-approval.json").read_bytes())
+        self.assertEqual(approved["approved_labels"], sorted(f"team-{i}" for i in range(17)))
+
+        # Disallowed characters, spaces, secrets, >16 per issue, duplicates, non-lists, and >200 batch union
+        # fail before any provider GET with clear static diagnostics and zero value leakage.
+        for case, label_value, expected_msg in (
+            ("colon", ["sec:urgent"], "not allowed for grouped delivery"),
+            ("space", ["team alpha"], "not allowed for grouped delivery"),
+            ("long", ["a" * 49], "not allowed for grouped delivery"),
+            ("token", ["ghp_" + "a" * 30], "not allowed for grouped delivery"),
+            ("per-issue-cap", [f"lbl-{i}" for i in range(MAX_ISSUE_LABELS + 1)], f"per-issue limit ({MAX_ISSUE_LABELS})"),
+            ("duplicate", ["dup", "dup"], "duplicate values"),
+            ("non-list", "review", "must be a list"),
+        ):
+            with self.subTest(case=case):
+                bad = deepcopy(plan_17)
+                bad["issues"][0]["route"]["labels"] = label_value
+                self.write(f"bad-{case}.json", bad)
+                res = self.call("prepare", "--all-issues", "--allow-route-labels", "--discover-project-id",
+                                name=f"bad-{case}", expected=2)
+                self.assertIn(expected_msg, res.stderr)
+                if isinstance(label_value, list) and case in {"colon", "space", "long", "token"}:
+                    self.assertNotIn(label_value[0], res.stderr)
+                self.assertFalse((self.remote / "calls").exists())
+
+        # Over MAX_BATCH_LABELS across 17 issues (12 distinct valid labels each = 204 > 200).
+        over_batch = deepcopy(plan_17)
+        for idx, issue in enumerate(over_batch["issues"]):
+            issue["route"]["labels"] = [f"b{idx}-{j}" for j in range(12)]  # 17 * 12 = 204 > 200
+        self.write("over-batch.json", over_batch)
+        res = self.call("prepare", "--all-issues", "--allow-route-labels", "--discover-project-id",
+                        name="over-batch", expected=2)
+        self.assertIn(f"batch limit ({MAX_BATCH_LABELS})", res.stderr)
+        self.assertFalse((self.remote / "calls").exists())

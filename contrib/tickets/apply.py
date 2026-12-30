@@ -14,8 +14,10 @@ from ..private_files import save_new
 from .apply_io import private_read
 from .lifecycle import RECEIPTS, fingerprint
 from .observations import bind_project, choose_targets, ledger
-from .preview import make_approval, require_urgent_coverage, verify_approval
-from .privacy import OPAQUE_PROVIDERS
+from .preview import (
+    MAX_BATCH_LABELS, MAX_ISSUE_LABELS, make_approval, require_urgent_coverage, verify_approval,
+)
+from .privacy import OPAQUE_PROVIDERS, label as privacy_label
 from .providers.api import DeliveryError, IssueAPI
 
 # Re-export the old group_ticket_apply draft helpers for one release. The
@@ -245,12 +247,32 @@ def main(argv=None, *, prog="python3 -m contrib.group_ticket_apply"):
             selected_items = [item for item in plan.get("issues", ()) if item.get("id") in selected_set]
             allowed_labels = list(args.allow_label)
             if args.allow_route_labels:
+                seen_route_labels = set()
                 for item in selected_items:
                     if item.get("kind") != "verify_base_image" and isinstance(item.get("route"), dict):
                         raw_labels = item["route"].get("labels", ())
-                        if isinstance(raw_labels, list):
-                            allowed_labels.extend(raw_labels)
-                allowed_labels = sorted(set(allowed_labels))
+                        if not isinstance(raw_labels, list):
+                            raise SetupError(
+                                "Route labels must be a list of allowed label strings "
+                                "(letters, digits, '.', '_', or '-', max 48 characters)."
+                            )
+                        if len(raw_labels) > MAX_ISSUE_LABELS:
+                            raise SetupError(
+                                f"Route labels exceed the per-issue limit ({MAX_ISSUE_LABELS}) for grouped delivery."
+                            )
+                        if any(not privacy_label(item_label, LABEL) for item_label in raw_labels):
+                            raise SetupError(
+                                "A route label is not allowed for grouped delivery. "
+                                "Use 1 to 48 characters matching [A-Za-z0-9][A-Za-z0-9_.-]* without secrets."
+                            )
+                        if len(set(raw_labels)) != len(raw_labels):
+                            raise SetupError("Route labels contain duplicate values for an issue.")
+                        seen_route_labels.update(raw_labels)
+                allowed_labels = sorted(set(allowed_labels) | seen_route_labels)
+                if len(allowed_labels) > MAX_BATCH_LABELS:
+                    raise SetupError(
+                        f"Approved route labels exceed the batch limit ({MAX_BATCH_LABELS}) for grouped delivery."
+                    )
             allowed_assignees = list(args.allow_assignee)
             if args.allow_route_assignees:
                 for item in selected_items:

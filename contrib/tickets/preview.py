@@ -18,11 +18,13 @@ SLA = {"unconfigured", "past limit", "none confirmed overdue"}
 KINDS = {"change": "Review remediation", "retirement": "Review artifact retirement",
          "exception": "Review patch exception", "verify_base_image": "Verify base image"}
 MAX_WRITES = 50
+MAX_ISSUE_LABELS = 16
+MAX_BATCH_LABELS = MAX_WRITES * 4
 MAX_GROUP_SUMMARIES = 3
 
 
-def checked_labels(values):
-    if (not isinstance(values, list) or len(values) > 16 or
+def checked_labels(values, *, limit=MAX_ISSUE_LABELS):
+    if (not isinstance(values, list) or len(values) > limit or
             any(not label(item, LABEL) for item in values) or len(set(values)) != len(values)):
         raise InputError("Invalid or duplicate approved labels.")
     return sorted(values)
@@ -111,8 +113,14 @@ def draft(dest, issue, approved_labels, as_of, *, approved_assignees=(), legacy=
     route = issue["route"]
     if not route or not known(issue["owner"]) or issue.get("owner_source") not in REVIEWED_OWNER_SOURCES:
         raise SetupError("Grouped writes require a resolved, non-default owner and exact routing rule.")
-    if (set(route) - {"assignees"} != {"destination", "labels", "issue_type"} or route["destination"] not in {
-            target_name(dest), target_spec(dest), target_spec(dest).partition(";")[0]}):
+    allowed_destinations = {
+        target_name(dest).casefold(),
+        target_spec(dest).casefold(),
+        target_spec(dest).partition(";")[0].casefold(),
+    }
+    if (set(route) - {"assignees"} != {"destination", "labels", "issue_type"}
+            or not isinstance(route["destination"], str)
+            or route["destination"].casefold() not in allowed_destinations):
         raise InputError("Issue route does not match the approved destination.")
     requested_labels = checked_labels(route["labels"])
     if verify_base:
@@ -219,7 +227,7 @@ def make_approval(plan, dest, project, selected, labels, *, assignees=(), legacy
     if (not 1 <= len(selected) <= MAX_WRITES or len(set(selected)) != len(selected)
             or not set(selected) <= index.keys()):
         raise InputError("Select one to 50 issues within the plan cap.")
-    labels = checked_labels(labels)
+    labels = checked_labels(labels, limit=MAX_BATCH_LABELS)
     approved_assignees = checked_assignees(dest, list(assignees))
     stamp = time(plan["as_of"], "as_of")
     writes = [draft(dest, item, labels, stamp, approved_assignees=approved_assignees, legacy=legacy, display=display)

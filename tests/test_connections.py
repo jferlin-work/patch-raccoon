@@ -282,3 +282,104 @@ print("fictional-provider-diagnostic", file=sys.stderr)
             "Discovered jira:example.atlassian.net/DEMO: project_id=101 issue_type_ids=10001 security_level_ids=10021",
             jira_out,
         )
+
+    def test_init_routing_rejects_ignored_flags_in_standalone_mode(self):
+        cases = (
+            ["--file", "findings.json"],
+            ["--profile", "example-reader"],
+            ["--region", "us-east-1"],
+            ["--account", "111111111111"],
+            ["--image", IMAGE],
+            ["--workloads", "workloads.json"],
+            ["--digest-map", "digest.json"],
+            ["--kev", "kev.json"],
+            ["--epss", "epss.csv"],
+            ["--coverage", "coverage.json"],
+            ["--package-graph", "graph.json"],
+            ["--base-lineage", "lineage.json"],
+            ["--sla", "critical=999"],
+            ["--policy", "policy.json"],
+            ["--issue-type-id", "10001"],
+            ["--capture", "capture-dir"],
+        )
+        for extra in cases:
+            with self.subTest(extra=extra):
+                out = self.cli("connect", "--init-routing", "standalone",
+                               "--destination", "github", "--repo", "sample-org/review", *extra, rc=2)
+                self.assertIn("Standalone --init-routing", out)
+                self.assertFalse((self.private / "standalone.json").exists())
+
+        dest_mismatch_cases = (
+            ["--file", "findings.json"],
+            ["--repo", "sample-org/review"],
+            ["--site", "ex.atlassian.net"],
+            ["--key", "DEMO"],
+            ["--destination", "none", "--repo", "sample-org/review"],
+            ["--destination", "github", "--repo", "sample-org/review", "--site", "ex.atlassian.net", "--key", "DEMO"],
+            ["--destination", "gitlab", "--repo", "sample/tools/review", "--key", "DEMO"],
+            ["--destination", "jira", "--site", "ex.atlassian.net", "--key", "DEMO", "--repo", "sample-org/review"],
+            ["--target", "github:sample-org/review", "--repo", "other/repo"],
+            ["--target", "jira:ex.atlassian.net/DEMO", "--site", "ex.atlassian.net"],
+        )
+        for args in dest_mismatch_cases:
+            with self.subTest(args=args):
+                out = self.cli("connect", "--init-routing", "standalone", *args, rc=2)
+                self.assertIn("Standalone --init-routing", out)
+                self.assertFalse((self.private / "standalone.json").exists())
+
+        valid_cases = (
+            ("valid-default", [], "github:sample-org/review"),
+            ("valid-none", ["--destination", "none"], "github:sample-org/review"),
+            ("valid-gh", ["--destination", "github", "--repo", "sample-org/review"], "github:sample-org/review"),
+            ("valid-jira", ["--destination", "jira", "--site", "sample-team.atlassian.net", "--key", "DEMO"],
+             "jira:sample-team.atlassian.net/DEMO"),
+            ("valid-target", ["--target", "github:sample-org/review"], "github:sample-org/review"),
+        )
+        for name, args, expected in valid_cases:
+            with self.subTest(valid=name):
+                self.cli("connect", "--init-routing", name, *args)
+                policy = json.loads((self.private / f"{name}.json").read_text())
+                self.assertEqual(policy["rules"][0]["destination"], expected)
+
+    def test_token_rejection_is_case_insensitive_without_false_positives(self):
+        for sentinel in (
+            "atatt3abcdef123456",
+            "ATATT3ABCDEF123456",
+            "aiza1234567890abcdef1234",
+            "aiza_short",
+            "GHP_" + "a" * 20,
+            "GLPAT-sample",
+        ):
+            with self.subTest(sentinel=sentinel):
+                out = self.cli("connect", "--source", "file", "--file", "sample.json",
+                               "--target", f"github:sample-org/{sentinel}", rc=2)
+                self.assertNotIn(sentinel, out)
+                self.assertFalse(self.private.exists())
+
+        ok = self.cli("connect", "--source", "file", "--file", "sample.json",
+                      "--target", "github:sample-org/data-analysis")
+        self.assertIn("Configured (github)", ok)
+
+    def test_long_gitlab_host_init_routing_flows_into_plan(self):
+        long_target = (
+            "gitlab-host:gitlab.internal.example.com/"
+            "org/sub0/sub1/sub2/sub3/sub4/sub5/very-long-application-service-name-repository"
+        )
+        self.assertGreater(len(long_target), 96)
+        self.cli("connect", "--source", "file", "--file", "sample.json",
+                 "--target", long_target, "--init-routing", "longr", "--save", "longteam")
+        rules = json.loads((self.private / "longr.json").read_text())
+        self.assertEqual(rules["rules"][0]["destination"], long_target)
+        plan_proc = subprocess.run(
+            [sys.executable, "-S", "-m", "contrib.cli", "plan", "longteam", "--only", long_target, "--out", "longplan"],
+            env={**self.env, "PYTHONPATH": str(ROOT)},
+            cwd=self.root,
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
+        self.assertEqual(plan_proc.returncode, 0, plan_proc.stdout + plan_proc.stderr)
+        self.assertIn("Plan SHA-256:", plan_proc.stdout)
+        planned = json.loads((self.private / "ticket-review-longplan.json").read_text())
+        self.assertEqual(planned["destination"]["type"], "gitlab")
+        self.assertEqual(planned["destination"]["host"], "gitlab.internal.example.com")
