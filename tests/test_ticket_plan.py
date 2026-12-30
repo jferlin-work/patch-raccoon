@@ -412,3 +412,107 @@ class PlannerTests(unittest.TestCase):
             held = build_plan(report, DEST, routing=tampered)
             self.assertEqual(held["issues"], [])
             self.assertEqual(held["held_actions"][action["id"]], "invalid_route_fields")
+
+    def test_stale_workload_holds_with_explicit_reason_instead_of_scope_mismatch(self):
+        from patchqueue.history import TIERS
+        from patchqueue.routing import preview
+
+        policy = self.save("routes.json", {
+            "schema": "patch-raccoon/routing-policy/v1", "default_owner": "triage",
+            "rules": [{"id": "host", "fix_kind": "host_patch", "owner": "platform",
+                       "labels": ["review"], "issue_type": "Task", "destination": "github:sample-org/review"}],
+        })
+        findings = [finding(1, HOST_1), finding(2, HOST_2), finding(3, "i-00000000000000003")]
+        inventory = [
+            target(HOST_1, "fresh-svc", observed_at=T),
+            target(HOST_2, "stale-svc", observed_at=STALE),
+        ]
+        report = self.queue(findings, inventory)
+        by_workload = {a["evidence"][0]["workload"]: a for a in report["queue"]}
+        fresh_action = by_workload["fresh-svc"]
+        stale_action = by_workload["stale-svc"]
+        missing_action = by_workload[None]
+        self.assertEqual(stale_action["evidence"][0]["context_state"], "stale")
+        self.assertEqual(missing_action["evidence"][0]["context_state"], "missing")
+
+        routes = preview(report, policy)
+        planned = build_plan(report, DEST, routing=routes)
+        selected_ids = {aid for issue in planned["issues"] for aid in issue["action_ids"]}
+        self.assertEqual(selected_ids, {fresh_action["id"], missing_action["id"]})
+        self.assertEqual(planned["held_actions"], {stale_action["id"]: "workload_context_stale"})
+
+        # A tampered asset scope on a stale workload still reports route_scope_mismatch.
+        tampered = deepcopy(routes)
+        for item in tampered["items"]:
+            if item["id"] == stale_action["id"]:
+                item["scopes"][0]["asset"]["id"] = "i-fffffffffffffffff"
+        tampered_plan = build_plan(report, DEST, routing=tampered)
+        self.assertEqual(tampered_plan["held_actions"][stale_action["id"]], "route_scope_mismatch")
+
+        # Urgent action with stale workload fails closed with workload_context_stale.
+        urgent = deepcopy(report)
+        for action in urgent["queue"]:
+            if action["id"] == stale_action["id"]:
+                action["priority"] = TIERS[1]
+        urgent_routes = preview(urgent, policy)
+        with self.assertRaisesRegex(InputError, stale_action["id"] + ": workload_context_stale"):
+            build_plan(urgent, DEST, routing=urgent_routes)
+
+        # Bundled Inspector example under a stale clock reports workload_context_stale, not route_scope_mismatch.
+        from datetime import UTC, datetime
+
+        examples = ROOT / "examples"
+        stale_report = diagnose(
+            examples / "inspector.json",
+            policy=Policy(datetime(2026, 12, 20, 20, 0, tzinfo=UTC)),
+            workloads=examples / "workloads.json",
+        )
+        stale_example_plan = build_plan(
+            stale_report, DEST,
+            routing=preview(stale_report, examples / "setups/routing-policy.json"),
+            preview_only=True,
+        )
+        self.assertEqual(stale_example_plan["counts"]["issues_selected"], 0)
+        self.assertNotIn("route_scope_mismatch", stale_example_plan["counts"]["held_by_reason"])
+        self.assertEqual(stale_example_plan["counts"]["held_by_reason"].get("workload_context_stale"), 8)
+
+    def test_route_destination_matching_is_case_insensitive_in_plan_and_preview(self):
+        report = self.queue([finding(1, HOST_1)])
+        action, = report["queue"]
+        mixed_dest = {"type": "github", "repo": "Sample-Org/Review"}
+        lower_route = route(report, action["id"], [(action["evidence"][0]["asset"], None)])
+        lower_route["items"][0]["route"]["destination"] = "github:sample-org/review"
+        lower_route["items"][0]["scopes"][0]["route"]["destination"] = "github:sample-org/review"
+
+        plan_lower = build_plan(report, mixed_dest, routing=lower_route)
+        self.assertEqual(len(plan_lower["issues"]), 1)
+        approved = make_approval(plan_lower, mixed_dest, "101", [plan_lower["issues"][0]["id"]], ["review"])
+        self.assertEqual(len(approved["writes"]), 1)
+
+        upper_route = deepcopy(lower_route)
+        upper_route["items"][0]["route"]["destination"] = "github:Sample-Org/Review"
+        upper_route["items"][0]["scopes"][0]["route"]["destination"] = "github:Sample-Org/Review"
+        plan_upper = build_plan(report, DEST, routing=upper_route)
+        self.assertEqual(len(plan_upper["issues"]), 1)
+        self.assertEqual(len(make_approval(plan_upper, DEST, "101", [plan_upper["issues"][0]["id"]], ["review"])["writes"]), 1)
+
+        other_route = deepcopy(lower_route)
+        other_route["items"][0]["route"]["destination"] = "github:sample-org/other"
+        other_route["items"][0]["scopes"][0]["route"]["destination"] = "github:sample-org/other"
+        self.assertEqual(build_plan(report, mixed_dest, routing=other_route)["held_actions"],
+                         {action["id"]: "route_targets_another_destination"})
+        bad_plan = deepcopy(plan_lower)
+        bad_plan["issues"][0]["route"]["destination"] = "github:sample-org/other"
+        with self.assertRaises(InputError):
+            make_approval(bad_plan, mixed_dest, "101", [bad_plan["issues"][0]["id"]], ["review"])
+
+        for non_str in (None, 123):
+            non_str_route = deepcopy(lower_route)
+            non_str_route["items"][0]["route"]["destination"] = non_str
+            non_str_route["items"][0]["scopes"][0]["route"]["destination"] = non_str
+            self.assertEqual(build_plan(report, mixed_dest, routing=non_str_route)["held_actions"],
+                             {action["id"]: "route_targets_another_destination"})
+            non_str_plan = deepcopy(plan_lower)
+            non_str_plan["issues"][0]["route"]["destination"] = non_str
+            with self.assertRaises(InputError):
+                make_approval(non_str_plan, mixed_dest, "101", [non_str_plan["issues"][0]["id"]], ["review"])

@@ -39,6 +39,9 @@ TAG_KEY = re.compile(r"[^\x00-\x1f\x7f]{1,128}")
 LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/ -]{0,95}")
 ASSIGNEE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}")
 ASSIGNEE_TOKEN = re.compile(r"github_pat_|gh[pousr]_|glpat-|ATATT|AIza|(?:AKIA|ASIA)[A-Z0-9]{16}", re.I)
+# "gitlab-host:" (12) + DNS host (253) + "/" (1) + repo path (512)
+MAX_DESTINATION_LENGTH = 778
+DESTINATION = re.compile(rf"[A-Za-z0-9][A-Za-z0-9_.:/-]{{0,{MAX_DESTINATION_LENGTH - 1}}}")
 SELECTOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/@ -]{0,511}")
 LANGUAGES = INSPECTOR_LANGUAGE_MANAGERS | PYTHON_MANAGERS | NODE_MANAGERS | {
     "PYTHON", "GO", "PYPI", "MAVEN", "NPM", "GEM", "PIP", "RUBYGEMS", "PACKAGIST",
@@ -60,6 +63,15 @@ def named(value, label):
     if (not matches(value, LABEL) or value != value.strip()
             or value.casefold() in UNKNOWN_VALUE | {"unassigned"}):
         raise InputError(f"{label}: expected a known, printable label")
+    return value
+
+
+def checked_destination(value, label):
+    if (not matches(value, DESTINATION) or value != value.strip()
+            or "//" in value or value.endswith(("/", ":"))
+            or value.casefold() in UNKNOWN_VALUE | {"unassigned"}
+            or ASSIGNEE_TOKEN.search(value) is not None):
+        raise InputError(f"{label}: expected a valid destination identifier")
     return value
 
 
@@ -262,8 +274,9 @@ def _read_rules_full(path):
         if id_ in seen or not isinstance(rule["fix_kind"], str) or rule["fix_kind"] not in FIX_KINDS:
             raise InputError("routing policy: duplicate rule ID or unknown fix kind")
         seen.add(id_)
-        for label in ("owner", "issue_type", "destination"):
+        for label in ("owner", "issue_type"):
             named(rule[label], f"rule {label}")
+        checked_destination(rule["destination"], "rule destination")
         labels = rule["labels"]
         if not isinstance(labels, list) or len(labels) > MAX_LABELS:
             raise InputError("routing policy: rule labels must be a bounded array")
