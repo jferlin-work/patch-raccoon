@@ -13,13 +13,18 @@ from .pages import Capture
 from .trivy_context import Dependencies, os_support, usable
 from .inputs import (
     AWS_TYPES, CVE, DIGEST, EC2, ECR, Asset, FindingTimes, InputError, complete_rows, enum, fresh,
-    inspector_snapshot, inventory_asset, number, obj, optional_string, optional_time,
+    inspector_snapshot, inventory_asset, number, obj, optional_bool, optional_string, optional_time,
     read_json, resource_asset, rows, string,
 )
 
 SEVERITIES = {"UNTRIAGED": 0, "INFORMATIONAL": 1, "LOW": 2, "MEDIUM": 3, "HIGH": 4, "CRITICAL": 5}
 MAX_PAIRS_PER_FINDING = 4_096
 MAX_INSPECTOR_PAIRS = 150_000
+MAX_GCP_LAYERS = 64
+MAX_GCP_BASE_IMAGES = 64
+MAX_GCP_LAYER_COMMAND = 4096
+MAX_GCP_LAYER_TOKEN = 1024
+MAX_GCP_LAYER_INDEX = 10_000
 PORTABLE_FORMAT = "patch-raccoon/v1"
 GCP_SOURCE = "google-artifact-analysis"
 UNAVAILABLE_FIX = {"notavailable", "not_available", "not available"}
@@ -432,6 +437,91 @@ def portable_version(package):
     return version
 
 
+_GCP_LAYER_KEYS = frozenset({"index", "diff_id", "chain_id", "command", "base_images"})
+_GCP_BASE_IMAGE_KEYS = frozenset({"name", "repository", "registry", "layer_count"})
+
+
+def _gcp_layer_token(value: object, label: str) -> str:
+    text = string(value, label)
+    if len(text) > MAX_GCP_LAYER_TOKEN or "\x00" in text:
+        raise InputError(f"{label}: expected a bounded string without NUL bytes")
+    return text
+
+
+def validate_gcp_layer_details(value: object, label: str = "package.layer_details") -> list[dict[str, object]]:
+    """Validate and canonically order path-bound Artifact Analysis layer metadata."""
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_GCP_LAYERS:
+        raise InputError(f"{label}: expected 1 to {MAX_GCP_LAYERS} layer detail objects")
+    by_canonical: dict[str, dict[str, object]] = {}
+    by_index: dict[int, dict[str, object]] = {}
+    for entry in value:
+        raw = obj(entry, label)
+        if not raw or not set(raw) <= _GCP_LAYER_KEYS:
+            raise InputError(f"{label}: unsupported or empty layer detail object")
+        cleaned: dict[str, object] = {}
+        index: int | None = None
+        if "index" in raw:
+            idx = raw["index"]
+            if type(idx) is not int or not 0 <= idx <= MAX_GCP_LAYER_INDEX:
+                raise InputError(f"{label}.index: expected an integer from 0 to {MAX_GCP_LAYER_INDEX}")
+            index = idx
+            cleaned["index"] = idx
+        for key in ("diff_id", "chain_id"):
+            if key in raw:
+                cleaned[key] = _gcp_layer_token(raw[key], f"{label}.{key}")
+        if "command" in raw:
+            cmd = raw["command"]
+            if not isinstance(cmd, str) or not 0 < len(cmd) <= MAX_GCP_LAYER_COMMAND or "\x00" in cmd:
+                raise InputError(f"{label}.command: expected a bounded non-empty string without NUL bytes")
+            cleaned["command"] = cmd
+        if "base_images" in raw:
+            raw_bases = raw["base_images"]
+            if not isinstance(raw_bases, list) or not 1 <= len(raw_bases) <= MAX_GCP_BASE_IMAGES:
+                raise InputError(f"{label}.base_images: expected 1 to {MAX_GCP_BASE_IMAGES} base image objects")
+            bases: list[dict[str, object]] = []
+            for base_entry in raw_bases:
+                base_raw = obj(base_entry, f"{label}.base_images")
+                if not base_raw or not set(base_raw) <= _GCP_BASE_IMAGE_KEYS:
+                    raise InputError(f"{label}.base_images: unsupported or empty base image object")
+                base_cleaned: dict[str, object] = {}
+                for bkey in ("name", "repository", "registry"):
+                    if bkey in base_raw:
+                        base_cleaned[bkey] = _gcp_layer_token(base_raw[bkey], f"{label}.base_images.{bkey}")
+                if "layer_count" in base_raw:
+                    count = base_raw["layer_count"]
+                    if type(count) is not int or not 0 <= count <= MAX_GCP_LAYER_INDEX:
+                        raise InputError(
+                            f"{label}.base_images.layer_count: expected an integer from 0 to {MAX_GCP_LAYER_INDEX}"
+                        )
+                    base_cleaned["layer_count"] = count
+                bases.append(base_cleaned)
+            cleaned["base_images"] = bases
+        if index is not None:
+            prior = by_index.get(index)
+            if prior is not None and prior != cleaned:
+                raise InputError(f"{label}: conflicting layer details for index {index}")
+            by_index[index] = cleaned
+        canonical = json.dumps(cleaned, sort_keys=True, separators=(",", ":"))
+        by_canonical[canonical] = cleaned
+
+    def sort_key(item: dict[str, object]) -> tuple[int, str, str, str, str]:
+        raw_index = item.get("index")
+        order = raw_index if isinstance(raw_index, int) and not isinstance(raw_index, bool) else MAX_GCP_LAYER_INDEX + 1
+        diff_id = item.get("diff_id")
+        chain_id = item.get("chain_id")
+        command = item.get("command")
+        bases = item.get("base_images")
+        return (
+            order,
+            diff_id if isinstance(diff_id, str) else "",
+            chain_id if isinstance(chain_id, str) else "",
+            command if isinstance(command, str) else "",
+            json.dumps(bases, sort_keys=True, separators=(",", ":")) if bases is not None else "",
+        )
+
+    return sorted(by_canonical.values(), key=sort_key)
+
+
 def portable_records(path, document):
     source = string(document.get("source"), f"{path}: source")
     if source in {"inspector", "trivy"} or not source.isascii() or not source.replace("-", "").isalnum():
@@ -464,6 +554,13 @@ def portable_records(path, document):
             if (disputed or fix(fixed)) and (context.get("fixed_package", name) != name
                                              or context.get("fixed_cpe", affected_cpe) != affected_cpe):
                 raise InputError("An upgrade must match the affected package and CPE.")
+            incomplete = optional_bool(pkg.get("layer_details_incomplete"), "package.layer_details_incomplete")
+            if "layer_details" in pkg and pkg["layer_details"] is not None:
+                context["gcp_layer_details"] = validate_gcp_layer_details(pkg["layer_details"])
+                if incomplete:
+                    context["gcp_layer_details_incomplete"] = True
+            elif incomplete is not None:
+                raise InputError("package.layer_details_incomplete requires package.layer_details")
         package = Package(
             name, portable_version(pkg),
             disputed or fix(fixed),
@@ -706,8 +803,13 @@ def read_records(paths, now, runtime_hours, timings=None, snapshot=None, retirem
                     # Same finding identity, differing optional provenance. Preserve the decision
                     # and withhold attribution regardless of which report was read first.
                     previous_context = previous.package_context or {}
-                    agreed = {key: value for key, value in (record.package_context or {}).items()
+                    current_context = record.package_context or {}
+                    agreed = {key: value for key, value in current_context.items()
                               if previous_context.get(key) == value}
+                    layer_keys = ("gcp_layer_details", "gcp_layer_details_incomplete")
+                    if any(previous_context.get(key) != current_context.get(key) for key in layer_keys):
+                        for key in layer_keys:
+                            agreed.pop(key, None)
                     record = replace(record, package_context=agreed or None)
             records[record.ref] = record
     from_aws = inspector_records(aws_exports, diagnostics, now, timedelta(hours=runtime_hours), retirement, suppressed)
