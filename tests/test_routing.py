@@ -440,3 +440,49 @@ class RoutingTests(unittest.TestCase):
             self.write(self.rules, {**self.config, **bad})
             with self.assertRaises(InputError):
                 read_rules(self.rules)
+
+    def test_destination_accepts_connections_length_bounds_and_rejects_unsafe_values(self):
+        from patchqueue.inputs import InputError
+        from patchqueue.routing import MAX_DESTINATION_LENGTH, read_rules
+
+        nested_gitlab = (
+            "gitlab-host:gitlab.internal.example.com/"
+            "org/sub0/sub1/sub2/sub3/sub4/sub5/very-long-application-service-name-repository"
+        )
+        max_host = ".".join(["a" * 60] * 4) + ".org.tools"  # 253 chars
+        max_repo = "org/" + "/".join(["s" * 50] * 9) + "/" + "r" * 49  # 512 chars
+        max_gitlab = f"gitlab-host:{max_host}/{max_repo}"
+        long_jira = f"jira-server:{max_host}/DEMO"
+        self.assertEqual(len(nested_gitlab), 119)
+        self.assertEqual(len(max_host), 253)
+        self.assertEqual(len(max_repo), 512)
+        self.assertEqual(len(max_gitlab), MAX_DESTINATION_LENGTH)
+        for valid in (nested_gitlab, max_gitlab, long_jira, "jira:DEMO", "gh:other/repo"):
+            with self.subTest(valid_len=len(valid)):
+                self.write(self.rules, {**self.config, "rules": [rule("host_patch", destination=valid)]})
+                self.assertEqual(read_rules(self.rules)[2][0]["destination"], valid)
+
+        for invalid in (
+            max_gitlab + "x",
+            ":org/repo",
+            "-github:org/repo",
+            ".github:org/repo",
+            "github:org/repo ",
+            "github:org/repo\n",
+            "github:org/my repo",
+            "github:org/repo\tname",
+            "https://gitlab.example/org/repo",
+            "github:org/repo/",
+            "github:",
+            "github:org/repo;visibility=confidential",
+            "unknown",
+            "unassigned",
+            "github:org/atatt3abcdef123456",
+            "github:org/aiza1234567890abcdef",
+            "github:org/ghp_" + "a" * 20,
+            "github:org/GLPAT-secret",
+        ):
+            with self.subTest(invalid=invalid[:40]):
+                self.write(self.rules, {**self.config, "rules": [rule("host_patch", destination=invalid)]})
+                with self.assertRaises(InputError):
+                    read_rules(self.rules)

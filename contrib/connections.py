@@ -45,7 +45,7 @@ PROMPTS = {
     "site": "Jira Cloud site (example.atlassian.net)", "key": "Jira project key (e.g. DEMO)",
 }
 # Scope names have no reason to contain a recognizable credential. Reject rather than redact and save it.
-TOKEN = re.compile(r"(?:github_pat_|gh[pousr]_|glpat-|ATATT3|AIza[0-9A-Za-z_-]{20}|(?:AKIA|ASIA)[A-Z0-9]{16})")
+TOKEN = re.compile(r"(?:github_pat_|gh[pousr]_|glpat-|ATATT|AIza|(?:AKIA|ASIA)[A-Z0-9]{16})", re.I)
 
 
 class SetupError(ValueError):
@@ -656,15 +656,43 @@ def main(argv, *, command=("python3", "start.py")):
                 if args.source is None:
                     raise SetupError("Supply --source when combining --init-routing with --save.")
             if args.save is None and args.source is None:
+                ignored = (
+                    *(getattr(args, key) for keys in SOURCES.values() for key in keys),
+                    args.workloads, args.digest_map, args.kev, args.epss, args.coverage,
+                    args.package_graph, args.base_lineage, args.sla, args.policy,
+                    args.issue_type_id, args.capture,
+                )
+                if any(value is not None for value in ignored):
+                    raise SetupError(
+                        "Standalone --init-routing writes a routing template only; "
+                        "supply --source (and optionally --save) to use source, evidence, policy, "
+                        "--issue-type-id or --capture flags."
+                    )
                 if args.target and args.destination:
                     raise SetupError("Use repeated --target scopes or the single --destination form.")
                 if args.target:
-                    default_dest = target_name(parse_target(args.target[0]))
+                    allowed_dest = ()
                 elif args.destination and args.destination != "none":
                     if args.destination not in DESTINATIONS:
                         raise SetupError("Choose --destination github|gitlab|jira.")
+                    allowed_dest = DESTINATIONS[args.destination]
+                else:
+                    allowed_dest = ()
+                if any(
+                    getattr(args, key) is not None
+                    for keys in DESTINATIONS.values()
+                    for key in keys
+                    if key not in allowed_dest
+                ):
+                    raise SetupError(
+                        "Standalone --init-routing rejected destination flags that do not belong "
+                        "to the selected destination."
+                    )
+                if args.target:
+                    default_dest = target_name(parse_target(args.target[0]))
+                elif allowed_dest:
                     data = {"type": args.destination}
-                    for key in DESTINATIONS[args.destination]:
+                    for key in allowed_dest:
                         val = getattr(args, key, None)
                         if val is None:
                             raise SetupError(f"Supply --{key} or omit --destination for a sample template.")
