@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import os
+import stat
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
@@ -9,6 +10,14 @@ from patchqueue.inputs import InputError
 
 
 def private_directory(*, create):
+    # SQLite opens the database and its sidecars by name. A private child
+    # alone cannot protect its entry in a shared, renameable parent.
+    if os.name == "posix":
+        parent = os.stat(".")
+        if parent.st_uid not in (0, os.geteuid()) or (
+            parent.st_mode & 0o022 and not parent.st_mode & stat.S_ISVTX
+        ):
+            raise InputError("Use an owner-controlled working directory for private state.")
     root = Path("private")
     if root.is_symlink():
         raise InputError("private is a symbolic link. Use local private storage.")

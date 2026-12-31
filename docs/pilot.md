@@ -1,5 +1,7 @@
 # Private pilot and public feedback
 
+Use a working directory controlled by the operator for private state. On POSIX, the directory must belong to the operator or root. A group- or world-writable directory also needs the sticky bit to prevent other users from renaming the private directory. Keep ticket and weekly SQLite files under the existing private tree.
+
 [Human comparison](#compare-queues-with-a-human-review) · [Blind reader trial](reader-trial.md) · [Offline verification](#offline-verification)
 
 You can test this on real data without uploading any of it. Start with one service team and one rollout domain. Run from your own authorized workstation or an approved private runner, not a public CI job. Use the [guided weekly pilot](weekly-run.md#guided-pilot) to prepare a repeatable Inspector preview. Use the protocol below to compare human decisions, not just output counts.
