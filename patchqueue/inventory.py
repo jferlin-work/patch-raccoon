@@ -11,6 +11,7 @@ from .inputs import (
 
 
 ECR_SELECTORS = {"repository", "tag", "platform", "running_digest", "image_resolved_at"}
+MAX_IMAGE_RECORDS = 200_000
 MAX_MANIFEST_ENTRIES = 150_000
 MAX_WORKLOADS = 200_000
 MAX_CHILD_REFERENCES = 200_000
@@ -51,7 +52,10 @@ class DigestMap:
             raise InputError("digest map: unsupported format")
         indexes, tags, artifacts = {}, {}, set()
         remaining = MAX_MANIFEST_ENTRIES
-        for row in complete_rows(doc, "images", path):
+        for image_count, row in enumerate(complete_rows(doc, "images", path), start=1):
+            if image_count > MAX_IMAGE_RECORDS:
+                raise InputError("digest map exceeds the image record limit")
+                
             repo = string(row.get("repository"), "image.repository")
             index = scoped_image(row, repo, row.get("index_digest"))
             at = time(row.get("observed_at"), "image.observed_at")
