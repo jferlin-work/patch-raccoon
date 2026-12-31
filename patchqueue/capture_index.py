@@ -9,15 +9,17 @@ import re
 
 from .adapters import SEVERITIES
 from .inputs import ACCOUNT_ID, AWS_ARN, AWS_REGION, InputError, coverage_partition, obj, single_account_inspector_filters, time
-from .pages import HASH, Capture, CaptureBudget, CaptureLimitError, capture_json
+from .pages import (
+    HASH, MAX_CAPTURE_BYTES, MAX_CAPTURE_PAGES, MAX_CAPTURE_ROWS,
+    Capture, CaptureBudget, CaptureLimitError, capture_json,
+)
 
 FORMAT = "patch-raccoon/inspector-capture-index/v1"
 REPORT_FORMAT = "patch-raccoon/inspector-capture-index-report/v1"
 MAX_SCOPES = 64
 MAX_INDEX_BYTES = 256 * 1024
-MAX_PAGES = 10_000
-MAX_ROWS = 150_000
-MAX_CAPTURE_BYTES = 1024 * 1024 * 1024
+MAX_PAGES = MAX_CAPTURE_PAGES
+MAX_ROWS = MAX_CAPTURE_ROWS
 ACCOUNT = ACCOUNT_ID
 DIRECTORY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}")
 

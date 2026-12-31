@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from make_demo import HOST_1, REGION, T, finding
+from patchqueue import diagnose
 from patchqueue.__main__ import main
 from patchqueue.inputs import InputError
 from patchqueue.pages import Capture, FORMAT
@@ -74,6 +75,38 @@ class CaptureTests(unittest.TestCase):
         with patch("patchqueue.adapters.MAX_INSPECTOR_PAIRS", 2):
             code, out, err = self.capture("--expect-total", "2")
         self.assertEqual((code, err, json.loads(out)["diagnostics"]["evidence_rows"]), (0, "", 2))
+
+    def test_supported_replay_shares_row_and_byte_budgets(self):
+        self.write([{"findings": [finding(1, HOST_1)], "nextToken": "opaque"},
+                    {"findings": [finding(2, HOST_1)]}])
+        bytes_used = sum(path.stat().st_size for path in self.directory.iterdir())
+        for bound, exact in (("MAX_CAPTURE_ROWS", 2), ("MAX_CAPTURE_BYTES", bytes_used)):
+            with self.subTest(bound=bound), patch("patchqueue.adapters." + bound, exact):
+                report = diagnose(Capture(self.directory))
+                self.assertEqual(report["diagnostics"]["capture_pages_verified"], 2)
+                self.assertEqual(self.capture()[0], 0)
+            with self.subTest(bound=bound), patch("patchqueue.adapters." + bound, exact - 1):
+                with self.assertRaises(InputError):
+                    diagnose(Capture(self.directory))
+                code, out, _ = self.capture()
+                self.assertEqual((code, out), (2, ""))
+
+    def test_supported_replay_bounds_empty_page_chains(self):
+        self.write([{"findings": [], "nextToken": "opaque"}, {"findings": []}])
+        with patch("patchqueue.adapters.MAX_CAPTURE_PAGES", 1):
+            with self.assertRaisesRegex(InputError, "page or row budget"):
+                diagnose(Capture(self.directory))
+            code, out, _ = self.capture()
+        self.assertEqual((code, out), (2, ""))
+
+    def test_native_page_size_is_always_enforced(self):
+        self.write([{"findings": [finding(index, HOST_1) for index in range(101)]}])
+        with self.assertRaisesRegex(InputError, "native 100-row page size"):
+            list(Capture(self.directory).pages())
+        with self.assertRaisesRegex(InputError, "native 100-row page size"):
+            diagnose(Capture(self.directory))
+        code, out, _ = self.capture()
+        self.assertEqual((code, out), (2, ""))
 
     def test_count_mismatch_keeps_last_good_queue_and_metrics_channel_clean(self):
         self.write([{"findings": [finding(1, HOST_1)]}])
