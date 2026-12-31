@@ -27,6 +27,7 @@ class UrgentRoutingDemoTests(unittest.TestCase):
             entrypoint.chmod(0o700)
             env = {
                 "HOME": home, "TMPDIR": home, "PYTHONPATH": str(ROOT),
+                "PYTHONDONTWRITEBYTECODE": "1", # Keep interpreter caches out of HOME
                 "PATH": os.pathsep.join((tools, str(Path(sys.executable).parent), os.defpath)),
             }
             run = subprocess.run([shutil.which("sh")], input=match[1], text=True, cwd=ROOT,
