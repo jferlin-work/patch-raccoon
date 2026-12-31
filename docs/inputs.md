@@ -4,6 +4,8 @@
 
 Use JSON files in AWS CLI `inspector2 list-findings` and `inspector2 list-coverage` output shape, as documented by the [Inspector v2 API](https://docs.aws.amazon.com/inspector/v2/APIReference/API_ListFindings.html). Chunking across accounts or regions is supported through repeated flags. Don't pass a filtered file as if it represented a complete account inventory.
 
+Repeated Inspector finding identifiers must agree on account, region and resource identity across all rows before selecting the latest status. A conflicting identity rejects the input regardless of file order.
+
 ## Workloads
 
 ```json

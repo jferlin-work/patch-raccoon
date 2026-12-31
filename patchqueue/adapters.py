@@ -9,7 +9,10 @@ import json
 import re
 from typing import NamedTuple
 
-from .pages import Capture
+from .pages import (
+    MAX_CAPTURE_BYTES, MAX_CAPTURE_PAGES, MAX_CAPTURE_ROWS,
+    Capture, CaptureBudget,
+)
 from .trivy_context import Dependencies, os_support, usable
 from .inputs import (
     AWS_TYPES, CVE, DIGEST, EC2, ECR, Asset, FindingTimes, InputError, complete_rows, enum, fresh,
@@ -750,11 +753,12 @@ def read_records(paths, now, runtime_hours, timings=None, snapshot=None, retirem
         diagnostics = Counter()
         records = []
         page_count = 0
+        budget = CaptureBudget(MAX_CAPTURE_BYTES, MAX_CAPTURE_PAGES, MAX_CAPTURE_ROWS)
         timing = None
         if timings is not None:
             timing = FindingTimes("inspector")
             timings.append(timing)
-        for path, findings in paths.pages(timing, snapshot):
+        for path, findings in paths.pages(timing, snapshot, budget=budget):
             if timing is not None:
                 timing.observe(findings)
             page_count += 1

@@ -278,9 +278,35 @@ def complete_rows(data, key, origin):
     return rows(data.get(key), f"{origin}:{key}")
 
 
+def _lifecycle_scope(item):
+    """Check repeated finding identities before one row can replace another."""
+    arn = item["findingArn"]
+    account = string(item.get("awsAccountId"), "finding.awsAccountId")
+    parsed = AWS_ARN.fullmatch(arn)
+    if arn.startswith("arn:") and (not parsed or parsed[2] != "inspector2" or parsed[4] != account):
+        raise InputError("inconsistent Inspector lifecycle scope")
+    assets = set()
+    for resource in rows(item.get("resources"), "finding.resources"):
+        kind = string(resource.get("type"), "resource.type")
+        region = string(resource.get("region") or (parsed[3] if parsed else None), "resource.region")
+        identity = string(resource.get("id"), "resource.id")
+        if parsed and parsed[3] != region:
+            raise InputError("inconsistent Inspector lifecycle scope")
+        if kind in AWS_TYPES:
+            asset, _, exact = resource_asset(item, resource)
+            if not exact or (identity.startswith("arn:") and not AWS_ARN.fullmatch(identity)):
+                raise InputError("inconsistent Inspector lifecycle scope")
+            identity = asset.id
+        assets.add((kind, region, identity))
+    if not assets:
+        raise InputError("missing Inspector lifecycle scope")
+    return account, assets
+
+
 def inspector_snapshot(exports, diagnostics):
     """Retain latest ARN state before filtering status, regardless of input order."""
     latest = {}
+    scopes = {}
     for path, data in exports:
         for item in complete_rows(data, "findings", path):
             diagnostics["input_findings"] += 1
@@ -289,6 +315,10 @@ def inspector_snapshot(exports, diagnostics):
             ts = ts or datetime.min.replace(tzinfo=UTC)
             previous = latest.get(arn)
             if previous is not None:
+                if arn not in scopes:
+                    scopes[arn] = _lifecycle_scope(previous[1])
+                if _lifecycle_scope(item) != scopes[arn]:
+                    raise InputError("conflicting Inspector lifecycle scope")
                 diagnostics["duplicate_finding_rows"] += 1
                 if ts == previous[0] and item != previous[1]:
                     latest[arn] = (ts, previous[1], True)
