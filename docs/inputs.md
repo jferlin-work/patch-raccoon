@@ -118,6 +118,8 @@ The `workload`, `owner` and `change_target` labels each accept up to 1,024 UTF-8
 
 Use local regular files, not URLs or FIFOs. Each JSON file is limited to 64 MiB. Daily EPSS CSV accepts plain or gzip input and limits expanded text and line size. For native Inspector pages, use the [capture manifest and collector](collection.md) and `--findings-dir`.
 
+Inventory accepts up to 200,000 workloads. A digest map accepts up to 200,000 image records (including duplicate, future and empty records) and 150,000 manifest entries, including skipped entries. When resolving an index requires scanning its children, each lookup charges the full child count against a shared limit of 200,000 references before candidate allocation.
+
 The ranker checks two expansions before building the corresponding rows:
 
 - **Inspector:** each active package finding can produce up to 4,096 pairs of supported resources and vulnerable packages. Two supported resources and three packages cost six pairs. The total limit is 150,000 pairs across all files or verified pages in a run, after latest-finding selection and exclusions.
