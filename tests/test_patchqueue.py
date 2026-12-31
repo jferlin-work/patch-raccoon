@@ -191,14 +191,16 @@ class QueueTest(unittest.TestCase):
 
     def test_lifecycle_updates_must_agree_on_scope_across_files(self):
         active = finding(1, HOST_1, updated=STALE)
-        for change in ("account", "region", "resource"):
+        for change in ("account", "region", "resource", "missing"):
             closed = finding(1, HOST_1, status="CLOSED")
             if change == "account":
                 closed["awsAccountId"] = "222222222222"
             elif change == "region":
                 closed["resources"][0]["region"] = "us-west-2"
-            else:
+            elif change == "resource":
                 closed["resources"][0]["id"] = HOST_2
+            else:
+                closed["resources"] = []
             first = self.json_to("first.json", {"findings": [active]})
             second = self.json_to("second.json", {"findings": [closed]})
             for paths in ([first, second], [second, first]):
