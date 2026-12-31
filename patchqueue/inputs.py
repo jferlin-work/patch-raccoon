@@ -6,8 +6,10 @@ import io
 import json
 import math
 import os
+from pathlib import Path
 import re
 import stat
+import sys
 import zlib
 from itertools import chain
 from collections import Counter
@@ -206,6 +208,22 @@ def enum(value, allowed, label):
     if value not in allowed:
         raise InputError(f"{label}: expected one of {', '.join(sorted(allowed))}")
     return value
+
+
+def validate_output_parent(path):
+    """Require a stable, operator-controlled path before staging output."""
+    for directory in reversed(Path(path).absolute().parents):
+        info = directory.lstat()
+        # macOS exposes its system temporary roots through fixed aliases.
+        if sys.platform == "darwin" and directory in (Path("/var"), Path("/tmp")):
+            if info.st_uid == 0 and directory.is_symlink() and directory.resolve() == Path("/private") / directory.name:
+                continue
+        if not stat.S_ISDIR(info.st_mode):
+            raise InputError("output directory must be a real directory without symbolic links")
+        if os.name == "posix" and (info.st_uid not in (0, os.geteuid()) or (
+            info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX
+        )):
+            raise InputError("output path requires operator-controlled directories")
 
 
 def regular_file(path, max_bytes):

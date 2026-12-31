@@ -352,6 +352,17 @@ class ObservationHistoryTests(unittest.TestCase):
         self.assertNotIn("\x1b", cli_bad.stderr)
         self.assertIn("\\u001b", cli_bad.stderr)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX links")
+    def test_history_rejects_linked_ancestor_before_locking(self):
+        real = self.root / "real"
+        (real / "child").mkdir(parents=True)
+        (self.root / "alias").symlink_to(real, target_is_directory=True)
+        source = self.write("input.json", {"findings": [finding(1, HOST_1)]})
+        with self.assertRaisesRegex(InputError, "symbolic links"):
+            record_observations([source], history_path=self.root / "alias" / "child" / "history.json",
+                                scope=self.scope, recorded_at=self.t1)
+        self.assertEqual(list((real / "child").iterdir()), [])
+
     def test_invalid_target_or_input_leaves_no_lock_file(self):
         valid = self.write("valid-trivy.json", trivy_doc(IMG_A, [tv("CVE-2099-0001")]))
 
