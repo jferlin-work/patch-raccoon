@@ -15,7 +15,7 @@ from tempfile import NamedTemporaryFile
 
 from .adapters import GCP_SOURCE, UNKNOWN_VALUE, Record, gcp_claim_manager, read_records, stable_key
 from .inputs import (
-    MAX_JSON_BYTES, InputError, obj, optional_time, reject_nonfinite, time, unique_keys,
+    MAX_JSON_BYTES, InputError, obj, optional_time, reject_nonfinite, time, unique_keys, validate_output_parent,
 )
 from .pages import Capture
 
@@ -282,6 +282,7 @@ def record_observations(
         raise InputError("observation history path and parent directory must not be symbolic links")
     if not target.parent.is_dir():
         raise InputError(f"observation history directory does not exist: {target.parent}")
+    validate_output_parent(target)
     try:
         target_info = os.lstat(target)
     except FileNotFoundError:

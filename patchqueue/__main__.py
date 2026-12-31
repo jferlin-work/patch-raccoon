@@ -11,7 +11,7 @@ from tempfile import NamedTemporaryFile
 from . import Capture, Policy, __version__, diagnose
 from .age import parse_sla
 from .gate import PRESET, run_gate
-from .inputs import InputError, number, time
+from .inputs import InputError, number, time, validate_output_parent
 from .output import render, terminal
 
 
@@ -43,6 +43,7 @@ def atomic_output(path, report, format_, route_filter=None):
         raise InputError(f"output must be a regular file path: {path}")
     if not path.parent.is_dir():
         raise InputError(f"output directory does not exist: {path.parent}")
+    validate_output_parent(path)
     temporary = None
     try:
         with NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent,

@@ -4,6 +4,8 @@
 
 The CLI writes to stdout by default. `--output PATH` atomically replaces a local file after a successful write. On POSIX the new file is owner-readable and owner-writable, not world-readable. It does not append or transmit anything.
 
+Use real directories for queue and observation history outputs. On POSIX the directory chain must be controlled by the operator or root. Shared writable parents must have the sticky bit. The macOS system aliases for `/tmp` and `/var` are supported.
+
 The ranker's private command-line diagnostics escape control and non-ASCII characters and shorten long messages, retaining the start and end. They can still contain paths or finding identifiers. Keep stderr private. Gate and metrics input failures emit generic messages; Python exceptions retain the underlying details.
 
 **What `--top` controls:** It caps brief cards and developer-text action rows and sets the size of the severity-first comparison. It does not rerank or truncate the private JSON or action handoffs. The impact summary uses the full ranked queue.
