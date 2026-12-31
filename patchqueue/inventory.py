@@ -11,6 +11,9 @@ from .inputs import (
 
 
 ECR_SELECTORS = {"repository", "tag", "platform", "running_digest", "image_resolved_at"}
+MAX_MANIFEST_ENTRIES = 150_000
+MAX_WORKLOADS = 200_000
+MAX_CHILD_REFERENCES = 200_000
 MEDIA_TYPES = {
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
@@ -39,6 +42,7 @@ class DigestMap:
     indexes: dict
     tags: dict
     artifacts: set
+    remaining_children: int
 
     @classmethod
     def load(cls, path, as_of, *, expected_sha256=None):
@@ -46,12 +50,16 @@ class DigestMap:
         if doc.get("format") != "patch-raccoon/digest-map/v1":
             raise InputError("digest map: unsupported format")
         indexes, tags, artifacts = {}, {}, set()
+        remaining = MAX_MANIFEST_ENTRIES
         for row in complete_rows(doc, "images", path):
             repo = string(row.get("repository"), "image.repository")
             index = scoped_image(row, repo, row.get("index_digest"))
             at = time(row.get("observed_at"), "image.observed_at")
             children, skipped = {}, set()
             for entry in rows(row.get("manifests"), "image.manifests"):
+                remaining -= 1
+                if remaining < 0:
+                    raise InputError("digest map exceeds the manifest entry limit")
                 annotations = obj(entry.get("annotations", {}), "manifest.annotations")
                 child = scoped_image(row, repo, entry.get("digest"))
                 raw_platform = obj(entry.get("platform", {}), "manifest.platform")
@@ -83,7 +91,7 @@ class DigestMap:
         non_runnable = indexes.keys() | artifacts
         if indexes.keys() & artifacts or any(not non_runnable.isdisjoint(children) for children in indexes.values()):
             raise InputError("digest map: contradictory index, runnable image or artifact roles")
-        return cls(indexes, tags, artifacts)
+        return cls(indexes, tags, artifacts, MAX_CHILD_REFERENCES)
 
     def resolve(self, row, workload):
         tagged = "tag" in row or "repository" in row
@@ -127,8 +135,13 @@ class DigestMap:
             observed = scoped_image(row, repository, runtime)
             if observed in children:
                 return requested, observed, "observed_child", ()
-            return requested, None, "running_digest_outside_index", tuple(children)
 
+        # Charge each possible reference before scanning or retaining candidates.
+        self.remaining_children -= len(children)
+        if self.remaining_children < 0:
+            raise InputError("digest map exceeds the child reference budget")
+        if runtime is not None:
+            return requested, None, "running_digest_outside_index", tuple(children)
         selected = platform(row.get("platform"))
         possible = []
         for asset, child_platform in children.items():
@@ -223,6 +236,8 @@ class Inventory:
         bindings, keys = [], set()
         payload = read_json(path, expected_sha256=expected_sha256) if path is not None else {"workloads": []}
         for row, workload in workload_rows(payload, path):
+            if len(bindings) >= MAX_WORKLOADS:
+                raise InputError("inventory exceeds the workload limit")
             if mapping is not None and row.get("resource_type") == ECR:
                 requested, target, reason, candidates = mapping.resolve(row, workload)
             else:

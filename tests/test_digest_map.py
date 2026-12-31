@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from make_demo import ECR, HOST_1, HOST_2, STALE, T, cve, finding, target
 from patchqueue import Policy, diagnose
@@ -64,6 +65,21 @@ class DigestMapTest(unittest.TestCase):
         row = dict(self.workload, repository=REPO, tag="release", **extra)
         del row["resource_id"]
         return row
+
+    def test_manifest_and_ambiguous_child_budgets_are_shared(self):
+        rows = [dict(self.workload, workload=name) for name in ("one", "two")]
+        with patch("patchqueue.inventory.MAX_MANIFEST_ENTRIES", 2):
+            with self.assertRaisesRegex(SystemExit, "2"):
+                self.run_cli(rows)
+        with patch("patchqueue.inventory.MAX_WORKLOADS", 1):
+            with self.assertRaisesRegex(SystemExit, "2"):
+                self.run_cli(rows)
+        # Both workloads refer to the same two platform manifests.
+        with patch("patchqueue.inventory.MAX_CHILD_REFERENCES", 4):
+            self.run_cli(rows)
+        with patch("patchqueue.inventory.MAX_CHILD_REFERENCES", 3):
+            with self.assertRaisesRegex(SystemExit, "2"):
+                self.run_cli(rows)
 
     def test_extended_selectors_require_map_and_preserve_previous_output(self):
         exact = dict(self.workload, resource_id=f"{REPO}@{AMD}")
