@@ -211,7 +211,16 @@ class QueueTest(unittest.TestCase):
         with patch("patchqueue.output.MAX_JSON_OUTPUT_BYTES", len(expected)):
             render(report, "json", stream)
         self.assertEqual(stream.getvalue(), expected)
-
+        from patchqueue.__main__ import atomic_output
+        destination = self.path / "output.json"
+        destination.write_text("sentinel", encoding="utf-8")
+        before = set(self.path.iterdir())
+        with patch("patchqueue.output.MAX_JSON_OUTPUT_BYTES", len(expected) - 1):
+            with self.assertRaisesRegex(InputError, "output byte limit"):
+                atomic_output(destination, report, "json")
+        self.assertEqual(destination.read_text(encoding="utf-8"), "sentinel")
+        self.assertEqual(set(self.path.iterdir()), before)
+        
     def test_p2_report_counts_distinct_actions_before_display_cutoff(self):
         same_patch = [finding(i, HOST_1) for i in (1, 2)]
         no_context = self.queue(same_patch)
