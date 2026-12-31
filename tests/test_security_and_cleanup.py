@@ -113,6 +113,50 @@ class SecurityAndCleanupTests(unittest.TestCase):
         self.assertEqual(result.exception.code, 2)
         self.assertIn("regular file", err.getvalue())
 
+    @unittest.skipUnless(os.name == "posix", "POSIX parent ownership")
+    def test_foreign_owner_refused_before_private_state_creation(self):
+        from contrib.private_files import private_directory
+        with chdir(self.root):
+            foreign = MagicMock(st_uid=os.geteuid() + 1, st_mode=0o700)
+            with patch("contrib.private_files.os.stat", return_value=foreign):
+                with self.assertRaisesRegex(InputError, "owner-controlled"):
+                    private_directory(create=True)
+            self.assertFalse(Path("private").exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX parent permissions")
+    def test_shared_working_directory_refused_before_private_state_creation(self):
+        with chdir(self.root):
+            self.root.chmod(0o770)
+            try:
+                with self.assertRaisesRegex(InputError, "owner-controlled"):
+                    with ledger({"type": "github", "repo": "sample-org/review"}):
+                        self.fail("unexpected ledger")
+                self.assertFalse(Path("private").exists())
+            finally:
+                self.root.chmod(0o700)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX parent permissions")
+    def test_sticky_shared_working_directory_allows_private_state(self):
+        with chdir(self.root):
+            self.root.chmod(0o1770)
+            try:
+                with ledger({"type": "github", "repo": "sample-org/review"}):
+                    self.assertTrue(Path("private").is_dir())
+            finally:
+                self.root.chmod(0o700)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX parent permissions")
+    def test_world_writable_working_directory_refused_before_private_state_creation(self):
+        with chdir(self.root):
+            self.root.chmod(0o702)
+            try:
+                with self.assertRaisesRegex(InputError, "owner-controlled"):
+                    with ledger({"type": "github", "repo": "sample-org/review"}):
+                        self.fail("unexpected ledger")
+                self.assertFalse(Path("private").exists())
+            finally:
+                self.root.chmod(0o700)
+            
     def test_atomic_output_refuses_symlinks_and_directories(self):
         findings = self.root / "findings.json"
         findings.write_text(json.dumps({"findings": []}), encoding="utf-8")
