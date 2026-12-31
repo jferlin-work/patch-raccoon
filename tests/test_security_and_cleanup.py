@@ -138,6 +138,15 @@ class SecurityAndCleanupTests(unittest.TestCase):
                 self.assertEqual(result.exception.code, 2)
         self.assertEqual(protected.read_text(encoding="utf-8"), '{"sentinel": true}\n')
 
+    @unittest.skipUnless(os.name == "posix", "POSIX links")
+    def test_output_rejects_linked_ancestor_before_staging(self):
+        real = self.root / "real"
+        (real / "child").mkdir(parents=True)
+        (self.root / "alias").symlink_to(real, target_is_directory=True)
+        with self.assertRaisesRegex(InputError, "symbolic links"):
+            atomic_output(self.root / "alias" / "child" / "report.json", {}, "json")
+        self.assertEqual(list((real / "child").iterdir()), [])
+
     def test_aws_collectors_scrub_endpoint_url_overrides(self):
         injected = {
             "AWS_ENDPOINT_URL": "https://redirect.invalid",
