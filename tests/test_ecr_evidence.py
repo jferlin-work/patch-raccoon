@@ -8,6 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from patchqueue.api import diagnose
 from patchqueue.ecr_evidence import SCHEMA
@@ -39,6 +40,20 @@ class EcrEvidenceTests(unittest.TestCase):
         self.write()
         return diagnose(findings=EXAMPLES / "inspector.json", ecr_image_evidence=self.path, policy=POLICY,
                         kev=EXAMPLES / "kev.json" if kev else None)
+
+    def test_protected_tag_limits_apply_before_matching(self):
+        with patch("patchqueue.ecr_evidence.MAX_TAGS_PER_IMAGE", 1):
+            with self.assertRaisesRegex(InputError, "image tags"):
+                self.report()
+        with patch("patchqueue.ecr_evidence.MAX_PROTECTED_PATTERNS", 0):
+            with self.assertRaisesRegex(InputError, "reviewed tag patterns"):
+                self.report()
+        self.config["images"].append({**IMAGE, "repository": "second"})
+        with patch("patchqueue.ecr_evidence.MAX_TAG_COMPARISONS", 4):
+            self.assertEqual(len(self.report()["ecr_image_evidence"]["images"]), 2)
+        with patch("patchqueue.ecr_evidence.MAX_TAG_COMPARISONS", 3):
+            with self.assertRaisesRegex(InputError, "comparison budget"):
+                self.report()
 
     def test_evidence_is_separate_and_exact(self):
         self.config["images"] += [{**IMAGE, "account": "222222222222"}, {**IMAGE, "region": "us-west-2"},
