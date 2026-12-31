@@ -147,6 +147,20 @@ class WeeklyTests(unittest.TestCase):
                     guided_inputs.copy_receipt(source, target)
             self.assertFalse(target.exists())
 
+    @unittest.skipUnless(os.name == "posix" and hasattr(os, "O_NOFOLLOW"), "requires POSIX O_NOFOLLOW")
+    def test_guided_receipt_rejects_symlink_with_nofollow(self):
+        source = Path("input.json")
+        source.write_bytes(b"data")
+        link = Path("link.json")
+        link.symlink_to(source)
+        target = self.root / "receipt.json"
+        with self.assertRaises(InputError):
+            guided_inputs.copy_receipt(link, target)
+        with patch.object(Path, "is_symlink", return_value=False):
+            with self.assertRaises(OSError):
+                guided_inputs.copy_receipt(link, target)
+        self.assertFalse(target.exists())
+
     def test_guided_two_previews_pin_routes_and_measure_observed_findings(self):
         for age, bootstrap in ((10, ("--bootstrap",)), (2, ())):
             bundle = self.guided_fixture(age)
