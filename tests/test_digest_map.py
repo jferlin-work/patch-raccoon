@@ -65,7 +65,16 @@ class DigestMapTest(unittest.TestCase):
         row = dict(self.workload, repository=REPO, tag="release", **extra)
         del row["resource_id"]
         return row
-
+    def test_image_record_limit_counts_empty_and_future(self):
+        empty = dict(self.images[0], manifests=[])
+        future = dict(empty, observed_at=LATER)
+        mapping = self.write("map.json", {"format": "patch-raccoon/digest-map/v1", "images": [empty, future]})
+        with patch("patchqueue.inventory.MAX_IMAGE_RECORDS", 2):
+            DigestMap.load(mapping, time(T, "as_of"))
+        with patch("patchqueue.inventory.MAX_IMAGE_RECORDS", 1):
+            with self.assertRaisesRegex(InputError, "image record limit"):
+                DigestMap.load(mapping, time(T, "as_of"))
+                
     def test_manifest_and_ambiguous_child_budgets_are_shared(self):
         rows = [dict(self.workload, workload=name) for name in ("one", "two")]
         with patch("patchqueue.inventory.MAX_MANIFEST_ENTRIES", 2):
