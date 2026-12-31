@@ -58,6 +58,12 @@ class EcrEvidenceTests(unittest.TestCase):
     def test_duplicate_tags_share_comparison_budget(self):
         self.config["images"][0]["tags"] = ["keep-prod", "keep-prod"]
         self.config["reviewed_protected_tag_patterns"] = ["keep*", "keep*"]
+        with patch("patchqueue.ecr_evidence.MAX_TAGS_PER_IMAGE", 1):
+            with self.assertRaisesRegex(InputError, "image tags"):
+                self.report()
+        with patch("patchqueue.ecr_evidence.MAX_PROTECTED_PATTERNS", 1):
+            with self.assertRaisesRegex(InputError, "reviewed tag patterns"):
+                self.report()
         with patch("patchqueue.ecr_evidence.MAX_TAG_COMPARISONS", 1):
             self.assertEqual(self.report()["ecr_image_evidence"]["images"][0]["matched_protected_tags"], ["keep-prod"])
                       
