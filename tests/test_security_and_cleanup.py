@@ -113,6 +113,18 @@ class SecurityAndCleanupTests(unittest.TestCase):
         self.assertEqual(result.exception.code, 2)
         self.assertIn("regular file", err.getvalue())
 
+    @unittest.skipUnless(os.name == "posix", "POSIX parent permissions")
+    def test_shared_working_directory_refused_before_private_state_creation(self):
+        with chdir(self.root):
+            self.root.chmod(0o770)
+            try:
+                with self.assertRaisesRegex(InputError, "owner-controlled"):
+                    with ledger({"type": "github", "repo": "sample-org/review"}):
+                        self.fail("unexpected ledger")
+                self.assertFalse(Path("private").exists())
+            finally:
+                self.root.chmod(0o700)
+
     def test_atomic_output_refuses_symlinks_and_directories(self):
         findings = self.root / "findings.json"
         findings.write_text(json.dumps({"findings": []}), encoding="utf-8")
