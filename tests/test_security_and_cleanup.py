@@ -113,6 +113,16 @@ class SecurityAndCleanupTests(unittest.TestCase):
         self.assertEqual(result.exception.code, 2)
         self.assertIn("regular file", err.getvalue())
 
+    @unittest.skipUnless(os.name == "posix", "POSIX parent ownership")
+    def test_foreign_owner_refused_before_private_state_creation(self):
+        from contrib.private_files import private_directory
+        with chdir(self.root):
+            foreign = MagicMock(st_uid=os.geteuid() + 1, st_mode=0o700)
+            with patch("contrib.private_files.os.stat", return_value=foreign):
+                with self.assertRaisesRegex(InputError, "owner-controlled"):
+                    private_directory(create=True)
+            self.assertFalse(Path("private").exists())
+
     @unittest.skipUnless(os.name == "posix", "POSIX parent permissions")
     def test_shared_working_directory_refused_before_private_state_creation(self):
         with chdir(self.root):
