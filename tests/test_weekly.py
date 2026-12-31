@@ -3,7 +3,7 @@
 from contextlib import chdir, closing, redirect_stdout
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
@@ -17,6 +17,7 @@ from unittest.mock import patch
 from make_demo import ACCOUNT, ECR, HOST_1, REGION, WEB, finding, target
 from contrib import collect_resource_tags, guided_inputs, weekly
 from contrib.connections import FORMAT as SETUP
+from patchqueue.inputs import InputError
 from patchqueue.pages import FORMAT
 
 
@@ -130,6 +131,35 @@ class WeeklyTests(unittest.TestCase):
         manifest["pages"][0]["sha256"] = sha256(raw).hexdigest()
         (capture / "manifest.json").write_text(json.dumps(manifest))
         return capture
+
+    def test_guided_receipt_copy_is_bounded_and_exclusive(self):
+        source = Path("input.json")
+        target = self.root / "receipt.json"
+        source.write_bytes(b"data")
+        with patch.object(guided_inputs, "MAX_JSON_BYTES", 4):
+            guided_inputs.copy_receipt(source, target)
+            with self.assertRaises(FileExistsError):
+                guided_inputs.copy_receipt(source, target)
+            self.assertEqual(target.read_bytes(), b"data")
+            target.unlink()
+            with patch.object(guided_inputs, "open_regular_binary", return_value=BytesIO(b"extra")):
+                with self.assertRaisesRegex(InputError, "byte limit"):
+                    guided_inputs.copy_receipt(source, target)
+            self.assertFalse(target.exists())
+
+    @unittest.skipUnless(os.name == "posix" and hasattr(os, "O_NOFOLLOW"), "requires POSIX O_NOFOLLOW")
+    def test_guided_receipt_rejects_symlink_with_nofollow(self):
+        source = Path("input.json")
+        source.write_bytes(b"data")
+        link = Path("link.json")
+        link.symlink_to(source)
+        target = self.root / "receipt.json"
+        with self.assertRaises(InputError):
+            guided_inputs.copy_receipt(link, target)
+        with patch.object(Path, "is_symlink", return_value=False):
+            with self.assertRaises(OSError):
+                guided_inputs.copy_receipt(link, target)
+        self.assertFalse(target.exists())
 
     def test_guided_two_previews_pin_routes_and_measure_observed_findings(self):
         for age, bootstrap in ((10, ("--bootstrap",)), (2, ())):
