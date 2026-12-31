@@ -112,6 +112,8 @@ For optional ECR push/pull ages, lifecycle receipts and protected-tag evidence, 
 
 ## Processing limits
 
+The `workload`, `owner` and `change_target` labels each accept up to 1,024 UTF-8 bytes after trimming. JSON reports, including their final newline, must fit within 128 MiB. The renderer checks the serialized size before writing to stdout or replacing an output file.
+
 Use local regular files, not URLs or FIFOs. Each JSON file is limited to 64 MiB. Daily EPSS CSV accepts plain or gzip input and limits expanded text and line size. For native Inspector pages, use the [capture manifest and collector](collection.md) and `--findings-dir`.
 
 The ranker checks two expansions before building the corresponding rows:

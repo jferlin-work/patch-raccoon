@@ -7,6 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from make_demo import (
     ARCHIVE, AS_OF, ECR, HOST_1, HOST_2, STALE, WEB,
@@ -188,6 +189,28 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(forward["queue"], [])
         with self.assertRaisesRegex(InputError, "conflicting latest"):
             self.queue([a, b])
+
+    def test_workload_label_limits_count_utf8_bytes(self):
+        for field in ("workload", "owner", "change_target"):
+            row = target(HOST_1, "workload")
+            row[field] = "é" * 512
+            self.queue([finding(1, HOST_1)], [row])
+            row[field] += "x"
+            with self.assertRaisesRegex(InputError, field):
+                self.queue([finding(1, HOST_1)], [row])
+
+    def test_json_output_limit_rejects_before_writing(self):
+        from patchqueue.output import render
+        report = self.queue([finding(1, HOST_1)], [target(HOST_1, "café")])
+        expected = json.dumps(report, indent=2) + "\n"
+        stream = StringIO()
+        with patch("patchqueue.output.MAX_JSON_OUTPUT_BYTES", len(expected) - 1):
+            with self.assertRaisesRegex(InputError, "output byte limit"):
+                render(report, "json", stream)
+            self.assertEqual(stream.getvalue(), "")
+        with patch("patchqueue.output.MAX_JSON_OUTPUT_BYTES", len(expected)):
+            render(report, "json", stream)
+        self.assertEqual(stream.getvalue(), expected)
 
     def test_p2_report_counts_distinct_actions_before_display_cutoff(self):
         same_patch = [finding(i, HOST_1) for i in (1, 2)]

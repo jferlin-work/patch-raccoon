@@ -22,6 +22,7 @@ PORTABLE_TYPES = {"APPLICATION", "CONTAINER_IMAGE", "HOST", "FILESYSTEM"}
 ASSET_TYPES = AWS_TYPES | PORTABLE_TYPES
 SCOPED_ASSET_FIELDS = ("kind", "account", "region", "id")
 MAX_JSON_BYTES = 64 * 1024 * 1024
+MAX_WORKLOAD_LABEL_BYTES = 1024
 MAX_EPSS_CHARS = 96 * 1024 * 1024
 ACCOUNT_ID = re.compile(r"[0-9]{12}", re.ASCII)
 CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}", re.ASCII)
@@ -367,9 +368,16 @@ def workload_entries(path, *, expected_sha256=None):
     yield from workload_rows(read_json(path, expected_sha256=expected_sha256), path)
 
 
+def _workload_label(value, field):
+    label = string(value, f"workload.{field}")
+    if len(label.encode("utf-8")) > MAX_WORKLOAD_LABEL_BYTES:
+        raise InputError(f"workload.{field} exceeds {MAX_WORKLOAD_LABEL_BYTES} bytes")
+    return label
+
+
 def workload_rows(payload, path):
     for row in complete_rows(payload, "workloads", path):
-        name = string(row.get("workload"), "workload.workload")
+        name = _workload_label(row.get("workload"), "workload")
         source = enum(row.get("deployment_source", "workload_inventory"),
                       {"workload_inventory", "ecs_describe_tasks"}, "deployment_source")
         if source == "ecs_describe_tasks" and (
@@ -390,8 +398,8 @@ def workload_rows(payload, path):
             raise InputError("task_definition_counts requires ECS family:revision counts within the observed task total")
         yield row, Workload(
             name,
-            optional_string(row.get("owner"), "workload.owner"),
-            optional_string(row.get("change_target"), "workload.change_target"),
+            _workload_label(row["owner"], "owner") if row.get("owner") is not None else None,
+            _workload_label(row["change_target"], "change_target") if row.get("change_target") is not None else None,
             time(row.get("observed_at"), "workload.observed_at"),
             optional_bool(row.get("deployed"), "workload.deployed"),
             enum(row.get("exposure", "unknown"), {"public", "private", "unknown"}, "exposure"),
