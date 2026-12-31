@@ -1,11 +1,11 @@
 """Assemble the weekly preview from a saved setup and bounded local operator exports."""
 
 import json
+import os
 from pathlib import Path
-from shutil import copyfile
 
 from patchqueue.impact import IMAGE_KINDS, observed, patch_candidates
-from patchqueue.inputs import MAX_JSON_BYTES, InputError, read_json, regular_file, rows
+from patchqueue.inputs import MAX_JSON_BYTES, InputError, open_regular_binary, read_json, regular_file, rows
 from patchqueue.routing import preview
 from patchqueue.triage import P0, P1
 
@@ -21,6 +21,25 @@ def checked(path, limit=MAX_JSON_BYTES):
         raise InputError("Guided input files must not be symbolic links.")
     regular_file(path, limit)
     return path
+
+
+def copy_receipt(source, destination):
+    """Validate and copy the same open input, including any growth during the copy."""
+    if source.is_symlink():
+        raise InputError("Guided input files must not be symbolic links.")
+    with open_regular_binary(source, MAX_JSON_BYTES, no_follow=True) as incoming:
+        fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+        try:
+            with os.fdopen(fd, "wb") as outgoing:
+                remaining = MAX_JSON_BYTES
+                while block := incoming.read(min(remaining + 1, 1024 * 1024)):
+                    if len(block) > remaining:
+                        raise InputError("Guided receipt exceeds the byte limit.")
+                    outgoing.write(block)
+                    remaining -= len(block)
+        except BaseException:
+            destination.unlink(missing_ok=True)
+            raise
 
 
 def settings(config):
@@ -94,7 +113,7 @@ def capture_tags(directory, data, source, run, *, live):
             raise InputError("Offline guided replay requires a local resource-tags receipt.")
         tags.mkdir(mode=0o700)
         for name in ("manifest.json", "resources.json"):
-            copyfile(checked(provided / name), tags / name)
+            copy_receipt(provided / name, tags / name)
     manifest = read_json(checked(tags / "manifest.json"))
     found = read_json(checked(tags / "resources.json"), expected_sha256=manifest.get("resources_sha256"))
     received = [(row["kind"], row["id"]) for row in rows(found.get("resources"), "guided tag resources")]

@@ -217,8 +217,10 @@ def regular_file(path, max_bytes):
         raise InputError(f"{path}: input exceeds {max_bytes} bytes; split or trim the export")
 
 
-def open_regular_binary(path, max_bytes):
+def open_regular_binary(path, max_bytes, *, no_follow=False):
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    if no_follow:
+        flags |= getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(path, flags)
     except IsADirectoryError as exc:
