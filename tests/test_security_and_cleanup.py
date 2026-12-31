@@ -146,7 +146,20 @@ class SecurityAndCleanupTests(unittest.TestCase):
         with self.assertRaisesRegex(InputError, "symbolic links"):
             atomic_output(self.root / "alias" / "child" / "report.json", {}, "json")
         self.assertEqual(list((real / "child").iterdir()), [])
-
+    
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions")
+    def test_output_rejects_writable_ancestor_before_staging(self):
+        parent = self.root / "shared"
+        child = parent / "child"
+        child.mkdir(parents=True)
+        parent.chmod(0o777)
+        try:
+            with self.assertRaisesRegex(InputError, "operator-controlled"):
+                atomic_output(child / "report.json", {}, "json")
+            self.assertEqual(list(child.iterdir()), [])
+        finally:
+            parent.chmod(0o700)
+            
     def test_aws_collectors_scrub_endpoint_url_overrides(self):
         injected = {
             "AWS_ENDPOINT_URL": "https://redirect.invalid",
