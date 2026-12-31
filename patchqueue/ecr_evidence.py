@@ -13,6 +13,9 @@ ACCOUNT = re.compile(r"[0-9]{12}")
 REPOSITORY = re.compile(r"[a-z0-9]+(?:(?:\.|__?|-+|/)[a-z0-9]+)*")
 TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 PATTERN = re.compile(r"[A-Za-z0-9_.*-]{1,128}")
+MAX_TAGS_PER_IMAGE = 1_000
+MAX_PROTECTED_PATTERNS = 1_000
+MAX_TAG_COMPARISONS = 1_000_000
 
 
 def repo_key(row):
@@ -25,8 +28,10 @@ def repo_key(row):
     return scope
 
 
-def tag_list(values, matcher, label):
-    if not isinstance(values, list) or any(not isinstance(v, str) or not matcher.fullmatch(v) for v in values):
+def tag_list(values, matcher, label, limit):
+    if not isinstance(values, list) or len(values) > limit:
+        raise InputError(f"ECR evidence: {label} must be an array of at most {limit} entries")
+    if any(not isinstance(v, str) or not matcher.fullmatch(v) for v in values):
         raise InputError(f"ECR evidence: invalid {label}")
     return sorted(set(values))
 
@@ -50,7 +55,8 @@ def evidence_report(path, records, kev, kev_state, policy):
                      "stale" if now - observed > timedelta(hours=policy.max_runtime_age_hours) else "fresh")
     patterns = None
     if "reviewed_protected_tag_patterns" in data:
-        patterns = tag_list(data["reviewed_protected_tag_patterns"], PATTERN, "reviewed tag patterns")
+        patterns = tag_list(data["reviewed_protected_tag_patterns"], PATTERN, "reviewed tag patterns",
+                            MAX_PROTECTED_PATTERNS)
     lifecycle = {}
     for row in rows(data.get("lifecycle_receipts", []), "ECR evidence.lifecycle_receipts"):
         key = repo_key(row)
@@ -71,12 +77,16 @@ def evidence_report(path, records, kev, kev_state, policy):
                 known[record.asset].add((record.ref, cve))
 
     images, diagnostics = {}, []
+    comparisons_left = MAX_TAG_COMPARISONS
     for row in rows(data.get("images"), "ECR evidence.images"):
         scope = repo_key(row)
         asset = scoped_image(row, scope[2], row.get("digest"))
         if asset in images:
             raise InputError("ECR evidence has duplicate exact images")
-        tags = None if "tags" not in row else tag_list(row["tags"], TAG, "image tags")
+        tags = None if "tags" not in row else tag_list(row["tags"], TAG, "image tags", MAX_TAGS_PER_IMAGE)
+        comparisons_left -= len(tags or ()) * len(patterns or ())
+        if comparisons_left < 0:
+            raise InputError("ECR evidence exceeds the protected-tag comparison budget")
         matches = None if tags is None or patterns is None else [
             tag for tag in tags if any(fnmatchcase(tag, pattern) for pattern in patterns)
         ]

@@ -33,6 +33,8 @@ Copy only the result of a scoped [GetLifecyclePolicy](https://docs.aws.amazon.co
 
 Set `reviewed_protected_tag_patterns` only after reviewing which tags should count as protected across the supplied image rows. Matching is case-sensitive; `*` is the only wildcard. No default pattern is supplied, and an unmatched tag is not proof an image is safe to change. Duplicate exact images or duplicate policy receipts are rejected rather than silently overwritten.
 
+Each image accepts up to 1,000 tag entries and a capture accepts up to 1,000 pattern entries. Across the capture, the sum of distinct tags per image multiplied by distinct patterns must stay within 1,000,000 comparisons. Exceeding a limit rejects the capture.
+
 Synthetic example (`keep*` is illustrative, not a default):
 
 ```json
