@@ -7,6 +7,7 @@ rendering, and decision_units() follows the same selection as the reader.
 import json
 
 from ..impact import impact
+from ..inputs import InputError
 from .brief_view import (
     BRIEF_SHARED_CHECKS, CHECK_BASE_LINEAGE, MISSING_INVENTORY, TIMING, brief, brief_capture, brief_fixes,
     brief_locations, brief_rebuilds, print_section_summary, shared_brief_checks, workload_sample,
@@ -98,17 +99,32 @@ def decision_units(report, format_, *, route_filter=None):
     return [{"action_ids": [group["id"]], "hidden_sibling_action_ids": []} for group in groups]
 
 
+MAX_JSON_OUTPUT_BYTES = 128 * 1024 * 1024
+
+
+def _write_json(payload, stream, **options):
+    # JSONEncoder escapes non-ASCII text, so character counts equal UTF-8 bytes.
+    # Count the complete report before producing even the first byte on stdout.
+    encoder = json.JSONEncoder(ensure_ascii=True, allow_nan=False, **options)
+    remaining = MAX_JSON_OUTPUT_BYTES - 1  # trailing newline
+    for chunk in encoder.iterencode(payload):
+        remaining -= len(chunk)
+        if remaining < 0:
+            raise InputError("JSON report exceeds the output byte limit")
+    for chunk in encoder.iterencode(payload):
+        stream.write(chunk)
+    stream.write("\n")
+
+
 def render(report, format_, stream, *, route_filter=None):
     if format_ == "brief":
         brief(report, stream)
     elif format_ == "text":
         summary(report, stream)
     elif format_ == "snapshot-json":
-        json.dump(report["finding_snapshot"], stream, separators=(",", ":"), allow_nan=False)
-        stream.write("\n")
+        _write_json(report["finding_snapshot"], stream, separators=(",", ":"))
     elif format_ in {"markdown", "csv", "csv-detail", "summary-csv"}:
         handoff(report, format_, stream, route_filter)
     else:
         payload = report if format_ == "json" else metrics(report)
-        json.dump(payload, stream, indent=2 if format_ == "json" else None, allow_nan=False)
-        stream.write("\n")
+        _write_json(payload, stream, indent=2 if format_ == "json" else None)

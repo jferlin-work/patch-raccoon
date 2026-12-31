@@ -114,6 +114,8 @@ For optional ECR push/pull ages, lifecycle receipts and protected-tag evidence, 
 
 ## Processing limits
 
+The `workload`, `owner` and `change_target` labels each accept up to 1,024 UTF-8 bytes after trimming. JSON reports, including their final newline, must fit within 128 MiB. The renderer checks the serialized size before writing to stdout or replacing an output file.
+
 Use local regular files, not URLs or FIFOs. Each JSON file is limited to 64 MiB. Daily EPSS CSV accepts plain or gzip input and limits expanded text and line size. For native Inspector pages, use the [capture manifest and collector](collection.md) and `--findings-dir`.
 
 Inventory accepts up to 200,000 workloads. A digest map accepts up to 200,000 image records (including duplicate, future and empty records) and 150,000 manifest entries, including skipped entries. When resolving an index requires scanning its children, each lookup charges the full child count against a shared limit of 200,000 references before candidate allocation.
