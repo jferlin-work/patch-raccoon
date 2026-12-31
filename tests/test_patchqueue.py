@@ -189,6 +189,25 @@ class QueueTest(unittest.TestCase):
         with self.assertRaisesRegex(InputError, "conflicting latest"):
             self.queue([a, b])
 
+    def test_lifecycle_updates_must_agree_on_scope_across_files(self):
+        active = finding(1, HOST_1, updated=STALE)
+        for change in ("account", "region", "resource", "missing"):
+            closed = finding(1, HOST_1, status="CLOSED")
+            if change == "account":
+                closed["awsAccountId"] = "222222222222"
+            elif change == "region":
+                closed["resources"][0]["region"] = "us-west-2"
+            elif change == "resource":
+                closed["resources"][0]["id"] = HOST_2
+            else:
+                closed["resources"] = []
+            first = self.json_to("first.json", {"findings": [active]})
+            second = self.json_to("second.json", {"findings": [closed]})
+            for paths in ([first, second], [second, first]):
+                with self.subTest(change=change), self.assertRaisesRegex(InputError, "lifecycle scope"):
+                    run(findings=paths, policy=Policy(NOW), workloads=None, kev_path=None,
+                        epss_path=None, coverage=[])
+
     def test_p2_report_counts_distinct_actions_before_display_cutoff(self):
         same_patch = [finding(i, HOST_1) for i in (1, 2)]
         no_context = self.queue(same_patch)
